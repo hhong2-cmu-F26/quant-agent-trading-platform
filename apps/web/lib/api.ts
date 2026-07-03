@@ -92,9 +92,25 @@ export type DashboardSummary = {
   running_task_count: number;
   proposal_count: number;
   backtest_count: number;
+  observation_count: number;
   open_position_count: number;
   recent_proposals: OrderProposal[];
   positions: PortfolioPosition[];
+};
+
+export type ObservationRecord = {
+  id: string;
+  symbol: string;
+  strategy_id: string;
+  trigger_kind: string;
+  timeframe?: string | null;
+  risk_level?: string | null;
+  rationale: string;
+  evidence: Record<string, unknown>;
+  follow_up: Record<string, unknown>;
+  status: string;
+  created_at: string;
+  updated_at: string;
 };
 
 export type StrategyScore = {
@@ -168,7 +184,7 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
 }
 
 export async function loadDashboardData() {
-  const [summary, agents, tasks, proposals, backtests, brokerOrders, audit, scores] = await Promise.all([
+  const [summary, agents, tasks, proposals, backtests, brokerOrders, audit, scores, observations] = await Promise.all([
     getJson<DashboardSummary>("/dashboard/summary"),
     getJson<{ agents: Agent[] }>("/agents"),
     getJson<{ tasks: AgentTask[] }>("/agents/tasks?limit=25"),
@@ -176,7 +192,8 @@ export async function loadDashboardData() {
     getJson<{ backtests: BacktestRecord[] }>("/backtests?limit=25"),
     getJson<{ broker_orders: BrokerOrder[] }>("/broker/orders?limit=25"),
     getJson<{ events: AuditEvent[] }>("/audit"),
-    postJson<{ scores: StrategyScore[] }>("/backtests/scores", { limit: 10 })
+    postJson<{ scores: StrategyScore[] }>("/backtests/scores", { limit: 10 }),
+    getJson<{ observations: ObservationRecord[] }>("/observations?limit=25")
   ]);
 
   return {
@@ -187,7 +204,8 @@ export async function loadDashboardData() {
     backtests: backtests.backtests,
     brokerOrders: brokerOrders.broker_orders,
     audit: audit.events.slice(0, 25),
-    scores: scores.scores
+    scores: scores.scores,
+    observations: observations.observations
   };
 }
 

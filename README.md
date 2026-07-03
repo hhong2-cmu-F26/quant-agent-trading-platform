@@ -50,6 +50,13 @@ docs/                     architecture and execution plan
 agent_skills/             role-specific agent operating instructions
 ```
 
+Prompt-derived design notes from the imported Chinese DOCX live in:
+
+```text
+docs/prompt-derived-design.md
+docs/step-by-step-implementation-plan.md
+```
+
 ## Run Backend
 
 ```bash
@@ -96,6 +103,8 @@ The durable worker understands these task kinds:
 ```text
 portfolio.sync
 broker.reconcile_submitted
+observation.record
+observation.update
 market_data.quote_snapshot
 market_data.tradability_check
 market_data.quality_check

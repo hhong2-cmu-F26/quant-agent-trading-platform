@@ -293,3 +293,46 @@ def test_worker_can_reconcile_submitted_broker_orders():
     assert completed.status == "completed"
     assert completed.result["reconciled"] == 1
     assert store.get_proposal(proposal.id).status == "filled"
+
+
+def test_worker_can_record_and_update_observations():
+    store, agent_os, worker, _, _ = build_worker_context()
+    agent = agent_os.register_agent(Agent(name="observation-agent", role=AgentRole.QUANT_RESEARCH))
+    record_task = agent_os.create_task(
+        AgentTask(
+            agent_id=agent.id,
+            kind="observation.record",
+            payload={
+                "symbol": "aapl",
+                "strategy_id": "candidate_rule_v1",
+                "trigger_kind": "volume_breakout",
+                "timeframe": "1h",
+                "risk_level": "medium",
+                "rationale": "observe before live promotion",
+                "evidence": {"volume_ratio": 2.1},
+            },
+        )
+    )
+
+    first_summary = worker.run_once()
+    recorded = store.get_task(record_task.id)
+    observation_id = recorded.result["observation"]["id"]
+    update_task = agent_os.create_task(
+        AgentTask(
+            agent_id=agent.id,
+            kind="observation.update",
+            payload={
+                "observation_id": observation_id,
+                "status": "rejected",
+                "follow_up": {"forward_24h_return_pct": -3.4, "would_hit_stop": True},
+            },
+        )
+    )
+    second_summary = worker.run_once()
+    updated = store.get_task(update_task.id)
+
+    assert first_summary.succeeded == 1
+    assert second_summary.succeeded == 1
+    assert recorded.result["observation"]["symbol"] == "AAPL"
+    assert updated.result["observation"]["status"] == "rejected"
+    assert store.get_observation(observation_id).follow_up["would_hit_stop"] is True

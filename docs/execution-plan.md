@@ -47,6 +47,7 @@ Current status:
 - a long-only momentum backtest engine is implemented in `backtest.py`
 - backtest records persist with config, metrics, and full result payload
 - risk-adjusted strategy scorecards rank persisted backtests for research agents
+- observation records keep unproven candidate rules out of live trading until reviewed
 - these modules intentionally have no FastAPI dependency so workers and tests can reuse them
 
 ## Phase 3: Robinhood MCP Gateway
@@ -127,3 +128,10 @@ Current status:
 - Execution Agent
 - Monitoring Agent
 - Options Agent later
+
+## Prompt-Derived Design
+
+The project now incorporates the prompt requirements from `自动量化交易程序提示词文档.docx` in:
+
+- `docs/prompt-derived-design.md`
+- `docs/step-by-step-implementation-plan.md`

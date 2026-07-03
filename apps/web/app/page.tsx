@@ -7,6 +7,7 @@ import {
   Bot,
   Ban,
   ClipboardCheck,
+  Eye,
   LineChart,
   ListChecks,
   Search,
@@ -151,6 +152,7 @@ export default function DashboardPage() {
         <Metric icon={<Bot />} label="Agents" value={summary?.agent_count ?? 0} detail={`${summary?.pending_task_count ?? 0} pending tasks`} />
         <Metric icon={<ListChecks />} label="Orders" value={summary?.proposal_count ?? 0} detail={`${summary?.open_position_count ?? 0} open positions`} />
         <Metric icon={<BarChart3 />} label="Backtests" value={summary?.backtest_count ?? 0} detail={`${data?.scores.length ?? 0} scored`} />
+        <Metric icon={<Eye />} label="Observations" value={summary?.observation_count ?? 0} detail={`${data?.observations.length ?? 0} visible`} />
       </section>
 
       <section className="shell toolbar">
@@ -381,6 +383,30 @@ function Research({ data }: { data: DashboardData }) {
                 <td>{metric(record.metrics.trade_count)}</td>
                 <td>{metric(record.metrics.return_pct)}%</td>
                 <td>{time(record.created_at)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Panel>
+      <Panel title="Observation Queue" icon={<Eye />}>
+        <table>
+          <thead>
+            <tr>
+              <th>Symbol</th>
+              <th>Strategy</th>
+              <th>Trigger</th>
+              <th>Risk</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.observations.map((record) => (
+              <tr key={record.id}>
+                <td>{record.symbol}</td>
+                <td>{record.strategy_id}</td>
+                <td>{record.trigger_kind}</td>
+                <td>{record.risk_level ?? "-"}</td>
+                <td><Badge value={record.status} /></td>
               </tr>
             ))}
           </tbody>

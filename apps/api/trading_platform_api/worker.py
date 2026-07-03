@@ -10,7 +10,8 @@ from datetime import timedelta
 from .backtest import MomentumBacktestConfig, MomentumBacktestEngine, backtest_record_from_result
 from .broker_order_sync import BrokerOrderSyncService
 from .market_data import DataQualityChecker, FeatureEngine, PriceBar
-from .models import AgentTask, utc_now
+from .models import AgentTask, ObservationRecord, ObservationStatus, utc_now
+from .observations import ObservationService
 from .orders import OrderWorkflow
 from .portfolio_sync import PortfolioSyncService
 from .scoring import StrategyScorer, StrategyScoringConfig
@@ -249,6 +250,27 @@ class BrokerTaskHandlers:
         return asyncio.run(self.order_sync.sync_submitted(limit=limit))
 
 
+class ObservationTaskHandlers:
+    def __init__(self, store: Repository):
+        self.service = ObservationService(store)
+
+    def record(self, task: AgentTask) -> dict[str, Any]:
+        record = self.service.record(ObservationRecord.model_validate(task.payload))
+        return {"observation": record.model_dump(mode="json")}
+
+    def update(self, task: AgentTask) -> dict[str, Any]:
+        observation_id = str(task.payload.get("observation_id") or "").strip()
+        if not observation_id:
+            raise ValueError("payload.observation_id is required")
+        follow_up = task.payload.get("follow_up") or {}
+        if not isinstance(follow_up, dict):
+            raise ValueError("payload.follow_up must be an object")
+        status_value = task.payload.get("status")
+        status = ObservationStatus(status_value) if status_value else None
+        record = self.service.update_follow_up(observation_id, follow_up, status=status)
+        return {"observation": record.model_dump(mode="json")}
+
+
 def build_default_worker(store: Repository, workflow: OrderWorkflow) -> AgentTaskWorker:
     worker = AgentTaskWorker(store)
     quant_handlers = QuantTaskHandlers(workflow)
@@ -257,6 +279,7 @@ def build_default_worker(store: Repository, workflow: OrderWorkflow) -> AgentTas
     scoring_handlers = StrategyScoringTaskHandlers(store)
     portfolio_handlers = PortfolioTaskHandlers(workflow)
     broker_handlers = BrokerTaskHandlers(workflow)
+    observation_handlers = ObservationTaskHandlers(store)
     worker.register("quant.momentum_proposal", quant_handlers.momentum_proposal)
     worker.register("market_data.quality_check", market_data_handlers.quality_check)
     worker.register("market_data.quote_snapshot", market_data_handlers.quote_snapshot)
@@ -265,4 +288,6 @@ def build_default_worker(store: Repository, workflow: OrderWorkflow) -> AgentTas
     worker.register("strategy.score_backtests", scoring_handlers.score_backtests)
     worker.register("portfolio.sync", portfolio_handlers.sync)
     worker.register("broker.reconcile_submitted", broker_handlers.reconcile_submitted)
+    worker.register("observation.record", observation_handlers.record)
+    worker.register("observation.update", observation_handlers.update)
     return worker

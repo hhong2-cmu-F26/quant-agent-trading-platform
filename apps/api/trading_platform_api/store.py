@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from typing import Protocol
 
 from .market_data import PriceBar
-from .models import AccountState, Agent, AgentMessage, AgentTask, BacktestRecord, BrokerOrderSnapshot, OrderProposal, PortfolioPosition
+from .models import AccountState, Agent, AgentMessage, AgentTask, BacktestRecord, BrokerOrderSnapshot, ObservationRecord, OrderProposal, PortfolioPosition
 
 
 class Repository(Protocol):
@@ -39,6 +39,9 @@ class Repository(Protocol):
     def save_backtest(self, record: BacktestRecord) -> BacktestRecord: ...
     def get_backtest(self, backtest_id: str) -> BacktestRecord | None: ...
     def list_backtests(self, symbol: str | None = None, limit: int = 50) -> list[BacktestRecord]: ...
+    def save_observation(self, record: ObservationRecord) -> ObservationRecord: ...
+    def get_observation(self, observation_id: str) -> ObservationRecord | None: ...
+    def list_observations(self, status: str | None = None, symbol: str | None = None, limit: int = 50) -> list[ObservationRecord]: ...
     def audit(self, event_type: str, **payload) -> None: ...
     def list_audit_events(self) -> list[dict]: ...
 
@@ -54,6 +57,7 @@ class InMemoryStore:
     account_state: AccountState | None = None
     price_bars: dict[tuple[str, str], PriceBar] = field(default_factory=dict)
     backtests: dict[str, BacktestRecord] = field(default_factory=dict)
+    observations: dict[str, ObservationRecord] = field(default_factory=dict)
     audit_events: list[dict] = field(default_factory=list)
 
     def add_agent(self, agent: Agent) -> Agent:
@@ -178,6 +182,23 @@ class InMemoryStore:
 
     def list_backtests(self, symbol: str | None = None, limit: int = 50) -> list[BacktestRecord]:
         records = list(self.backtests.values())
+        if symbol is not None:
+            normalized_symbol = symbol.strip().upper()
+            records = [record for record in records if record.symbol.upper() == normalized_symbol]
+        return sorted(records, key=lambda record: record.created_at, reverse=True)[:limit]
+
+    def save_observation(self, record: ObservationRecord) -> ObservationRecord:
+        saved = record.model_copy(update={"symbol": record.symbol.strip().upper()})
+        self.observations[saved.id] = saved
+        return saved
+
+    def get_observation(self, observation_id: str) -> ObservationRecord | None:
+        return self.observations.get(observation_id)
+
+    def list_observations(self, status: str | None = None, symbol: str | None = None, limit: int = 50) -> list[ObservationRecord]:
+        records = list(self.observations.values())
+        if status is not None:
+            records = [record for record in records if record.status == status]
         if symbol is not None:
             normalized_symbol = symbol.strip().upper()
             records = [record for record in records if record.symbol.upper() == normalized_symbol]

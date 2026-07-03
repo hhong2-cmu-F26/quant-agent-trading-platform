@@ -13,7 +13,8 @@ from .broker import MockRobinhoodGateway
 from .broker_order_sync import BrokerOrderSyncService
 from .execution_policy import ExecutionPolicy, ExecutionPolicyConfig
 from .market_data import DataQualityChecker, FeatureEngine, PriceBar
-from .models import AccountState, Agent, AgentMessage, AgentTask, BrokerOrderSnapshot, OrderProposalCreate
+from .models import AccountState, Agent, AgentMessage, AgentTask, BrokerOrderSnapshot, ObservationRecord, ObservationStatus, OrderProposalCreate
+from .observations import ObservationService
 from .orders import OrderWorkflow
 from .paper import PaperTrade, PaperTradingEngine
 from .portfolio_sync import PortfolioSyncService
@@ -51,6 +52,7 @@ feature_engine = FeatureEngine()
 quality_checker = DataQualityChecker()
 paper_engine = PaperTradingEngine()
 reconciliation_service = ReconciliationService(repository)
+observation_service = ObservationService(repository)
 portfolio_sync_service = PortfolioSyncService(repository, order_workflow.broker)
 broker_order_sync_service = BrokerOrderSyncService(repository, order_workflow.broker)
 task_worker = build_default_worker(repository, order_workflow)
@@ -121,6 +123,11 @@ class StrategyScoringRequest(BaseModel):
     drawdown_weight: float = 1.0
     rejected_trade_penalty: float = 2.0
     low_trade_penalty: float = 5.0
+
+
+class ObservationUpdateRequest(BaseModel):
+    follow_up: dict = Field(default_factory=dict)
+    status: ObservationStatus | None = None
 
 
 def bad_request(exc: ValueError) -> HTTPException:
@@ -360,10 +367,37 @@ async def dashboard_summary() -> dict:
         "running_task_count": len(running_tasks),
         "proposal_count": len(proposals),
         "backtest_count": len(repository.list_backtests(limit=1_000)),
+        "observation_count": len(repository.list_observations(limit=1_000)),
         "open_position_count": len([position for position in positions if abs(position.quantity) > 1e-12]),
         "recent_proposals": proposals[:10],
         "positions": positions,
     }
+
+
+@app.post("/observations", response_model=ObservationRecord)
+async def record_observation(record: ObservationRecord) -> ObservationRecord:
+    return observation_service.record(record)
+
+
+@app.get("/observations")
+async def list_observations(status: str | None = None, symbol: str | None = None, limit: int = 50) -> dict:
+    return {"observations": observation_service.list(status=status, symbol=symbol, limit=limit)}
+
+
+@app.get("/observations/{observation_id}")
+async def get_observation(observation_id: str):
+    record = repository.get_observation(observation_id)
+    if not record:
+        raise HTTPException(status_code=404, detail="observation not found")
+    return record
+
+
+@app.patch("/observations/{observation_id}", response_model=ObservationRecord)
+async def update_observation(observation_id: str, request: ObservationUpdateRequest) -> ObservationRecord:
+    try:
+        return observation_service.update_follow_up(observation_id, request.follow_up, status=request.status)
+    except ValueError as exc:
+        raise bad_request(exc) from exc
 
 
 @app.post("/market-data/bars")

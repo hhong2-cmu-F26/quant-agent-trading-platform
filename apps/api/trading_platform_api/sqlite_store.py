@@ -8,7 +8,7 @@ from typing import TypeVar
 from pydantic import BaseModel
 
 from .market_data import PriceBar
-from .models import AccountState, Agent, AgentMessage, AgentTask, BacktestRecord, BrokerOrderSnapshot, OrderProposal, PortfolioPosition, utc_now
+from .models import AccountState, Agent, AgentMessage, AgentTask, BacktestRecord, BrokerOrderSnapshot, ObservationRecord, OrderProposal, PortfolioPosition, utc_now
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
 
@@ -188,6 +188,23 @@ class SQLiteStore:
 
     def list_backtests(self, symbol: str | None = None, limit: int = 50) -> list[BacktestRecord]:
         records = self._list("backtest", BacktestRecord)
+        if symbol is not None:
+            normalized_symbol = symbol.strip().upper()
+            records = [record for record in records if record.symbol.upper() == normalized_symbol]
+        return sorted(records, key=lambda record: record.created_at, reverse=True)[:limit]
+
+    def save_observation(self, record: ObservationRecord) -> ObservationRecord:
+        saved = record.model_copy(update={"symbol": record.symbol.strip().upper()})
+        self._put("observation", saved.id, saved)
+        return saved
+
+    def get_observation(self, observation_id: str) -> ObservationRecord | None:
+        return self._get("observation", observation_id, ObservationRecord)
+
+    def list_observations(self, status: str | None = None, symbol: str | None = None, limit: int = 50) -> list[ObservationRecord]:
+        records = self._list("observation", ObservationRecord)
+        if status is not None:
+            records = [record for record in records if record.status == status]
         if symbol is not None:
             normalized_symbol = symbol.strip().upper()
             records = [record for record in records if record.symbol.upper() == normalized_symbol]

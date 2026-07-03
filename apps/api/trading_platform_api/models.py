@@ -65,6 +65,12 @@ class TradabilityState(str, Enum):
     UNKNOWN = "unknown"
 
 
+class ObservationStatus(str, Enum):
+    OBSERVING = "observing"
+    PROMOTED = "promoted"
+    REJECTED = "rejected"
+
+
 class Agent(BaseModel):
     id: str = Field(default_factory=lambda: new_id("agent"))
     name: str
@@ -185,6 +191,21 @@ class BacktestRecord(BaseModel):
     metrics: dict[str, Any] = Field(default_factory=dict)
     result: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime = Field(default_factory=utc_now)
+
+
+class ObservationRecord(BaseModel):
+    id: str = Field(default_factory=lambda: new_id("observation"))
+    symbol: str
+    strategy_id: str
+    trigger_kind: str
+    timeframe: str | None = None
+    risk_level: str | None = None
+    rationale: str = ""
+    evidence: dict[str, Any] = Field(default_factory=dict)
+    follow_up: dict[str, Any] = Field(default_factory=dict)
+    status: ObservationStatus = ObservationStatus.OBSERVING
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
 
 
 class OrderProposal(BaseModel):
