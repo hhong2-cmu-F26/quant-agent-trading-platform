@@ -48,6 +48,7 @@ Current status:
 - backtest records persist with config, metrics, and full result payload
 - risk-adjusted strategy scorecards rank persisted backtests for research agents
 - observation records keep unproven candidate rules out of live trading until reviewed
+- live safety checks report account, task, data freshness, reconciliation, and position-consistency issues
 - these modules intentionally have no FastAPI dependency so workers and tests can reuse them
 
 ## Phase 3: Robinhood MCP Gateway
@@ -113,6 +114,7 @@ Current status:
 - `worker_service.py` provides a reusable polling loop around the durable agent task worker
 - `portfolio.sync` persists broker-observed account and positions for risk checks
 - `broker.reconcile_submitted` polls submitted broker orders and reconciles fills
+- `live.safety_check` performs read-only live safety checks for operators and scheduled jobs
 - `market_data.quote_snapshot` and `market_data.tradability_check` expose broker market checks as durable tasks
 - worker service can run continuously or as a finite one-shot process for local checks and scheduled jobs
 - dashboard can trigger a worker batch through `/worker/run-once` and a broker portfolio sync through `/broker/sync-portfolio`

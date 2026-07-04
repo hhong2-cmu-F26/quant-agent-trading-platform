@@ -105,6 +105,7 @@ portfolio.sync
 broker.reconcile_submitted
 observation.record
 observation.update
+live.safety_check
 market_data.quote_snapshot
 market_data.tradability_check
 market_data.quality_check

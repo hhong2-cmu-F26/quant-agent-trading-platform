@@ -336,3 +336,26 @@ def test_worker_can_record_and_update_observations():
     assert recorded.result["observation"]["symbol"] == "AAPL"
     assert updated.result["observation"]["status"] == "rejected"
     assert store.get_observation(observation_id).follow_up["would_hit_stop"] is True
+
+
+def test_worker_can_run_live_safety_check():
+    store, agent_os, worker, _, _ = build_worker_context()
+    store.save_account_state(AccountState(buying_power=25_000, cash=20_000, equity=30_000))
+    store.save_position(PortfolioPosition(symbol="AAPL", quantity=2, average_price=150))
+    store.save_price_bars([PriceBar.model_validate(item) for item in bar_payload()])
+    agent = agent_os.register_agent(Agent(name="safety-agent", role=AgentRole.MONITORING))
+    task = agent_os.create_task(
+        AgentTask(
+            agent_id=agent.id,
+            kind="live.safety_check",
+            payload={"max_market_data_age_seconds": 60 * 60 * 24 * 365},
+        )
+    )
+
+    summary = worker.run_once()
+    completed = store.get_task(task.id)
+
+    assert summary.succeeded == 1
+    assert completed.status == "completed"
+    assert completed.result["passed"] is True
+    assert completed.result["issue_count"] == 0

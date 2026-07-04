@@ -12,6 +12,7 @@ from .backtest import MomentumBacktestConfig, MomentumBacktestEngine, backtest_r
 from .broker import MockRobinhoodGateway
 from .broker_order_sync import BrokerOrderSyncService
 from .execution_policy import ExecutionPolicy, ExecutionPolicyConfig
+from .live_safety import LiveSafetyConfig, LiveSafetyService
 from .market_data import DataQualityChecker, FeatureEngine, PriceBar
 from .models import AccountState, Agent, AgentMessage, AgentTask, BrokerOrderSnapshot, ObservationRecord, ObservationStatus, OrderProposalCreate
 from .observations import ObservationService
@@ -130,6 +131,13 @@ class ObservationUpdateRequest(BaseModel):
     status: ObservationStatus | None = None
 
 
+class LiveSafetyRequest(BaseModel):
+    max_pending_tasks: int = 100
+    max_running_tasks: int = 10
+    max_market_data_age_seconds: int = 86_400
+    max_submitted_order_age_seconds: int = 3_600
+
+
 def bad_request(exc: ValueError) -> HTTPException:
     return HTTPException(status_code=400, detail=str(exc))
 
@@ -234,6 +242,13 @@ async def sync_portfolio():
 @app.post("/broker/sync-orders")
 async def sync_broker_orders(limit: int = 50):
     return await broker_order_sync_service.sync_submitted(limit=limit)
+
+
+@app.post("/live/safety-check")
+async def live_safety_check(request: LiveSafetyRequest | None = None):
+    config = LiveSafetyConfig(**(request.model_dump() if request else {}))
+    service = LiveSafetyService(repository, order_workflow.broker, config)
+    return await service.check()
 
 
 @app.post("/orders/proposals")

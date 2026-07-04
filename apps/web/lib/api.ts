@@ -161,6 +161,21 @@ export type BrokerOrderSyncResult = {
   orders: Array<Record<string, unknown>>;
 };
 
+export type LiveSafetyIssue = {
+  code: string;
+  severity: "info" | "warning" | "error";
+  message: string;
+  details: Record<string, unknown>;
+};
+
+export type LiveSafetyReport = {
+  checked_at: string;
+  passed: boolean;
+  issue_count: number;
+  issues: LiveSafetyIssue[];
+  checks: Record<string, unknown>;
+};
+
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 
 async function getJson<T>(path: string): Promise<T> {
@@ -184,7 +199,7 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
 }
 
 export async function loadDashboardData() {
-  const [summary, agents, tasks, proposals, backtests, brokerOrders, audit, scores, observations] = await Promise.all([
+  const [summary, agents, tasks, proposals, backtests, brokerOrders, audit, scores, observations, safety] = await Promise.all([
     getJson<DashboardSummary>("/dashboard/summary"),
     getJson<{ agents: Agent[] }>("/agents"),
     getJson<{ tasks: AgentTask[] }>("/agents/tasks?limit=25"),
@@ -193,7 +208,8 @@ export async function loadDashboardData() {
     getJson<{ broker_orders: BrokerOrder[] }>("/broker/orders?limit=25"),
     getJson<{ events: AuditEvent[] }>("/audit"),
     postJson<{ scores: StrategyScore[] }>("/backtests/scores", { limit: 10 }),
-    getJson<{ observations: ObservationRecord[] }>("/observations?limit=25")
+    getJson<{ observations: ObservationRecord[] }>("/observations?limit=25"),
+    postJson<LiveSafetyReport>("/live/safety-check", {})
   ]);
 
   return {
@@ -205,7 +221,8 @@ export async function loadDashboardData() {
     brokerOrders: brokerOrders.broker_orders,
     audit: audit.events.slice(0, 25),
     scores: scores.scores,
-    observations: observations.observations
+    observations: observations.observations,
+    safety
   };
 }
 
@@ -231,4 +248,8 @@ export async function fetchBrokerQuotes(symbols: string[]) {
 
 export async function fetchBrokerTradability(symbols: string[]) {
   return postJson<{ tradability: EquityTradability[] }>("/broker/tradability", { symbols });
+}
+
+export async function runLiveSafetyCheck() {
+  return postJson<LiveSafetyReport>("/live/safety-check", {});
 }

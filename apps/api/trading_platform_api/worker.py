@@ -9,6 +9,7 @@ from datetime import timedelta
 
 from .backtest import MomentumBacktestConfig, MomentumBacktestEngine, backtest_record_from_result
 from .broker_order_sync import BrokerOrderSyncService
+from .live_safety import LiveSafetyConfig, LiveSafetyService
 from .market_data import DataQualityChecker, FeatureEngine, PriceBar
 from .models import AgentTask, ObservationRecord, ObservationStatus, utc_now
 from .observations import ObservationService
@@ -271,6 +272,22 @@ class ObservationTaskHandlers:
         return {"observation": record.model_dump(mode="json")}
 
 
+class LiveSafetyTaskHandlers:
+    def __init__(self, workflow: OrderWorkflow):
+        self.workflow = workflow
+
+    def check(self, task: AgentTask) -> dict[str, Any]:
+        config = LiveSafetyConfig(
+            max_pending_tasks=int(task.payload.get("max_pending_tasks", 100)),
+            max_running_tasks=int(task.payload.get("max_running_tasks", 10)),
+            max_market_data_age_seconds=int(task.payload.get("max_market_data_age_seconds", 86_400)),
+            max_submitted_order_age_seconds=int(task.payload.get("max_submitted_order_age_seconds", 3_600)),
+        )
+        service = LiveSafetyService(self.workflow.store, self.workflow.broker, config)
+        report = asyncio.run(service.check())
+        return report.model_dump(mode="json")
+
+
 def build_default_worker(store: Repository, workflow: OrderWorkflow) -> AgentTaskWorker:
     worker = AgentTaskWorker(store)
     quant_handlers = QuantTaskHandlers(workflow)
@@ -280,6 +297,7 @@ def build_default_worker(store: Repository, workflow: OrderWorkflow) -> AgentTas
     portfolio_handlers = PortfolioTaskHandlers(workflow)
     broker_handlers = BrokerTaskHandlers(workflow)
     observation_handlers = ObservationTaskHandlers(store)
+    live_safety_handlers = LiveSafetyTaskHandlers(workflow)
     worker.register("quant.momentum_proposal", quant_handlers.momentum_proposal)
     worker.register("market_data.quality_check", market_data_handlers.quality_check)
     worker.register("market_data.quote_snapshot", market_data_handlers.quote_snapshot)
@@ -290,4 +308,5 @@ def build_default_worker(store: Repository, workflow: OrderWorkflow) -> AgentTas
     worker.register("broker.reconcile_submitted", broker_handlers.reconcile_submitted)
     worker.register("observation.record", observation_handlers.record)
     worker.register("observation.update", observation_handlers.update)
+    worker.register("live.safety_check", live_safety_handlers.check)
     return worker

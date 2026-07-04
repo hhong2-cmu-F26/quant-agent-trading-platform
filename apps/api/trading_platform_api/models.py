@@ -71,6 +71,12 @@ class ObservationStatus(str, Enum):
     REJECTED = "rejected"
 
 
+class SafetySeverity(str, Enum):
+    INFO = "info"
+    WARNING = "warning"
+    ERROR = "error"
+
+
 class Agent(BaseModel):
     id: str = Field(default_factory=lambda: new_id("agent"))
     name: str
@@ -206,6 +212,21 @@ class ObservationRecord(BaseModel):
     status: ObservationStatus = ObservationStatus.OBSERVING
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
+
+
+class LiveSafetyIssue(BaseModel):
+    code: str
+    severity: SafetySeverity
+    message: str
+    details: dict[str, Any] = Field(default_factory=dict)
+
+
+class LiveSafetyReport(BaseModel):
+    checked_at: datetime = Field(default_factory=utc_now)
+    passed: bool
+    issue_count: int
+    issues: list[LiveSafetyIssue] = Field(default_factory=list)
+    checks: dict[str, Any] = Field(default_factory=dict)
 
 
 class OrderProposal(BaseModel):

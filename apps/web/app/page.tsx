@@ -23,6 +23,7 @@ import {
   cancelOrderProposal,
   fetchBrokerQuotes,
   fetchBrokerTradability,
+  runLiveSafetyCheck,
   runWorkerOnce,
   syncBrokerOrders,
   syncPortfolio,
@@ -30,6 +31,7 @@ import {
   type DashboardSummary,
   type EquityQuote,
   type EquityTradability,
+  type LiveSafetyReport,
   type PortfolioSyncResult,
   type WorkerRunSummary
 } from "../lib/api";
@@ -51,6 +53,8 @@ export default function DashboardPage() {
   const [syncRunning, setSyncRunning] = useState(false);
   const [orderSync, setOrderSync] = useState<BrokerOrderSyncResult | null>(null);
   const [orderSyncRunning, setOrderSyncRunning] = useState(false);
+  const [safetyReport, setSafetyReport] = useState<LiveSafetyReport | null>(null);
+  const [safetyRunning, setSafetyRunning] = useState(false);
   const [cancellingProposalId, setCancellingProposalId] = useState<string | null>(null);
 
   async function refresh() {
@@ -59,6 +63,7 @@ export default function DashboardPage() {
     try {
       const nextData = await loadDashboardData();
       setData(nextData);
+      setSafetyReport(nextData.safety);
       setUpdatedAt(new Date().toLocaleTimeString());
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : "Unable to load dashboard");
@@ -118,6 +123,20 @@ export default function DashboardPage() {
     }
   }
 
+  async function runSafetyCheck() {
+    setSafetyRunning(true);
+    setError(null);
+    try {
+      const result = await runLiveSafetyCheck();
+      setSafetyReport(result);
+      await refresh();
+    } catch (exc) {
+      setError(exc instanceof Error ? exc.message : "Unable to run safety check");
+    } finally {
+      setSafetyRunning(false);
+    }
+  }
+
   async function cancelProposal(proposalId: string) {
     setCancellingProposalId(proposalId);
     setError(null);
@@ -153,6 +172,7 @@ export default function DashboardPage() {
         <Metric icon={<ListChecks />} label="Orders" value={summary?.proposal_count ?? 0} detail={`${summary?.open_position_count ?? 0} open positions`} />
         <Metric icon={<BarChart3 />} label="Backtests" value={summary?.backtest_count ?? 0} detail={`${data?.scores.length ?? 0} scored`} />
         <Metric icon={<Eye />} label="Observations" value={summary?.observation_count ?? 0} detail={`${data?.observations.length ?? 0} visible`} />
+        <Metric icon={<ShieldCheck />} label="Safety" value={safetyReport?.passed ? "Pass" : "Review"} detail={`${safetyReport?.issue_count ?? 0} issues`} tone={safetyReport?.passed ? "ok" : "warn"} />
       </section>
 
       <section className="shell toolbar">
@@ -175,6 +195,10 @@ export default function DashboardPage() {
         <button className="actionButton secondary" onClick={runOrderSync} disabled={orderSyncRunning} type="button">
           <RefreshCw size={16} />
           {orderSyncRunning ? "Syncing" : "Sync Orders"}
+        </button>
+        <button className="actionButton secondary" onClick={runSafetyCheck} disabled={safetyRunning} type="button">
+          <ShieldCheck size={16} />
+          {safetyRunning ? "Checking" : "Safety Check"}
         </button>
         {workerRun && (
           <span className="statusText">
@@ -213,6 +237,34 @@ export default function DashboardPage() {
 function Operations({ data }: { data: DashboardData }) {
   return (
     <div className="grid two">
+      <Panel title="Live Safety" icon={<ShieldCheck />}>
+        <table>
+          <thead>
+            <tr>
+              <th>Severity</th>
+              <th>Code</th>
+              <th>Message</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.safety.issues.length === 0 ? (
+              <tr>
+                <td><Badge value="pass" /></td>
+                <td>live_safety</td>
+                <td>No active safety issues</td>
+              </tr>
+            ) : (
+              data.safety.issues.map((issue) => (
+                <tr key={`${issue.code}-${issue.message}`}>
+                  <td><Badge value={issue.severity} /></td>
+                  <td>{issue.code}</td>
+                  <td>{issue.message}</td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </Panel>
       <Panel title="Agent Tasks" icon={<TerminalSquare />}>
         <table>
           <thead>

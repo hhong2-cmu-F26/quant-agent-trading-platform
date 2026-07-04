@@ -129,7 +129,7 @@ h1 {
 
 .statusBand {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 12px;
   margin-bottom: 16px;
 }
@@ -339,6 +339,8 @@ code {
 
 .badge.completed,
 .badge.filled,
+.badge.pass,
+.badge.info,
 .badge.risk-approved,
 .badge.submitted {
   border-color: #9ecab5;
@@ -347,6 +349,7 @@ code {
 }
 
 .badge.failed,
+.badge.error,
 .badge.risk-rejected,
 .badge.cancelled,
 .badge.rejected {
@@ -356,6 +359,7 @@ code {
 }
 
 .badge.running,
+.badge.warning,
 .badge.pending,
 .badge.broker-reviewed,
 .badge.approved-for-execution {

@@ -17,7 +17,7 @@
 5. Operator Dashboard
    - Account, tasks, orders, broker orders, backtests, scores, audit, worker controls, broker sync controls.
 
-## Current Implementation Step
+## Completed Prompt-Derived Step
 
 6. Observation Registry
    - Add durable observation records for candidate rules/signals that must not enter live trading directly.
@@ -25,11 +25,11 @@
    - Add worker tasks for `observation.record` and `observation.update`.
    - Add dashboard visibility for observation count and queue.
 
-## Next Steps
-
 7. Live Safety Check Service
    - Check pending/running worker counts, duplicate strategy task patterns, stale market data, account availability, broker/local position mismatch, submitted-order age, and missing reconciliation snapshots.
    - Add `live.safety_check` worker task and dashboard panel.
+
+## Next Steps
 
 8. Protection Order Abstraction
    - Model required protection behavior per broker/asset class.
