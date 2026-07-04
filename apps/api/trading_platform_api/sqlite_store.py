@@ -8,7 +8,7 @@ from typing import TypeVar
 from pydantic import BaseModel
 
 from .market_data import PriceBar
-from .models import AccountState, Agent, AgentMessage, AgentTask, BacktestRecord, BrokerOrderSnapshot, DailyReviewReport, ObservationRecord, OrderProposal, PortfolioPosition, utc_now
+from .models import AccountState, Agent, AgentMessage, AgentTask, BacktestRecord, BrokerOrderSnapshot, DailyReviewReport, ObservationRecord, OrderProposal, PortfolioPosition, StrategyParameterChange, StrategyParameterSnapshot, utc_now
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
 
@@ -223,6 +223,36 @@ class SQLiteStore:
             key=lambda report: report.generated_at,
             reverse=True,
         )[:limit]
+
+    def save_parameter_snapshot(self, snapshot: StrategyParameterSnapshot) -> StrategyParameterSnapshot:
+        self._put("parameter_snapshot", snapshot.id, snapshot)
+        return snapshot
+
+    def get_parameter_snapshot(self, snapshot_id: str) -> StrategyParameterSnapshot | None:
+        return self._get("parameter_snapshot", snapshot_id, StrategyParameterSnapshot)
+
+    def list_parameter_snapshots(self, strategy_id: str | None = None, active_only: bool = False, limit: int = 50) -> list[StrategyParameterSnapshot]:
+        snapshots = self._list("parameter_snapshot", StrategyParameterSnapshot)
+        if strategy_id is not None:
+            snapshots = [snapshot for snapshot in snapshots if snapshot.strategy_id == strategy_id]
+        if active_only:
+            snapshots = [snapshot for snapshot in snapshots if snapshot.active]
+        return sorted(snapshots, key=lambda snapshot: snapshot.created_at, reverse=True)[:limit]
+
+    def save_parameter_change(self, change: StrategyParameterChange) -> StrategyParameterChange:
+        self._put("parameter_change", change.id, change)
+        return change
+
+    def get_parameter_change(self, change_id: str) -> StrategyParameterChange | None:
+        return self._get("parameter_change", change_id, StrategyParameterChange)
+
+    def list_parameter_changes(self, strategy_id: str | None = None, status: str | None = None, limit: int = 50) -> list[StrategyParameterChange]:
+        changes = self._list("parameter_change", StrategyParameterChange)
+        if strategy_id is not None:
+            changes = [change for change in changes if change.strategy_id == strategy_id]
+        if status is not None:
+            changes = [change for change in changes if change.status == status]
+        return sorted(changes, key=lambda change: change.created_at, reverse=True)[:limit]
 
     def audit(self, event_type: str, **payload) -> None:
         with self._connect() as conn:

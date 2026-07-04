@@ -108,6 +108,8 @@ observation.update
 live.safety_check
 protection.review
 daily_review.generate
+parameters.propose_change
+parameters.approve_change
 market_data.quote_snapshot
 market_data.tradability_check
 market_data.quality_check

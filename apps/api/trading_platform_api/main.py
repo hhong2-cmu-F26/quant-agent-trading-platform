@@ -15,10 +15,11 @@ from .daily_review import DailyReviewService
 from .execution_policy import ExecutionPolicy, ExecutionPolicyConfig
 from .live_safety import LiveSafetyConfig, LiveSafetyService
 from .market_data import DataQualityChecker, FeatureEngine, PriceBar
-from .models import AccountState, Agent, AgentMessage, AgentTask, BrokerOrderSnapshot, DailyReviewReport, ObservationRecord, ObservationStatus, OrderProposalCreate
+from .models import AccountState, Agent, AgentMessage, AgentTask, BrokerOrderSnapshot, DailyReviewReport, ObservationRecord, ObservationStatus, OrderProposalCreate, StrategyParameterChange, StrategyParameterSnapshot
 from .observations import ObservationService
 from .orders import OrderWorkflow
 from .paper import PaperTrade, PaperTradingEngine
+from .parameter_governance import ParameterGovernanceService
 from .portfolio_sync import PortfolioSyncService
 from .reconciliation import ReconciliationService
 from .risk import PortfolioRiskEngine
@@ -58,6 +59,7 @@ observation_service = ObservationService(repository)
 portfolio_sync_service = PortfolioSyncService(repository, order_workflow.broker)
 broker_order_sync_service = BrokerOrderSyncService(repository, order_workflow.broker)
 daily_review_service = DailyReviewService(repository)
+parameter_governance_service = ParameterGovernanceService(repository)
 task_worker = build_default_worker(repository, order_workflow)
 
 
@@ -153,6 +155,26 @@ class LiveSafetyRequest(BaseModel):
 class DailyReviewRequest(BaseModel):
     report_date: str | None = None
     notes: str = ""
+
+
+class ParameterSnapshotRequest(BaseModel):
+    strategy_id: str
+    parameters: dict = Field(default_factory=dict)
+    source: str = "manual"
+    active: bool = False
+
+
+class ParameterChangeRequest(BaseModel):
+    strategy_id: str
+    proposed_parameters: dict = Field(default_factory=dict)
+    rationale: str = ""
+    evidence: dict = Field(default_factory=dict)
+    proposed_by: str | None = None
+
+
+class ParameterDecisionRequest(BaseModel):
+    approved_by: str | None = None
+    reason: str = ""
 
 
 def bad_request(exc: ValueError) -> HTTPException:
@@ -348,6 +370,71 @@ async def cancel_order(proposal_id: str):
 @app.get("/audit")
 async def audit_log() -> dict:
     return {"events": repository.list_audit_events()}
+
+
+@app.post("/strategy-parameters/snapshots", response_model=StrategyParameterSnapshot)
+async def create_parameter_snapshot(request: ParameterSnapshotRequest) -> StrategyParameterSnapshot:
+    try:
+        return parameter_governance_service.create_snapshot(
+            request.strategy_id,
+            request.parameters,
+            source=request.source,
+            active=request.active,
+        )
+    except ValueError as exc:
+        raise bad_request(exc) from exc
+
+
+@app.get("/strategy-parameters/snapshots")
+async def list_parameter_snapshots(strategy_id: str | None = None, active_only: bool = False, limit: int = 50) -> dict:
+    return {"snapshots": parameter_governance_service.list_snapshots(strategy_id=strategy_id, active_only=active_only, limit=limit)}
+
+
+@app.get("/strategy-parameters/active/{strategy_id}")
+async def get_active_parameter_snapshot(strategy_id: str):
+    snapshot = parameter_governance_service.active_snapshot(strategy_id)
+    if not snapshot:
+        raise HTTPException(status_code=404, detail="active parameter snapshot not found")
+    return snapshot
+
+
+@app.post("/strategy-parameters/changes", response_model=StrategyParameterChange)
+async def propose_parameter_change(request: ParameterChangeRequest) -> StrategyParameterChange:
+    try:
+        return parameter_governance_service.propose(
+            request.strategy_id,
+            request.proposed_parameters,
+            rationale=request.rationale,
+            evidence=request.evidence,
+            proposed_by=request.proposed_by,
+        )
+    except ValueError as exc:
+        raise bad_request(exc) from exc
+
+
+@app.get("/strategy-parameters/changes")
+async def list_parameter_changes(strategy_id: str | None = None, status: str | None = None, limit: int = 50) -> dict:
+    return {"changes": parameter_governance_service.list_changes(strategy_id=strategy_id, status=status, limit=limit)}
+
+
+@app.post("/strategy-parameters/changes/{change_id}/approve", response_model=StrategyParameterChange)
+async def approve_parameter_change(change_id: str, request: ParameterDecisionRequest | None = None) -> StrategyParameterChange:
+    try:
+        return parameter_governance_service.approve(change_id, approved_by=request.approved_by if request else None)
+    except ValueError as exc:
+        raise bad_request(exc) from exc
+
+
+@app.post("/strategy-parameters/changes/{change_id}/reject", response_model=StrategyParameterChange)
+async def reject_parameter_change(change_id: str, request: ParameterDecisionRequest | None = None) -> StrategyParameterChange:
+    try:
+        return parameter_governance_service.reject(
+            change_id,
+            reason=request.reason if request else "",
+            approved_by=request.approved_by if request else None,
+        )
+    except ValueError as exc:
+        raise bad_request(exc) from exc
 
 
 @app.post("/reports/daily", response_model=DailyReviewReport)

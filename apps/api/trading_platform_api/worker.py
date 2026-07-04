@@ -15,6 +15,7 @@ from .market_data import DataQualityChecker, FeatureEngine, PriceBar
 from .models import AgentTask, ObservationRecord, ObservationStatus, utc_now
 from .observations import ObservationService
 from .orders import OrderWorkflow
+from .parameter_governance import ParameterGovernanceService
 from .portfolio_sync import PortfolioSyncService
 from .scoring import StrategyScorer, StrategyScoringConfig
 from .store import Repository
@@ -326,6 +327,36 @@ class DailyReviewTaskHandlers:
         return {"report": report.model_dump(mode="json")}
 
 
+class ParameterGovernanceTaskHandlers:
+    def __init__(self, store: Repository):
+        self.service = ParameterGovernanceService(store)
+
+    def propose(self, task: AgentTask) -> dict[str, Any]:
+        strategy_id = str(task.payload.get("strategy_id") or "").strip()
+        parameters = task.payload.get("proposed_parameters") or task.payload.get("parameters") or {}
+        if not isinstance(parameters, dict):
+            raise ValueError("payload.proposed_parameters must be an object")
+        change = self.service.propose(
+            strategy_id,
+            parameters,
+            rationale=str(task.payload.get("rationale") or ""),
+            evidence=task.payload.get("evidence") if isinstance(task.payload.get("evidence"), dict) else {},
+            proposed_by=task.agent_id,
+        )
+        return {"change": change.model_dump(mode="json")}
+
+    def approve(self, task: AgentTask) -> dict[str, Any]:
+        change_id = str(task.payload.get("change_id") or "").strip()
+        if not change_id:
+            raise ValueError("payload.change_id is required")
+        change = self.service.approve(change_id, approved_by=task.agent_id)
+        snapshot = self.service.active_snapshot(change.strategy_id)
+        return {
+            "change": change.model_dump(mode="json"),
+            "active_snapshot": snapshot.model_dump(mode="json") if snapshot else None,
+        }
+
+
 def build_default_worker(store: Repository, workflow: OrderWorkflow) -> AgentTaskWorker:
     worker = AgentTaskWorker(store)
     quant_handlers = QuantTaskHandlers(workflow)
@@ -338,6 +369,7 @@ def build_default_worker(store: Repository, workflow: OrderWorkflow) -> AgentTas
     observation_handlers = ObservationTaskHandlers(store)
     live_safety_handlers = LiveSafetyTaskHandlers(workflow)
     daily_review_handlers = DailyReviewTaskHandlers(store)
+    parameter_handlers = ParameterGovernanceTaskHandlers(store)
     worker.register("quant.momentum_proposal", quant_handlers.momentum_proposal)
     worker.register("market_data.quality_check", market_data_handlers.quality_check)
     worker.register("market_data.quote_snapshot", market_data_handlers.quote_snapshot)
@@ -351,4 +383,6 @@ def build_default_worker(store: Repository, workflow: OrderWorkflow) -> AgentTas
     worker.register("observation.update", observation_handlers.update)
     worker.register("live.safety_check", live_safety_handlers.check)
     worker.register("daily_review.generate", daily_review_handlers.generate)
+    worker.register("parameters.propose_change", parameter_handlers.propose)
+    worker.register("parameters.approve_change", parameter_handlers.approve)
     return worker

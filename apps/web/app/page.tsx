@@ -564,6 +564,52 @@ function Research({ data }: { data: DashboardData }) {
           </tbody>
         </table>
       </Panel>
+      <Panel title="Parameter Governance" icon={<ListChecks />}>
+        <table>
+          <thead>
+            <tr>
+              <th>Strategy</th>
+              <th>Status</th>
+              <th>Key Params</th>
+              <th>Updated</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.parameterChanges.length === 0 && data.parameterSnapshots.length === 0 ? (
+              <tr>
+                <td>long_momentum_v1</td>
+                <td>none</td>
+                <td>-</td>
+                <td>-</td>
+              </tr>
+            ) : (
+              [
+                ...data.parameterChanges.map((change) => ({
+                  id: change.id,
+                  strategy: change.strategy_id,
+                  status: change.status,
+                  params: change.proposed_parameters,
+                  updated: change.updated_at
+                })),
+                ...data.parameterSnapshots.filter((snapshot) => snapshot.active).map((snapshot) => ({
+                  id: snapshot.id,
+                  strategy: snapshot.strategy_id,
+                  status: "active",
+                  params: snapshot.parameters,
+                  updated: snapshot.created_at
+                }))
+              ].map((item) => (
+                <tr key={item.id}>
+                  <td>{item.strategy}</td>
+                  <td><Badge value={item.status} /></td>
+                  <td>{parameterSummary(item.params)}</td>
+                  <td>{time(item.updated)}</td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </Panel>
       <Panel title="Broker Symbol Check" icon={<Search />}>
         <div className="inlineForm">
           <input value={symbolsText} onChange={(event) => setSymbolsText(event.target.value)} aria-label="Symbols" />
@@ -679,6 +725,14 @@ function marketRegime(value: unknown) {
   const regimes = (value as { market_regime?: Record<string, unknown> }).market_regime;
   const first = regimes ? Object.keys(regimes)[0] : "";
   return first || "-";
+}
+
+function parameterSummary(value: Record<string, unknown>) {
+  const keys = ["min_momentum", "max_volatility", "target_notional"];
+  return keys
+    .filter((key) => value[key] !== undefined)
+    .map((key) => `${key.replaceAll("_", " ")} ${value[key]}`)
+    .join(", ") || "-";
 }
 
 function toNumber(value: unknown) {

@@ -42,11 +42,11 @@
    - Add grouped performance by timeframe, trigger kind, risk level, and market regime.
    - Add out-of-sample scoring metadata.
 
-## Next Steps
-
 11. Parameter Governance
    - Add strategy parameter snapshots and change proposals.
    - Require explicit approval before live parameter changes.
+
+## Next Steps
 
 12. Production Transport
    - Wire the Robinhood MCP transport behind `RobinhoodMCPGateway`.

@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from typing import Protocol
 
 from .market_data import PriceBar
-from .models import AccountState, Agent, AgentMessage, AgentTask, BacktestRecord, BrokerOrderSnapshot, DailyReviewReport, ObservationRecord, OrderProposal, PortfolioPosition
+from .models import AccountState, Agent, AgentMessage, AgentTask, BacktestRecord, BrokerOrderSnapshot, DailyReviewReport, ObservationRecord, OrderProposal, PortfolioPosition, StrategyParameterChange, StrategyParameterSnapshot
 
 
 class Repository(Protocol):
@@ -45,6 +45,12 @@ class Repository(Protocol):
     def save_daily_report(self, report: DailyReviewReport) -> DailyReviewReport: ...
     def get_daily_report(self, report_id: str) -> DailyReviewReport | None: ...
     def list_daily_reports(self, limit: int = 50) -> list[DailyReviewReport]: ...
+    def save_parameter_snapshot(self, snapshot: StrategyParameterSnapshot) -> StrategyParameterSnapshot: ...
+    def get_parameter_snapshot(self, snapshot_id: str) -> StrategyParameterSnapshot | None: ...
+    def list_parameter_snapshots(self, strategy_id: str | None = None, active_only: bool = False, limit: int = 50) -> list[StrategyParameterSnapshot]: ...
+    def save_parameter_change(self, change: StrategyParameterChange) -> StrategyParameterChange: ...
+    def get_parameter_change(self, change_id: str) -> StrategyParameterChange | None: ...
+    def list_parameter_changes(self, strategy_id: str | None = None, status: str | None = None, limit: int = 50) -> list[StrategyParameterChange]: ...
     def audit(self, event_type: str, **payload) -> None: ...
     def list_audit_events(self) -> list[dict]: ...
 
@@ -62,6 +68,8 @@ class InMemoryStore:
     backtests: dict[str, BacktestRecord] = field(default_factory=dict)
     observations: dict[str, ObservationRecord] = field(default_factory=dict)
     daily_reports: dict[str, DailyReviewReport] = field(default_factory=dict)
+    parameter_snapshots: dict[str, StrategyParameterSnapshot] = field(default_factory=dict)
+    parameter_changes: dict[str, StrategyParameterChange] = field(default_factory=dict)
     audit_events: list[dict] = field(default_factory=list)
 
     def add_agent(self, agent: Agent) -> Agent:
@@ -217,6 +225,36 @@ class InMemoryStore:
 
     def list_daily_reports(self, limit: int = 50) -> list[DailyReviewReport]:
         return sorted(self.daily_reports.values(), key=lambda report: report.generated_at, reverse=True)[:limit]
+
+    def save_parameter_snapshot(self, snapshot: StrategyParameterSnapshot) -> StrategyParameterSnapshot:
+        self.parameter_snapshots[snapshot.id] = snapshot
+        return snapshot
+
+    def get_parameter_snapshot(self, snapshot_id: str) -> StrategyParameterSnapshot | None:
+        return self.parameter_snapshots.get(snapshot_id)
+
+    def list_parameter_snapshots(self, strategy_id: str | None = None, active_only: bool = False, limit: int = 50) -> list[StrategyParameterSnapshot]:
+        snapshots = list(self.parameter_snapshots.values())
+        if strategy_id is not None:
+            snapshots = [snapshot for snapshot in snapshots if snapshot.strategy_id == strategy_id]
+        if active_only:
+            snapshots = [snapshot for snapshot in snapshots if snapshot.active]
+        return sorted(snapshots, key=lambda snapshot: snapshot.created_at, reverse=True)[:limit]
+
+    def save_parameter_change(self, change: StrategyParameterChange) -> StrategyParameterChange:
+        self.parameter_changes[change.id] = change
+        return change
+
+    def get_parameter_change(self, change_id: str) -> StrategyParameterChange | None:
+        return self.parameter_changes.get(change_id)
+
+    def list_parameter_changes(self, strategy_id: str | None = None, status: str | None = None, limit: int = 50) -> list[StrategyParameterChange]:
+        changes = list(self.parameter_changes.values())
+        if strategy_id is not None:
+            changes = [change for change in changes if change.strategy_id == strategy_id]
+        if status is not None:
+            changes = [change for change in changes if change.status == status]
+        return sorted(changes, key=lambda change: change.created_at, reverse=True)[:limit]
 
     def audit(self, event_type: str, **payload) -> None:
         self.audit_events.append(

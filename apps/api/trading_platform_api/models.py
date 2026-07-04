@@ -77,6 +77,12 @@ class SafetySeverity(str, Enum):
     ERROR = "error"
 
 
+class ParameterChangeStatus(str, Enum):
+    PROPOSED = "proposed"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+
+
 class Agent(BaseModel):
     id: str = Field(default_factory=lambda: new_id("agent"))
     name: str
@@ -255,6 +261,31 @@ class DailyReviewReport(BaseModel):
     anomalies: list[str] = Field(default_factory=list)
     next_observation_focus: list[dict[str, Any]] = Field(default_factory=list)
     notes: str = ""
+
+
+class StrategyParameterSnapshot(BaseModel):
+    id: str = Field(default_factory=lambda: new_id("param_snapshot"))
+    strategy_id: str
+    parameters: dict[str, Any] = Field(default_factory=dict)
+    source: str = "manual"
+    active: bool = False
+    created_at: datetime = Field(default_factory=utc_now)
+    approved_change_id: str | None = None
+
+
+class StrategyParameterChange(BaseModel):
+    id: str = Field(default_factory=lambda: new_id("param_change"))
+    strategy_id: str
+    proposed_parameters: dict[str, Any] = Field(default_factory=dict)
+    rationale: str = ""
+    evidence: dict[str, Any] = Field(default_factory=dict)
+    status: ParameterChangeStatus = ParameterChangeStatus.PROPOSED
+    proposed_by: str | None = None
+    approved_by: str | None = None
+    rejection_reason: str | None = None
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+    approved_snapshot_id: str | None = None
 
 
 class OrderProposal(BaseModel):

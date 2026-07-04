@@ -413,3 +413,37 @@ def test_worker_can_generate_daily_review():
     assert completed.result["report"]["report_date"] == "2026-07-04"
     assert completed.result["report"]["account_summary"]["equity"] == 30_000
     assert store.list_daily_reports(limit=1)[0].notes == "operator close"
+
+
+def test_worker_can_propose_and_approve_parameter_change():
+    store, agent_os, worker, _, _ = build_worker_context()
+    agent = agent_os.register_agent(Agent(name="parameter-agent", role=AgentRole.QUANT_RESEARCH))
+    propose_task = agent_os.create_task(
+        AgentTask(
+            agent_id=agent.id,
+            kind="parameters.propose_change",
+            payload={
+                "strategy_id": "long_momentum_v1",
+                "proposed_parameters": {"min_momentum": 0.02, "max_volatility": 0.5, "target_notional": 750},
+                "rationale": "holdout improved",
+            },
+        )
+    )
+
+    first_summary = worker.run_once()
+    proposed = store.get_task(propose_task.id)
+    approve_task = agent_os.create_task(
+        AgentTask(
+            agent_id=agent.id,
+            kind="parameters.approve_change",
+            payload={"change_id": proposed.result["change"]["id"]},
+        )
+    )
+    second_summary = worker.run_once()
+    approved = store.get_task(approve_task.id)
+
+    assert first_summary.succeeded == 1
+    assert second_summary.succeeded == 1
+    assert proposed.result["change"]["status"] == "proposed"
+    assert approved.result["change"]["status"] == "approved"
+    assert approved.result["active_snapshot"]["parameters"]["target_notional"] == 750

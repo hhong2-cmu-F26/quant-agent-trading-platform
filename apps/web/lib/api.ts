@@ -202,6 +202,31 @@ export type DailyReviewReport = {
   notes: string;
 };
 
+export type StrategyParameterSnapshot = {
+  id: string;
+  strategy_id: string;
+  parameters: Record<string, unknown>;
+  source: string;
+  active: boolean;
+  created_at: string;
+  approved_change_id?: string | null;
+};
+
+export type StrategyParameterChange = {
+  id: string;
+  strategy_id: string;
+  proposed_parameters: Record<string, unknown>;
+  rationale: string;
+  evidence: Record<string, unknown>;
+  status: string;
+  proposed_by?: string | null;
+  approved_by?: string | null;
+  rejection_reason?: string | null;
+  created_at: string;
+  updated_at: string;
+  approved_snapshot_id?: string | null;
+};
+
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 
 async function getJson<T>(path: string): Promise<T> {
@@ -225,7 +250,7 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
 }
 
 export async function loadDashboardData() {
-  const [summary, agents, tasks, proposals, backtests, brokerOrders, audit, scores, observations, safety, dailyReports] = await Promise.all([
+  const [summary, agents, tasks, proposals, backtests, brokerOrders, audit, scores, observations, safety, dailyReports, parameterSnapshots, parameterChanges] = await Promise.all([
     getJson<DashboardSummary>("/dashboard/summary"),
     getJson<{ agents: Agent[] }>("/agents"),
     getJson<{ tasks: AgentTask[] }>("/agents/tasks?limit=25"),
@@ -236,7 +261,9 @@ export async function loadDashboardData() {
     postJson<{ scores: StrategyScore[] }>("/backtests/scores", { limit: 10 }),
     getJson<{ observations: ObservationRecord[] }>("/observations?limit=25"),
     postJson<LiveSafetyReport>("/live/safety-check", {}),
-    getJson<{ reports: DailyReviewReport[] }>("/reports/daily?limit=10")
+    getJson<{ reports: DailyReviewReport[] }>("/reports/daily?limit=10"),
+    getJson<{ snapshots: StrategyParameterSnapshot[] }>("/strategy-parameters/snapshots?limit=10"),
+    getJson<{ changes: StrategyParameterChange[] }>("/strategy-parameters/changes?limit=10")
   ]);
 
   return {
@@ -250,7 +277,9 @@ export async function loadDashboardData() {
     scores: scores.scores,
     observations: observations.observations,
     safety,
-    dailyReports: dailyReports.reports
+    dailyReports: dailyReports.reports,
+    parameterSnapshots: parameterSnapshots.snapshots,
+    parameterChanges: parameterChanges.changes
   };
 }
 
