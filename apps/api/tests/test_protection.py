@@ -10,6 +10,7 @@ from trading_platform_api.broker import MockRobinhoodGateway
 from trading_platform_api.execution_policy import ExecutionPolicy, ExecutionPolicyConfig
 from trading_platform_api.models import Agent, AgentRole, OrderProposalCreate, OrderSide, OrderType, PortfolioPosition, ProtectionPlan
 from trading_platform_api.orders import OrderWorkflow
+from trading_platform_api.protection import ProtectionService
 from trading_platform_api.risk import RiskEngine
 from trading_platform_api.store import InMemoryStore
 
@@ -27,8 +28,8 @@ def build_workflow():
     return store, workflow, agent
 
 
-def test_buy_entry_requires_explicit_protection_plan():
-    _, workflow, agent = build_workflow()
+def test_buy_entry_requires_protection_plan():
+    store, workflow, agent = build_workflow()
     proposal = workflow.create_proposal(
         OrderProposalCreate(
             agent_id=agent.id,
@@ -44,9 +45,10 @@ def test_buy_entry_requires_explicit_protection_plan():
 
     assert reviewed.protection.approved is False
     assert "buy entry requires an explicit protection plan" in reviewed.protection.reasons
+    assert store.list_audit_events()[-1]["event_type"] == "order_protection_reviewed"
 
 
-def test_buy_entry_approves_valid_stop_loss_plan():
+def test_buy_entry_accepts_bounded_stop_loss_plan():
     _, workflow, agent = build_workflow()
     proposal = workflow.create_proposal(
         OrderProposalCreate(
@@ -56,7 +58,7 @@ def test_buy_entry_approves_valid_stop_loss_plan():
             quantity=1,
             order_type=OrderType.LIMIT,
             limit_price=100,
-            protection_plan=ProtectionPlan(stop_loss_price=95, take_profit_price=110, max_loss_pct=5),
+            protection_plan=ProtectionPlan(stop_loss_price=95, take_profit_price=110),
         )
     )
 
@@ -66,7 +68,27 @@ def test_buy_entry_approves_valid_stop_loss_plan():
     assert reviewed.protection.checks["entry_loss_pct"] == 5
 
 
-def test_sell_exit_cannot_exceed_current_position():
+def test_buy_entry_rejects_unbounded_loss_plan():
+    _, workflow, agent = build_workflow()
+    proposal = workflow.create_proposal(
+        OrderProposalCreate(
+            agent_id=agent.id,
+            symbol="AAPL",
+            side=OrderSide.BUY,
+            quantity=1,
+            order_type=OrderType.LIMIT,
+            limit_price=100,
+            protection_plan=ProtectionPlan(stop_loss_price=80),
+        )
+    )
+
+    reviewed = workflow.protection_review(proposal.id)
+
+    assert reviewed.protection.approved is False
+    assert "entry loss exceeds configured protection limit" in reviewed.protection.reasons
+
+
+def test_sell_exit_requires_existing_position_quantity():
     store, workflow, agent = build_workflow()
     store.save_position(PortfolioPosition(symbol="AAPL", quantity=2, average_price=100))
     proposal = workflow.create_proposal(
