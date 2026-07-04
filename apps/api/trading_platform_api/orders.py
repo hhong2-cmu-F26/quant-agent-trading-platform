@@ -3,6 +3,7 @@ from __future__ import annotations
 from .broker import BrokerGateway
 from .execution_policy import ExecutionPolicy
 from .models import OrderProposal, OrderProposalCreate, ProposalStatus, utc_now
+from .protection import ProtectionService
 from .risk import RiskEngine
 from .store import Repository
 
@@ -19,6 +20,7 @@ class OrderWorkflow:
         self.risk = risk
         self.broker = broker
         self.execution_policy = execution_policy or ExecutionPolicy()
+        self.protection = ProtectionService(store)
 
     def create_proposal(self, request: OrderProposalCreate) -> OrderProposal:
         if not self.store.get_agent(request.agent_id):
@@ -43,6 +45,11 @@ class OrderWorkflow:
             reasons=decision.reasons,
         )
         return proposal
+
+    def protection_review(self, proposal_id: str) -> OrderProposal:
+        proposal = self._get(proposal_id)
+        self.protection.review(proposal)
+        return self._get(proposal_id)
 
     async def broker_review(self, proposal_id: str) -> OrderProposal:
         proposal = self._get(proposal_id)

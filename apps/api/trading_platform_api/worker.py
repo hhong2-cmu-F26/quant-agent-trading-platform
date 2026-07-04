@@ -251,6 +251,21 @@ class BrokerTaskHandlers:
         return asyncio.run(self.order_sync.sync_submitted(limit=limit))
 
 
+class ProtectionTaskHandlers:
+    def __init__(self, workflow: OrderWorkflow):
+        self.workflow = workflow
+
+    def review(self, task: AgentTask) -> dict[str, Any]:
+        proposal_id = str(task.payload.get("proposal_id") or "").strip()
+        if not proposal_id:
+            raise ValueError("payload.proposal_id is required")
+        proposal = self.workflow.protection_review(proposal_id)
+        return {
+            "proposal_id": proposal.id,
+            "protection": proposal.protection.model_dump(mode="json") if proposal.protection else None,
+        }
+
+
 class ObservationTaskHandlers:
     def __init__(self, store: Repository):
         self.service = ObservationService(store)
@@ -296,6 +311,7 @@ def build_default_worker(store: Repository, workflow: OrderWorkflow) -> AgentTas
     scoring_handlers = StrategyScoringTaskHandlers(store)
     portfolio_handlers = PortfolioTaskHandlers(workflow)
     broker_handlers = BrokerTaskHandlers(workflow)
+    protection_handlers = ProtectionTaskHandlers(workflow)
     observation_handlers = ObservationTaskHandlers(store)
     live_safety_handlers = LiveSafetyTaskHandlers(workflow)
     worker.register("quant.momentum_proposal", quant_handlers.momentum_proposal)
@@ -306,6 +322,7 @@ def build_default_worker(store: Repository, workflow: OrderWorkflow) -> AgentTas
     worker.register("strategy.score_backtests", scoring_handlers.score_backtests)
     worker.register("portfolio.sync", portfolio_handlers.sync)
     worker.register("broker.reconcile_submitted", broker_handlers.reconcile_submitted)
+    worker.register("protection.review", protection_handlers.review)
     worker.register("observation.record", observation_handlers.record)
     worker.register("observation.update", observation_handlers.update)
     worker.register("live.safety_check", live_safety_handlers.check)

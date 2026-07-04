@@ -22,6 +22,7 @@ from trading_platform_api.models import (
     OrderSide,
     OrderType,
     PortfolioPosition,
+    ProtectionPlan,
 )
 from trading_platform_api.orders import OrderWorkflow
 from trading_platform_api.risk import RiskEngine
@@ -359,3 +360,34 @@ def test_worker_can_run_live_safety_check():
     assert completed.status == "completed"
     assert completed.result["passed"] is True
     assert completed.result["issue_count"] == 0
+
+
+def test_worker_can_run_protection_review():
+    store, agent_os, worker, workflow, _ = build_worker_context()
+    agent = agent_os.register_agent(Agent(name="protection-worker-agent", role=AgentRole.RISK))
+    proposal = workflow.create_proposal(
+        OrderProposalCreate(
+            agent_id=agent.id,
+            symbol="AAPL",
+            side=OrderSide.BUY,
+            quantity=1,
+            order_type=OrderType.LIMIT,
+            limit_price=100,
+            protection_plan=ProtectionPlan(stop_loss_price=95, take_profit_price=110, max_loss_pct=5),
+        )
+    )
+    task = agent_os.create_task(
+        AgentTask(
+            agent_id=agent.id,
+            kind="protection.review",
+            payload={"proposal_id": proposal.id},
+        )
+    )
+
+    summary = worker.run_once()
+    completed = store.get_task(task.id)
+
+    assert summary.succeeded == 1
+    assert completed.status == "completed"
+    assert completed.result["protection"]["approved"] is True
+    assert store.get_proposal(proposal.id).protection.approved is True

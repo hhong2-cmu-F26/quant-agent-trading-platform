@@ -29,12 +29,12 @@
    - Check pending/running worker counts, duplicate strategy task patterns, stale market data, account availability, broker/local position mismatch, submitted-order age, and missing reconciliation snapshots.
    - Add `live.safety_check` worker task and dashboard panel.
 
-## Next Steps
-
 8. Protection Order Abstraction
    - Model required protection behavior per broker/asset class.
    - For equities, begin with policy annotations and sell-side exit checks.
    - For future crypto/perps, map to stop loss, take profit, reduceOnly, and funding filters.
+
+## Next Steps
 
 9. Daily Review Report
    - Generate account summary, realized/unrealized PnL placeholders, trade counts, costs, drawdown, current risk, anomalies, and next observation focus.

@@ -23,6 +23,7 @@ Current status:
 - query APIs exist for agents, tasks, messages, proposals, broker orders, positions, and dashboard summary
 - order proposal state machine exists with risk review and mock broker submission
 - risk review can include durable account buying power and current position concentration
+- protection review records explicit entry protection plans and validates sell-side exits
 - SQLite persistence is the default API repository
 - audit events are durable
 
@@ -49,6 +50,7 @@ Current status:
 - risk-adjusted strategy scorecards rank persisted backtests for research agents
 - observation records keep unproven candidate rules out of live trading until reviewed
 - live safety checks report account, task, data freshness, reconciliation, and position-consistency issues
+- protection review keeps entry/exit protection decisions separate from live parameter changes
 - these modules intentionally have no FastAPI dependency so workers and tests can reuse them
 
 ## Phase 3: Robinhood MCP Gateway

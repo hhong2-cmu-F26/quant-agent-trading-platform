@@ -280,6 +280,14 @@ async def risk_review(proposal_id: str):
         raise bad_request(exc) from exc
 
 
+@app.post("/orders/proposals/{proposal_id}/protection-review")
+async def protection_review(proposal_id: str):
+    try:
+        return order_workflow.protection_review(proposal_id)
+    except ValueError as exc:
+        raise bad_request(exc) from exc
+
+
 @app.post("/orders/proposals/{proposal_id}/broker-review")
 async def broker_review(proposal_id: str):
     try:

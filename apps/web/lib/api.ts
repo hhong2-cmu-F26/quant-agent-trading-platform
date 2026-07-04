@@ -43,7 +43,19 @@ export type OrderProposal = {
   rationale: string;
   strategy_id?: string | null;
   status: string;
+  protection_plan?: {
+    required: boolean;
+    stop_loss_price?: number | null;
+    take_profit_price?: number | null;
+    max_loss_pct?: number | null;
+    notes: string;
+  } | null;
   risk?: {
+    approved: boolean;
+    reasons: string[];
+    checks: Record<string, unknown>;
+  } | null;
+  protection?: {
     approved: boolean;
     reasons: string[];
     checks: Record<string, unknown>;
@@ -240,6 +252,10 @@ export async function syncBrokerOrders(limit = 50) {
 
 export async function cancelOrderProposal(proposalId: string) {
   return postJson<OrderProposal>(`/orders/proposals/${proposalId}/cancel`, {});
+}
+
+export async function reviewProtection(proposalId: string) {
+  return postJson<OrderProposal>(`/orders/proposals/${proposalId}/protection-review`, {});
 }
 
 export async function fetchBrokerQuotes(symbols: string[]) {

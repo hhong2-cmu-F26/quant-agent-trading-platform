@@ -117,6 +117,7 @@ class OrderProposalCreate(BaseModel):
     limit_price: float | None = None
     rationale: str = ""
     strategy_id: str | None = None
+    protection_plan: "ProtectionPlan | None" = None
 
 
 class RiskDecision(BaseModel):
@@ -133,6 +134,20 @@ class BrokerReview(BaseModel):
 
 
 class ExecutionPolicyDecision(BaseModel):
+    approved: bool
+    reasons: list[str] = Field(default_factory=list)
+    checks: dict[str, Any] = Field(default_factory=dict)
+
+
+class ProtectionPlan(BaseModel):
+    required: bool = True
+    stop_loss_price: float | None = None
+    take_profit_price: float | None = None
+    max_loss_pct: float | None = None
+    notes: str = ""
+
+
+class ProtectionDecision(BaseModel):
     approved: bool
     reasons: list[str] = Field(default_factory=list)
     checks: dict[str, Any] = Field(default_factory=dict)
@@ -239,8 +254,10 @@ class OrderProposal(BaseModel):
     limit_price: float | None = None
     rationale: str = ""
     strategy_id: str | None = None
+    protection_plan: ProtectionPlan | None = None
     status: ProposalStatus = ProposalStatus.PROPOSED
     risk: RiskDecision | None = None
+    protection: ProtectionDecision | None = None
     broker_review: BrokerReview | None = None
     execution_policy: ExecutionPolicyDecision | None = None
     execution: ExecutionReceipt | None = None

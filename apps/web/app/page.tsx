@@ -23,6 +23,7 @@ import {
   cancelOrderProposal,
   fetchBrokerQuotes,
   fetchBrokerTradability,
+  reviewProtection,
   runLiveSafetyCheck,
   runWorkerOnce,
   syncBrokerOrders,
@@ -55,6 +56,7 @@ export default function DashboardPage() {
   const [orderSyncRunning, setOrderSyncRunning] = useState(false);
   const [safetyReport, setSafetyReport] = useState<LiveSafetyReport | null>(null);
   const [safetyRunning, setSafetyRunning] = useState(false);
+  const [protectingProposalId, setProtectingProposalId] = useState<string | null>(null);
   const [cancellingProposalId, setCancellingProposalId] = useState<string | null>(null);
 
   async function refresh() {
@@ -150,6 +152,19 @@ export default function DashboardPage() {
     }
   }
 
+  async function runProtectionReview(proposalId: string) {
+    setProtectingProposalId(proposalId);
+    setError(null);
+    try {
+      await reviewProtection(proposalId);
+      await refresh();
+    } catch (exc) {
+      setError(exc instanceof Error ? exc.message : "Unable to review protection");
+    } finally {
+      setProtectingProposalId(null);
+    }
+  }
+
   return (
     <main>
       <header className="shell header">
@@ -225,7 +240,15 @@ export default function DashboardPage() {
       {data && (
         <section className="shell workspace">
           {activeTab === "Operations" && <Operations data={data} />}
-          {activeTab === "Orders" && <Orders data={data} onCancel={cancelProposal} cancellingProposalId={cancellingProposalId} />}
+          {activeTab === "Orders" && (
+            <Orders
+              data={data}
+              onCancel={cancelProposal}
+              onProtectionReview={runProtectionReview}
+              cancellingProposalId={cancellingProposalId}
+              protectingProposalId={protectingProposalId}
+            />
+          )}
           {activeTab === "Research" && <Research data={data} />}
           {activeTab === "Audit" && <Audit data={data} />}
         </section>
@@ -302,7 +325,19 @@ function Operations({ data }: { data: DashboardData }) {
   );
 }
 
-function Orders({ data, onCancel, cancellingProposalId }: { data: DashboardData; onCancel: (proposalId: string) => void; cancellingProposalId: string | null }) {
+function Orders({
+  data,
+  onCancel,
+  onProtectionReview,
+  cancellingProposalId,
+  protectingProposalId
+}: {
+  data: DashboardData;
+  onCancel: (proposalId: string) => void;
+  onProtectionReview: (proposalId: string) => void;
+  cancellingProposalId: string | null;
+  protectingProposalId: string | null;
+}) {
   return (
     <div className="grid two">
       <Panel title="Order Proposals" icon={<ClipboardCheck />}>
@@ -314,6 +349,7 @@ function Orders({ data, onCancel, cancellingProposalId }: { data: DashboardData;
               <th>Qty</th>
               <th>Status</th>
               <th>Risk</th>
+              <th>Protection</th>
               <th>Action</th>
             </tr>
           </thead>
@@ -325,8 +361,14 @@ function Orders({ data, onCancel, cancellingProposalId }: { data: DashboardData;
                 <td>{number(proposal.quantity)}</td>
                 <td><Badge value={proposal.status} /></td>
                 <td>{proposal.risk ? (proposal.risk.approved ? "approved" : "blocked") : "pending"}</td>
+                <td>{proposal.protection ? (proposal.protection.approved ? "approved" : "blocked") : "pending"}</td>
                 <td>
-                  {proposal.status === "submitted" ? (
+                  {!proposal.protection ? (
+                    <button className="tableButton neutral" onClick={() => onProtectionReview(proposal.id)} disabled={protectingProposalId === proposal.id} type="button">
+                      <ShieldCheck size={14} />
+                      {protectingProposalId === proposal.id ? "Reviewing" : "Protect"}
+                    </button>
+                  ) : proposal.status === "submitted" ? (
                     <button className="tableButton" onClick={() => onCancel(proposal.id)} disabled={cancellingProposalId === proposal.id} type="button">
                       <Ban size={14} />
                       {cancellingProposalId === proposal.id ? "Cancelling" : "Cancel"}
