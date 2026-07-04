@@ -21,13 +21,22 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import {
   loadDashboardData,
+  approveOrderProposal,
   cancelOrderProposal,
+  createParameterSnapshot,
   fetchBrokerQuotes,
   fetchBrokerTradability,
   generateDailyReview,
+  approveParameterChange,
+  proposeParameterChange,
+  rejectParameterChange,
   reviewProtection,
+  runBrokerReview,
   runLiveSafetyCheck,
+  runPolicyReview,
+  runRiskReview,
   runWorkerOnce,
+  submitOrderProposal,
   syncBrokerOrders,
   syncPortfolio,
   type BrokerOrderSyncResult,
@@ -60,6 +69,8 @@ export default function DashboardPage() {
   const [safetyRunning, setSafetyRunning] = useState(false);
   const [dailyReviewRunning, setDailyReviewRunning] = useState(false);
   const [protectingProposalId, setProtectingProposalId] = useState<string | null>(null);
+  const [reviewingProposalId, setReviewingProposalId] = useState<string | null>(null);
+  const [submittingProposalId, setSubmittingProposalId] = useState<string | null>(null);
   const [cancellingProposalId, setCancellingProposalId] = useState<string | null>(null);
 
   async function refresh() {
@@ -168,6 +179,24 @@ export default function DashboardPage() {
     }
   }
 
+  async function runOrderAction(proposalId: string, action: "risk" | "broker" | "policy" | "approve" | "submit") {
+    const setBusy = action === "submit" ? setSubmittingProposalId : setReviewingProposalId;
+    setBusy(proposalId);
+    setError(null);
+    try {
+      if (action === "risk") await runRiskReview(proposalId);
+      if (action === "broker") await runBrokerReview(proposalId);
+      if (action === "policy") await runPolicyReview(proposalId);
+      if (action === "approve") await approveOrderProposal(proposalId);
+      if (action === "submit") await submitOrderProposal(proposalId);
+      await refresh();
+    } catch (exc) {
+      setError(exc instanceof Error ? exc.message : "Unable to update order");
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function runDailyReview() {
     setDailyReviewRunning(true);
     setError(null);
@@ -265,11 +294,14 @@ export default function DashboardPage() {
               data={data}
               onCancel={cancelProposal}
               onProtectionReview={runProtectionReview}
+              onOrderAction={runOrderAction}
               cancellingProposalId={cancellingProposalId}
               protectingProposalId={protectingProposalId}
+              reviewingProposalId={reviewingProposalId}
+              submittingProposalId={submittingProposalId}
             />
           )}
-          {activeTab === "Research" && <Research data={data} />}
+          {activeTab === "Research" && <Research data={data} onRefresh={refresh} onError={setError} />}
           {activeTab === "Audit" && <Audit data={data} />}
         </section>
       )}
@@ -383,14 +415,20 @@ function Orders({
   data,
   onCancel,
   onProtectionReview,
+  onOrderAction,
   cancellingProposalId,
-  protectingProposalId
+  protectingProposalId,
+  reviewingProposalId,
+  submittingProposalId
 }: {
   data: DashboardData;
   onCancel: (proposalId: string) => void;
   onProtectionReview: (proposalId: string) => void;
+  onOrderAction: (proposalId: string, action: "risk" | "broker" | "policy" | "approve" | "submit") => void;
   cancellingProposalId: string | null;
   protectingProposalId: string | null;
+  reviewingProposalId: string | null;
+  submittingProposalId: string | null;
 }) {
   return (
     <div className="grid two">
@@ -417,19 +455,13 @@ function Orders({
                 <td>{proposal.risk ? (proposal.risk.approved ? "approved" : "blocked") : "pending"}</td>
                 <td>{proposal.protection ? (proposal.protection.approved ? "approved" : "blocked") : "pending"}</td>
                 <td>
-                  {!proposal.protection ? (
-                    <button className="tableButton neutral" onClick={() => onProtectionReview(proposal.id)} disabled={protectingProposalId === proposal.id} type="button">
-                      <ShieldCheck size={14} />
-                      {protectingProposalId === proposal.id ? "Reviewing" : "Protect"}
-                    </button>
-                  ) : proposal.status === "submitted" ? (
-                    <button className="tableButton" onClick={() => onCancel(proposal.id)} disabled={cancellingProposalId === proposal.id} type="button">
-                      <Ban size={14} />
-                      {cancellingProposalId === proposal.id ? "Cancelling" : "Cancel"}
-                    </button>
-                  ) : (
-                    <span className="statusText">-</span>
-                  )}
+                  <OrderActions
+                    proposal={proposal}
+                    busy={reviewingProposalId === proposal.id || protectingProposalId === proposal.id || submittingProposalId === proposal.id || cancellingProposalId === proposal.id}
+                    onCancel={onCancel}
+                    onProtectionReview={onProtectionReview}
+                    onOrderAction={onOrderAction}
+                  />
                 </td>
               </tr>
             ))}
@@ -462,11 +494,81 @@ function Orders({
   );
 }
 
-function Research({ data }: { data: DashboardData }) {
+function OrderActions({
+  proposal,
+  busy,
+  onCancel,
+  onProtectionReview,
+  onOrderAction
+}: {
+  proposal: DashboardData["proposals"][number];
+  busy: boolean;
+  onCancel: (proposalId: string) => void;
+  onProtectionReview: (proposalId: string) => void;
+  onOrderAction: (proposalId: string, action: "risk" | "broker" | "policy" | "approve" | "submit") => void;
+}) {
+  if (proposal.status === "proposed") {
+    return (
+      <button className="tableButton neutral" onClick={() => onOrderAction(proposal.id, "risk")} disabled={busy} type="button">
+        <ShieldCheck size={14} />
+        Risk
+      </button>
+    );
+  }
+  if (!proposal.protection && ["risk_approved", "broker_reviewed", "approved_for_execution"].includes(proposal.status)) {
+    return (
+      <button className="tableButton neutral" onClick={() => onProtectionReview(proposal.id)} disabled={busy} type="button">
+        <ShieldCheck size={14} />
+        Protect
+      </button>
+    );
+  }
+  if (proposal.status === "risk_approved") {
+    return (
+      <button className="tableButton neutral" onClick={() => onOrderAction(proposal.id, "broker")} disabled={busy} type="button">
+        <ClipboardCheck size={14} />
+        Broker
+      </button>
+    );
+  }
+  if (proposal.status === "broker_reviewed") {
+    return (
+      <button className="tableButton neutral" onClick={() => onOrderAction(proposal.id, "approve")} disabled={busy} type="button">
+        <ClipboardCheck size={14} />
+        Approve
+      </button>
+    );
+  }
+  if (proposal.status === "approved_for_execution") {
+    return (
+      <button className="tableButton neutral" onClick={() => onOrderAction(proposal.id, "submit")} disabled={busy} type="button">
+        <TerminalSquare size={14} />
+        Submit
+      </button>
+    );
+  }
+  if (proposal.status === "submitted") {
+    return (
+      <button className="tableButton" onClick={() => onCancel(proposal.id)} disabled={busy} type="button">
+        <Ban size={14} />
+        Cancel
+      </button>
+    );
+  }
+  return <span className="statusText">-</span>;
+}
+
+function Research({ data, onRefresh, onError }: { data: DashboardData; onRefresh: () => Promise<void>; onError: (message: string | null) => void }) {
   const [symbolsText, setSymbolsText] = useState("AAPL,MSFT");
   const [quotes, setQuotes] = useState<EquityQuote[]>([]);
   const [tradability, setTradability] = useState<EquityTradability[]>([]);
   const [checking, setChecking] = useState(false);
+  const [strategyId, setStrategyId] = useState("long_momentum_v1");
+  const [minMomentum, setMinMomentum] = useState("0.03");
+  const [maxVolatility, setMaxVolatility] = useState("0.6");
+  const [targetNotional, setTargetNotional] = useState("500");
+  const [parameterRationale, setParameterRationale] = useState("");
+  const [parameterBusy, setParameterBusy] = useState<string | null>(null);
 
   async function checkBrokerSymbols() {
     const symbols = symbolsText.split(",").map((symbol) => symbol.trim()).filter(Boolean);
@@ -481,6 +583,67 @@ function Research({ data }: { data: DashboardData }) {
       setTradability(tradabilityResult.tradability);
     } finally {
       setChecking(false);
+    }
+  }
+
+  function parameterPayload() {
+    return {
+      min_momentum: Number(minMomentum),
+      max_volatility: Number(maxVolatility),
+      target_notional: Number(targetNotional)
+    };
+  }
+
+  async function createActiveSnapshot() {
+    setParameterBusy("snapshot");
+    onError(null);
+    try {
+      await createParameterSnapshot({
+        strategy_id: strategyId,
+        parameters: parameterPayload(),
+        source: "operator_dashboard",
+        active: true
+      });
+      await onRefresh();
+    } catch (exc) {
+      onError(exc instanceof Error ? exc.message : "Unable to create parameter snapshot");
+    } finally {
+      setParameterBusy(null);
+    }
+  }
+
+  async function proposeParameters() {
+    setParameterBusy("propose");
+    onError(null);
+    try {
+      await proposeParameterChange({
+        strategy_id: strategyId,
+        proposed_parameters: parameterPayload(),
+        rationale: parameterRationale
+      });
+      setParameterRationale("");
+      await onRefresh();
+    } catch (exc) {
+      onError(exc instanceof Error ? exc.message : "Unable to propose parameter change");
+    } finally {
+      setParameterBusy(null);
+    }
+  }
+
+  async function decideParameterChange(changeId: string, decision: "approve" | "reject") {
+    setParameterBusy(changeId);
+    onError(null);
+    try {
+      if (decision === "approve") {
+        await approveParameterChange(changeId, "operator_dashboard");
+      } else {
+        await rejectParameterChange(changeId, "Rejected from dashboard", "operator_dashboard");
+      }
+      await onRefresh();
+    } catch (exc) {
+      onError(exc instanceof Error ? exc.message : "Unable to update parameter change");
+    } finally {
+      setParameterBusy(null);
     }
   }
 
@@ -565,6 +728,23 @@ function Research({ data }: { data: DashboardData }) {
         </table>
       </Panel>
       <Panel title="Parameter Governance" icon={<ListChecks />}>
+        <div className="inlineForm">
+          <input value={strategyId} onChange={(event) => setStrategyId(event.target.value)} aria-label="Strategy id" />
+          <input value={minMomentum} onChange={(event) => setMinMomentum(event.target.value)} aria-label="Minimum momentum" />
+          <input value={maxVolatility} onChange={(event) => setMaxVolatility(event.target.value)} aria-label="Maximum volatility" />
+          <input value={targetNotional} onChange={(event) => setTargetNotional(event.target.value)} aria-label="Target notional" />
+        </div>
+        <div className="inlineForm">
+          <input value={parameterRationale} onChange={(event) => setParameterRationale(event.target.value)} aria-label="Parameter rationale" />
+          <button className="actionButton secondary" onClick={createActiveSnapshot} disabled={parameterBusy !== null} type="button">
+            <ListChecks size={16} />
+            Snapshot
+          </button>
+          <button className="actionButton" onClick={proposeParameters} disabled={parameterBusy !== null} type="button">
+            <ClipboardCheck size={16} />
+            Propose
+          </button>
+        </div>
         <table>
           <thead>
             <tr>
@@ -572,6 +752,7 @@ function Research({ data }: { data: DashboardData }) {
               <th>Status</th>
               <th>Key Params</th>
               <th>Updated</th>
+              <th>Action</th>
             </tr>
           </thead>
           <tbody>
@@ -579,6 +760,7 @@ function Research({ data }: { data: DashboardData }) {
               <tr>
                 <td>long_momentum_v1</td>
                 <td>none</td>
+                <td>-</td>
                 <td>-</td>
                 <td>-</td>
               </tr>
@@ -589,14 +771,16 @@ function Research({ data }: { data: DashboardData }) {
                   strategy: change.strategy_id,
                   status: change.status,
                   params: change.proposed_parameters,
-                  updated: change.updated_at
+                  updated: change.updated_at,
+                  actionable: change.status === "proposed"
                 })),
                 ...data.parameterSnapshots.filter((snapshot) => snapshot.active).map((snapshot) => ({
                   id: snapshot.id,
                   strategy: snapshot.strategy_id,
                   status: "active",
                   params: snapshot.parameters,
-                  updated: snapshot.created_at
+                  updated: snapshot.created_at,
+                  actionable: false
                 }))
               ].map((item) => (
                 <tr key={item.id}>
@@ -604,6 +788,20 @@ function Research({ data }: { data: DashboardData }) {
                   <td><Badge value={item.status} /></td>
                   <td>{parameterSummary(item.params)}</td>
                   <td>{time(item.updated)}</td>
+                  <td>
+                    {item.actionable ? (
+                      <span className="buttonGroup">
+                        <button className="tableButton neutral" onClick={() => decideParameterChange(item.id, "approve")} disabled={parameterBusy !== null} type="button">
+                          Approve
+                        </button>
+                        <button className="tableButton" onClick={() => decideParameterChange(item.id, "reject")} disabled={parameterBusy !== null} type="button">
+                          Reject
+                        </button>
+                      </span>
+                    ) : (
+                      <span className="statusText">-</span>
+                    )}
+                  </td>
                 </tr>
               ))
             )}

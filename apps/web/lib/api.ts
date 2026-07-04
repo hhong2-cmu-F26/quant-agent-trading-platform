@@ -299,8 +299,28 @@ export async function cancelOrderProposal(proposalId: string) {
   return postJson<OrderProposal>(`/orders/proposals/${proposalId}/cancel`, {});
 }
 
+export async function runRiskReview(proposalId: string) {
+  return postJson<OrderProposal>(`/orders/proposals/${proposalId}/risk-review`, {});
+}
+
 export async function reviewProtection(proposalId: string) {
   return postJson<OrderProposal>(`/orders/proposals/${proposalId}/protection-review`, {});
+}
+
+export async function runBrokerReview(proposalId: string) {
+  return postJson<OrderProposal>(`/orders/proposals/${proposalId}/broker-review`, {});
+}
+
+export async function runPolicyReview(proposalId: string) {
+  return postJson<OrderProposal>(`/orders/proposals/${proposalId}/policy-review`, {});
+}
+
+export async function approveOrderProposal(proposalId: string) {
+  return postJson<OrderProposal>(`/orders/proposals/${proposalId}/approve`, {});
+}
+
+export async function submitOrderProposal(proposalId: string) {
+  return postJson<OrderProposal>(`/orders/proposals/${proposalId}/submit`, {});
 }
 
 export async function fetchBrokerQuotes(symbols: string[]) {
@@ -317,4 +337,34 @@ export async function runLiveSafetyCheck() {
 
 export async function generateDailyReview() {
   return postJson<DailyReviewReport>("/reports/daily", {});
+}
+
+export async function createParameterSnapshot(body: {
+  strategy_id: string;
+  parameters: Record<string, unknown>;
+  source?: string;
+  active?: boolean;
+}) {
+  return postJson<StrategyParameterSnapshot>("/strategy-parameters/snapshots", body);
+}
+
+export async function proposeParameterChange(body: {
+  strategy_id: string;
+  proposed_parameters: Record<string, unknown>;
+  rationale?: string;
+  evidence?: Record<string, unknown>;
+  proposed_by?: string | null;
+}) {
+  return postJson<StrategyParameterChange>("/strategy-parameters/changes", body);
+}
+
+export async function approveParameterChange(changeId: string, approvedBy?: string) {
+  return postJson<StrategyParameterChange>(`/strategy-parameters/changes/${changeId}/approve`, { approved_by: approvedBy ?? null });
+}
+
+export async function rejectParameterChange(changeId: string, reason: string, approvedBy?: string) {
+  return postJson<StrategyParameterChange>(`/strategy-parameters/changes/${changeId}/reject`, {
+    approved_by: approvedBy ?? null,
+    reason
+  });
 }

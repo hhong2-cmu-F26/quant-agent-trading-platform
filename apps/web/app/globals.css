@@ -133,6 +133,12 @@ h1 {
   color: var(--text);
 }
 
+.buttonGroup {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+
 .statusBand {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
