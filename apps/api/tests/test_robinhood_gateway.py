@@ -1,4 +1,5 @@
 import asyncio
+import json
 import sys
 from pathlib import Path
 
@@ -6,7 +7,8 @@ API_DIR = Path(__file__).resolve().parents[1]
 if str(API_DIR) not in sys.path:
     sys.path.insert(0, str(API_DIR))
 
-from trading_platform_api.broker import RobinhoodMCPGateway
+from trading_platform_api.broker import HTTPMCPTransport, MockRobinhoodGateway, RobinhoodMCPGateway
+from trading_platform_api.broker_factory import build_broker_gateway_from_env
 from trading_platform_api.models import OrderProposal, OrderSide, OrderType
 
 
@@ -150,3 +152,63 @@ def test_robinhood_gateway_parses_order_snapshot_payload():
     assert snapshot.filled_quantity == 2
     assert snapshot.average_fill_price == 101.25
     assert transport.calls[-1] == ("get_order", {"order_id": "rh_order_1"})
+
+
+def test_http_mcp_transport_posts_tools_call_and_unwraps_structured_content():
+    captured = {}
+
+    class FakeHTTPTransport(HTTPMCPTransport):
+        def _post_json(self, payload):
+            captured["payload"] = payload
+            captured["token"] = self.access_token
+            return {
+                "jsonrpc": "2.0",
+                "id": payload["id"],
+                "result": {
+                    "structuredContent": {
+                        "quotes": [{"symbol": "AAPL", "last_trade_price": "190"}],
+                    }
+                },
+            }
+
+    transport = FakeHTTPTransport("https://example.test/mcp", access_token="secret")
+
+    result = asyncio.run(transport.call_tool("get_equity_quotes", {"symbols": ["AAPL"]}))
+
+    assert captured["payload"]["method"] == "tools/call"
+    assert captured["payload"]["params"] == {"name": "get_equity_quotes", "arguments": {"symbols": ["AAPL"]}}
+    assert captured["token"] == "secret"
+    assert result["quotes"][0]["symbol"] == "AAPL"
+
+
+def test_http_mcp_transport_unwraps_text_json_content():
+    class FakeHTTPTransport(HTTPMCPTransport):
+        def _post_json(self, payload):
+            return {
+                "result": {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": json.dumps({"order_id": "rh_order_1", "status": "submitted"}),
+                        }
+                    ]
+                }
+            }
+
+    result = asyncio.run(FakeHTTPTransport("https://example.test/mcp").call_tool("place_equity_order", {}))
+
+    assert result == {"order_id": "rh_order_1", "status": "submitted"}
+
+
+def test_broker_factory_defaults_to_mock_and_can_build_mcp(monkeypatch):
+    monkeypatch.delenv("TRADING_PLATFORM_BROKER_GATEWAY", raising=False)
+    assert isinstance(build_broker_gateway_from_env(), MockRobinhoodGateway)
+
+    monkeypatch.setenv("TRADING_PLATFORM_BROKER_GATEWAY", "robinhood_mcp")
+    monkeypatch.setenv("ROBINHOOD_MCP_ENDPOINT", "https://example.test/mcp")
+    monkeypatch.setenv("ROBINHOOD_MCP_TOKEN", "token")
+    gateway = build_broker_gateway_from_env()
+
+    assert isinstance(gateway, RobinhoodMCPGateway)
+    assert gateway.transport.endpoint == "https://example.test/mcp"
+    assert gateway.transport.access_token == "token"

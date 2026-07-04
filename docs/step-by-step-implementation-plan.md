@@ -46,8 +46,12 @@
    - Add strategy parameter snapshots and change proposals.
    - Require explicit approval before live parameter changes.
 
-## Next Steps
-
 12. Production Transport
    - Wire the Robinhood MCP transport behind `RobinhoodMCPGateway`.
    - Keep mock gateway as the default local adapter.
+
+## Next Steps
+
+13. Hardening
+   - Add production deployment manifests, secret management, and external scheduler setup.
+   - Add deeper live-trading dry-run drills before enabling broker placement.

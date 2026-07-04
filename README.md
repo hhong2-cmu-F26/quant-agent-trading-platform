@@ -85,6 +85,14 @@ Allowed browser origins default to `http://localhost:3000` and `http://127.0.0.1
 set TRADING_PLATFORM_CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
 ```
 
+The broker adapter defaults to the local mock gateway. To route API and worker broker calls through Robinhood MCP:
+
+```bash
+set TRADING_PLATFORM_BROKER_GATEWAY=robinhood_mcp
+set ROBINHOOD_MCP_ENDPOINT=https://agent.robinhood.com/mcp/trading
+set ROBINHOOD_MCP_TOKEN=your_token_here
+```
+
 ## Run Worker
 
 ```bash

@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 from .agent_os import AgentOS
 from .backtest import MomentumBacktestConfig, MomentumBacktestEngine, backtest_record_from_result
-from .broker import MockRobinhoodGateway
+from .broker_factory import build_broker_gateway_from_env
 from .broker_order_sync import BrokerOrderSyncService
 from .daily_review import DailyReviewService
 from .execution_policy import ExecutionPolicy, ExecutionPolicyConfig
@@ -48,7 +48,7 @@ agent_os = AgentOS(repository)
 order_workflow = OrderWorkflow(
     repository,
     PortfolioRiskEngine(repository),
-    MockRobinhoodGateway(),
+    build_broker_gateway_from_env(),
     ExecutionPolicy(ExecutionPolicyConfig(allow_auto_submit=True)),
 )
 feature_engine = FeatureEngine()

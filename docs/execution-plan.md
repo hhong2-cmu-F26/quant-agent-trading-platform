@@ -85,7 +85,8 @@ Current status:
 - `ExecutionPolicy` is now a final deterministic submit gate
 - `ReconciliationService` updates proposals and positions only from broker-observed order snapshots
 - submitted broker orders can be polled and reconciled through `/broker/sync-orders`
-- the production MCP transport is still intentionally not wired
+- `HTTPMCPTransport` can route `RobinhoodMCPGateway` calls through streamable HTTP MCP JSON-RPC
+- API and worker broker selection is controlled by `TRADING_PLATFORM_BROKER_GATEWAY`, defaulting to the local mock adapter
 
 ## Phase 4: Frontend
 

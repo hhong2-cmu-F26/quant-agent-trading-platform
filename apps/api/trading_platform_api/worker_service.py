@@ -6,7 +6,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .broker import MockRobinhoodGateway
+from .broker_factory import build_broker_gateway_from_env
 from .execution_policy import ExecutionPolicy, ExecutionPolicyConfig
 from .orders import OrderWorkflow
 from .risk import PortfolioRiskEngine
@@ -64,7 +64,7 @@ def build_worker_from_repository(repository: Repository) -> AgentTaskWorker:
     workflow = OrderWorkflow(
         repository,
         PortfolioRiskEngine(repository),
-        MockRobinhoodGateway(),
+        build_broker_gateway_from_env(),
         ExecutionPolicy(ExecutionPolicyConfig(allow_auto_submit=True)),
     )
     return build_default_worker(repository, workflow)

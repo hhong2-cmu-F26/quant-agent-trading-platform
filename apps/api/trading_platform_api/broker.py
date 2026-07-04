@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+import json
+from itertools import count
 from typing import Any, Protocol
+from urllib import request
 
 from .models import (
     AccountState,
@@ -151,6 +154,85 @@ class MockRobinhoodGateway(BrokerGateway):
 
 class MCPTransport(Protocol):
     async def call_tool(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]: ...
+
+
+class MCPTransportError(RuntimeError):
+    pass
+
+
+class HTTPMCPTransport:
+    """Minimal streamable HTTP MCP JSON-RPC transport.
+
+    The Robinhood gateway owns tool names and payload normalization; this
+    transport only sends `tools/call` requests and unwraps common MCP result
+    shapes into dictionaries for the gateway parser.
+    """
+
+    _ids = count(1)
+
+    def __init__(self, endpoint: str, access_token: str | None = None, timeout_seconds: float = 30.0):
+        self.endpoint = endpoint
+        self.access_token = access_token
+        self.timeout_seconds = timeout_seconds
+
+    async def call_tool(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        import asyncio
+
+        payload = {
+            "jsonrpc": "2.0",
+            "id": next(self._ids),
+            "method": "tools/call",
+            "params": {
+                "name": tool_name,
+                "arguments": arguments,
+            },
+        }
+        raw = await asyncio.to_thread(self._post_json, payload)
+        if "error" in raw:
+            raise MCPTransportError(str(raw["error"]))
+        result = raw.get("result", raw)
+        return self._unwrap_result(result)
+
+    def _post_json(self, payload: dict[str, Any]) -> dict[str, Any]:
+        body = json.dumps(payload).encode("utf-8")
+        headers = {
+            "accept": "application/json",
+            "content-type": "application/json",
+        }
+        if self.access_token:
+            headers["authorization"] = f"Bearer {self.access_token}"
+        req = request.Request(self.endpoint, data=body, headers=headers, method="POST")
+        with request.urlopen(req, timeout=self.timeout_seconds) as response:
+            response_body = response.read().decode("utf-8")
+        if not response_body:
+            return {}
+        parsed = json.loads(response_body)
+        if not isinstance(parsed, dict):
+            raise MCPTransportError("MCP response must be a JSON object")
+        return parsed
+
+    def _unwrap_result(self, result: Any) -> dict[str, Any]:
+        if isinstance(result, dict):
+            if isinstance(result.get("structuredContent"), dict):
+                return result["structuredContent"]
+            if isinstance(result.get("structured_content"), dict):
+                return result["structured_content"]
+            content = result.get("content")
+            if isinstance(content, list) and content:
+                first = content[0]
+                if isinstance(first, dict):
+                    if isinstance(first.get("json"), dict):
+                        return first["json"]
+                    if isinstance(first.get("text"), str):
+                        try:
+                            parsed = json.loads(first["text"])
+                        except json.JSONDecodeError:
+                            return {"text": first["text"]}
+                        if isinstance(parsed, dict):
+                            return parsed
+                return {"content": content}
+            return result
+        raise MCPTransportError("MCP tool result must be a JSON object")
 
 
 class RobinhoodMCPGateway(BrokerGateway):
