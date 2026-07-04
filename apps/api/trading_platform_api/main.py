@@ -107,6 +107,10 @@ class MomentumBacktestRequest(BaseModel):
     max_volatility: float = 0.60
     target_notional: float = 500.0
     starting_cash: float = 100_000.0
+    timeframe: str = "1d"
+    trigger_kind: str = "momentum"
+    risk_level: str = "standard"
+    out_of_sample_ratio: float = 0.25
 
 
 class StoredMomentumBacktestRequest(BaseModel):
@@ -117,6 +121,10 @@ class StoredMomentumBacktestRequest(BaseModel):
     max_volatility: float = 0.60
     target_notional: float = 500.0
     starting_cash: float = 100_000.0
+    timeframe: str = "1d"
+    trigger_kind: str = "momentum"
+    risk_level: str = "standard"
+    out_of_sample_ratio: float = 0.25
 
 
 class StrategyScoringRequest(BaseModel):
@@ -126,6 +134,8 @@ class StrategyScoringRequest(BaseModel):
     drawdown_weight: float = 1.0
     rejected_trade_penalty: float = 2.0
     low_trade_penalty: float = 5.0
+    out_of_sample_weight: float = 0.25
+    train_holdout_gap_penalty: float = 0.5
 
 
 class ObservationUpdateRequest(BaseModel):
@@ -548,6 +558,10 @@ async def run_momentum_backtest(request: MomentumBacktestRequest):
         max_volatility=request.max_volatility,
         target_notional=request.target_notional,
         starting_cash=request.starting_cash,
+        timeframe=request.timeframe,
+        trigger_kind=request.trigger_kind,
+        risk_level=request.risk_level,
+        out_of_sample_ratio=request.out_of_sample_ratio,
     )
     engine = MomentumBacktestEngine(config)
     try:
@@ -568,6 +582,10 @@ async def run_stored_momentum_backtest(request: StoredMomentumBacktestRequest):
         max_volatility=request.max_volatility,
         target_notional=request.target_notional,
         starting_cash=request.starting_cash,
+        timeframe=request.timeframe,
+        trigger_kind=request.trigger_kind,
+        risk_level=request.risk_level,
+        out_of_sample_ratio=request.out_of_sample_ratio,
     )
     engine = MomentumBacktestEngine(config)
     try:
@@ -593,6 +611,8 @@ async def score_backtests(request: StrategyScoringRequest):
             drawdown_weight=request.drawdown_weight,
             rejected_trade_penalty=request.rejected_trade_penalty,
             low_trade_penalty=request.low_trade_penalty,
+            out_of_sample_weight=request.out_of_sample_weight,
+            train_holdout_gap_penalty=request.train_holdout_gap_penalty,
         )
     )
     return {"scores": scorer.score(records)}

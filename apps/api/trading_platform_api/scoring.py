@@ -15,6 +15,7 @@ class StrategyScoreCard(BaseModel):
     rank: int = 0
     return_pct: float = 0.0
     max_drawdown_pct: float = 0.0
+    out_of_sample_return_pct: float | None = None
     trade_count: int = 0
     rejected_trade_count: int = 0
     reasons: list[str] = Field(default_factory=list)
@@ -26,6 +27,8 @@ class StrategyScoringConfig:
     drawdown_weight: float = 1.0
     rejected_trade_penalty: float = 2.0
     low_trade_penalty: float = 5.0
+    out_of_sample_weight: float = 0.25
+    train_holdout_gap_penalty: float = 0.5
 
 
 class StrategyScorer:
@@ -45,9 +48,17 @@ class StrategyScorer:
         max_drawdown_pct = max(0.0, self._number(metrics.get("max_drawdown_pct")))
         trade_count = int(self._number(metrics.get("trade_count")))
         rejected_trade_count = int(self._number(metrics.get("rejected_trade_count")))
+        out_of_sample_return_pct = self._out_of_sample_return(metrics)
         reasons: list[str] = []
 
         score = return_pct - (max_drawdown_pct * self.config.drawdown_weight)
+        if out_of_sample_return_pct is not None:
+            score += out_of_sample_return_pct * self.config.out_of_sample_weight
+            gap = max(0.0, return_pct - out_of_sample_return_pct)
+            if gap:
+                penalty = gap * self.config.train_holdout_gap_penalty
+                score -= penalty
+                reasons.append(f"train_holdout_gap_penalty:{penalty:.2f}")
         if rejected_trade_count:
             penalty = rejected_trade_count * self.config.rejected_trade_penalty
             score -= penalty
@@ -65,10 +76,20 @@ class StrategyScorer:
             score=round(score, 6),
             return_pct=return_pct,
             max_drawdown_pct=max_drawdown_pct,
+            out_of_sample_return_pct=out_of_sample_return_pct,
             trade_count=trade_count,
             rejected_trade_count=rejected_trade_count,
             reasons=reasons,
         )
+
+    def _out_of_sample_return(self, metrics: dict) -> float | None:
+        out_of_sample = metrics.get("out_of_sample")
+        if not isinstance(out_of_sample, dict):
+            return None
+        nested_metrics = out_of_sample.get("metrics")
+        if not isinstance(nested_metrics, dict):
+            return None
+        return self._number(nested_metrics.get("return_pct"))
 
     def _number(self, value: object) -> float:
         if value is None:

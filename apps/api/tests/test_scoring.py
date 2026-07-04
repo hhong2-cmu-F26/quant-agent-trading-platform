@@ -45,3 +45,16 @@ def test_strategy_scorer_penalizes_rejections_and_low_trade_count():
     assert scores[0].strategy_id == "clean"
     assert "insufficient_trade_count" in scores[1].reasons
     assert "rejected_trade_penalty:2.00" in scores[1].reasons
+
+
+def test_strategy_scorer_uses_out_of_sample_metadata_when_present():
+    strong_train_weak_holdout = record("overfit", "AAPL", return_pct=12.0, max_drawdown_pct=0.0)
+    strong_train_weak_holdout.metrics["out_of_sample"] = {"metrics": {"return_pct": -2.0}}
+    steadier = record("steady", "AAPL", return_pct=8.0, max_drawdown_pct=0.0)
+    steadier.metrics["out_of_sample"] = {"metrics": {"return_pct": 7.0}}
+
+    scores = StrategyScorer().score([strong_train_weak_holdout, steadier])
+
+    assert scores[0].strategy_id == "steady"
+    assert scores[0].out_of_sample_return_pct == 7.0
+    assert any(reason.startswith("train_holdout_gap_penalty") for reason in scores[1].reasons)

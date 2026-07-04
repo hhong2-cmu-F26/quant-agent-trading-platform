@@ -133,6 +133,7 @@ export type StrategyScore = {
   rank: number;
   return_pct: number;
   max_drawdown_pct: number;
+  out_of_sample_return_pct?: number | null;
   trade_count: number;
   rejected_trade_count: number;
   reasons: string[];

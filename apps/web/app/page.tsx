@@ -495,6 +495,7 @@ function Research({ data }: { data: DashboardData }) {
               <th>Symbol</th>
               <th>Score</th>
               <th>Return</th>
+              <th>Holdout</th>
               <th>Drawdown</th>
             </tr>
           </thead>
@@ -506,6 +507,7 @@ function Research({ data }: { data: DashboardData }) {
                 <td>{score.symbol}</td>
                 <td>{score.score.toFixed(2)}</td>
                 <td>{score.return_pct.toFixed(2)}%</td>
+                <td>{score.out_of_sample_return_pct == null ? "-" : `${score.out_of_sample_return_pct.toFixed(2)}%`}</td>
                 <td>{score.max_drawdown_pct.toFixed(2)}%</td>
               </tr>
             ))}
@@ -520,6 +522,7 @@ function Research({ data }: { data: DashboardData }) {
               <th>Strategy</th>
               <th>Trades</th>
               <th>Return</th>
+              <th>Regime</th>
               <th>Created</th>
             </tr>
           </thead>
@@ -530,6 +533,7 @@ function Research({ data }: { data: DashboardData }) {
                 <td>{record.strategy_id}</td>
                 <td>{metric(record.metrics.trade_count)}</td>
                 <td>{metric(record.metrics.return_pct)}%</td>
+                <td>{marketRegime(record.metrics.grouped_performance)}</td>
                 <td>{time(record.created_at)}</td>
               </tr>
             ))}
@@ -668,6 +672,13 @@ function number(value?: number | null) {
 
 function metric(value: unknown) {
   return typeof value === "number" ? value.toFixed(2).replace(/\.00$/, "") : "0";
+}
+
+function marketRegime(value: unknown) {
+  if (!value || typeof value !== "object" || !("market_regime" in value)) return "-";
+  const regimes = (value as { market_regime?: Record<string, unknown> }).market_regime;
+  const first = regimes ? Object.keys(regimes)[0] : "";
+  return first || "-";
 }
 
 function toNumber(value: unknown) {

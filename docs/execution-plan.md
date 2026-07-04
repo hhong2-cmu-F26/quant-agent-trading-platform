@@ -47,7 +47,8 @@ Current status:
 - long-only paper replay and risk-adjusted metrics are implemented in `paper.py`
 - a long-only momentum backtest engine is implemented in `backtest.py`
 - backtest records persist with config, metrics, and full result payload
-- risk-adjusted strategy scorecards rank persisted backtests for research agents
+- backtest records include grouped performance metadata by timeframe, trigger kind, risk level, and market regime
+- risk-adjusted strategy scorecards rank persisted backtests with optional out-of-sample metadata
 - observation records keep unproven candidate rules out of live trading until reviewed
 - live safety checks report account, task, data freshness, reconciliation, and position-consistency issues
 - protection review keeps entry/exit protection decisions separate from live parameter changes

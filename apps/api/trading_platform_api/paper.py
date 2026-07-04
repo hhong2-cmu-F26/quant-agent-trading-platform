@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from math import isfinite
 
 from pydantic import BaseModel, Field
@@ -14,6 +15,7 @@ class PaperTrade(BaseModel):
     quantity: float
     price: float
     fee: float = 0.0
+    timestamp: datetime | None = None
 
 
 class PaperPosition(BaseModel):
@@ -157,4 +159,3 @@ class PaperTradingEngine:
         if not isfinite(parsed):
             raise ValueError(f"{field}_must_be_finite")
         return parsed
-

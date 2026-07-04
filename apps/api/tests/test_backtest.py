@@ -73,3 +73,25 @@ def test_backtest_record_contains_metrics_and_result_payload():
     assert record.symbol == "AAPL"
     assert record.metrics["trade_count"] == 2
     assert record.result["symbol"] == "AAPL"
+
+
+def test_backtest_record_contains_grouped_performance_and_out_of_sample_metadata():
+    config = MomentumBacktestConfig(
+        lookback=20,
+        min_momentum=0.01,
+        target_notional=1_000,
+        timeframe="1d",
+        trigger_kind="momentum_breakout",
+        risk_level="medium",
+        out_of_sample_ratio=0.3,
+    )
+    result = MomentumBacktestEngine(config).run(bars(count=60))
+    record = backtest_record_from_result(result, config)
+
+    assert result.out_of_sample["ratio"] == 0.3
+    assert result.out_of_sample["bar_count"] > 0
+    assert "cutoff_timestamp" in result.out_of_sample
+    assert record.config["timeframe"] == "1d"
+    assert record.metrics["out_of_sample"]["metrics"]["return_pct"] is not None
+    assert record.metrics["grouped_performance"]["trigger_kind"]["momentum_breakout"]["trade_count"] == 2
+    assert "market_regime" in record.metrics["grouped_performance"]

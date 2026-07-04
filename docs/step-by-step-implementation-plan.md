@@ -38,11 +38,11 @@
    - Generate account summary, realized/unrealized PnL placeholders, trade counts, costs, drawdown, current risk, anomalies, and next observation focus.
    - Add durable report records and dashboard report view.
 
-## Next Steps
-
 10. Backtest Expansion
    - Add grouped performance by timeframe, trigger kind, risk level, and market regime.
    - Add out-of-sample scoring metadata.
+
+## Next Steps
 
 11. Parameter Governance
    - Add strategy parameter snapshots and change proposals.

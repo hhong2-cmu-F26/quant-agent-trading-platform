@@ -192,6 +192,10 @@ class BacktestTaskHandlers:
                 max_volatility=float(task.payload.get("max_volatility", 0.60)),
                 target_notional=float(task.payload.get("target_notional", 500.0)),
                 starting_cash=float(task.payload.get("starting_cash", 100_000.0)),
+                timeframe=str(task.payload.get("timeframe", "1d")),
+                trigger_kind=str(task.payload.get("trigger_kind", "momentum")),
+                risk_level=str(task.payload.get("risk_level", "standard")),
+                out_of_sample_ratio=float(task.payload.get("out_of_sample_ratio", 0.25)),
             )
         )
         result = engine.run(bars)
@@ -221,6 +225,8 @@ class StrategyScoringTaskHandlers:
                 drawdown_weight=float(task.payload.get("drawdown_weight", 1.0)),
                 rejected_trade_penalty=float(task.payload.get("rejected_trade_penalty", 2.0)),
                 low_trade_penalty=float(task.payload.get("low_trade_penalty", 5.0)),
+                out_of_sample_weight=float(task.payload.get("out_of_sample_weight", 0.25)),
+                train_holdout_gap_penalty=float(task.payload.get("train_holdout_gap_penalty", 0.5)),
             )
         )
         scores = scorer.score(records)
