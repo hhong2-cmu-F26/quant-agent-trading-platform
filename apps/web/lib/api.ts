@@ -188,6 +188,19 @@ export type LiveSafetyReport = {
   checks: Record<string, unknown>;
 };
 
+export type DailyReviewReport = {
+  id: string;
+  report_date: string;
+  generated_at: string;
+  account_summary: Record<string, unknown>;
+  trade_summary: Record<string, unknown>;
+  risk_summary: Record<string, unknown>;
+  performance_summary: Record<string, unknown>;
+  anomalies: string[];
+  next_observation_focus: Array<Record<string, unknown>>;
+  notes: string;
+};
+
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 
 async function getJson<T>(path: string): Promise<T> {
@@ -211,7 +224,7 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
 }
 
 export async function loadDashboardData() {
-  const [summary, agents, tasks, proposals, backtests, brokerOrders, audit, scores, observations, safety] = await Promise.all([
+  const [summary, agents, tasks, proposals, backtests, brokerOrders, audit, scores, observations, safety, dailyReports] = await Promise.all([
     getJson<DashboardSummary>("/dashboard/summary"),
     getJson<{ agents: Agent[] }>("/agents"),
     getJson<{ tasks: AgentTask[] }>("/agents/tasks?limit=25"),
@@ -221,7 +234,8 @@ export async function loadDashboardData() {
     getJson<{ events: AuditEvent[] }>("/audit"),
     postJson<{ scores: StrategyScore[] }>("/backtests/scores", { limit: 10 }),
     getJson<{ observations: ObservationRecord[] }>("/observations?limit=25"),
-    postJson<LiveSafetyReport>("/live/safety-check", {})
+    postJson<LiveSafetyReport>("/live/safety-check", {}),
+    getJson<{ reports: DailyReviewReport[] }>("/reports/daily?limit=10")
   ]);
 
   return {
@@ -234,7 +248,8 @@ export async function loadDashboardData() {
     audit: audit.events.slice(0, 25),
     scores: scores.scores,
     observations: observations.observations,
-    safety
+    safety,
+    dailyReports: dailyReports.reports
   };
 }
 
@@ -268,4 +283,8 @@ export async function fetchBrokerTradability(symbols: string[]) {
 
 export async function runLiveSafetyCheck() {
   return postJson<LiveSafetyReport>("/live/safety-check", {});
+}
+
+export async function generateDailyReview() {
+  return postJson<DailyReviewReport>("/reports/daily", {});
 }

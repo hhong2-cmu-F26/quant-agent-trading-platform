@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from enum import Enum
 from typing import Any
 from uuid import uuid4
@@ -242,6 +242,19 @@ class LiveSafetyReport(BaseModel):
     issue_count: int
     issues: list[LiveSafetyIssue] = Field(default_factory=list)
     checks: dict[str, Any] = Field(default_factory=dict)
+
+
+class DailyReviewReport(BaseModel):
+    id: str = Field(default_factory=lambda: new_id("daily_report"))
+    report_date: date
+    generated_at: datetime = Field(default_factory=utc_now)
+    account_summary: dict[str, Any] = Field(default_factory=dict)
+    trade_summary: dict[str, Any] = Field(default_factory=dict)
+    risk_summary: dict[str, Any] = Field(default_factory=dict)
+    performance_summary: dict[str, Any] = Field(default_factory=dict)
+    anomalies: list[str] = Field(default_factory=list)
+    next_observation_focus: list[dict[str, Any]] = Field(default_factory=list)
+    notes: str = ""
 
 
 class OrderProposal(BaseModel):

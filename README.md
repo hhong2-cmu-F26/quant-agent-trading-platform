@@ -107,6 +107,7 @@ observation.record
 observation.update
 live.safety_check
 protection.review
+daily_review.generate
 market_data.quote_snapshot
 market_data.tradability_check
 market_data.quality_check

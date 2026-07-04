@@ -8,7 +8,7 @@ from typing import TypeVar
 from pydantic import BaseModel
 
 from .market_data import PriceBar
-from .models import AccountState, Agent, AgentMessage, AgentTask, BacktestRecord, BrokerOrderSnapshot, ObservationRecord, OrderProposal, PortfolioPosition, utc_now
+from .models import AccountState, Agent, AgentMessage, AgentTask, BacktestRecord, BrokerOrderSnapshot, DailyReviewReport, ObservationRecord, OrderProposal, PortfolioPosition, utc_now
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
 
@@ -209,6 +209,20 @@ class SQLiteStore:
             normalized_symbol = symbol.strip().upper()
             records = [record for record in records if record.symbol.upper() == normalized_symbol]
         return sorted(records, key=lambda record: record.created_at, reverse=True)[:limit]
+
+    def save_daily_report(self, report: DailyReviewReport) -> DailyReviewReport:
+        self._put("daily_report", report.id, report)
+        return report
+
+    def get_daily_report(self, report_id: str) -> DailyReviewReport | None:
+        return self._get("daily_report", report_id, DailyReviewReport)
+
+    def list_daily_reports(self, limit: int = 50) -> list[DailyReviewReport]:
+        return sorted(
+            self._list("daily_report", DailyReviewReport),
+            key=lambda report: report.generated_at,
+            reverse=True,
+        )[:limit]
 
     def audit(self, event_type: str, **payload) -> None:
         with self._connect() as conn:

@@ -391,3 +391,25 @@ def test_worker_can_run_protection_review():
     assert completed.status == "completed"
     assert completed.result["protection"]["approved"] is True
     assert store.get_proposal(proposal.id).protection.approved is True
+
+
+def test_worker_can_generate_daily_review():
+    store, agent_os, worker, _, _ = build_worker_context()
+    store.save_account_state(AccountState(buying_power=25_000, cash=20_000, equity=30_000))
+    agent = agent_os.register_agent(Agent(name="daily-review-agent", role=AgentRole.MONITORING))
+    task = agent_os.create_task(
+        AgentTask(
+            agent_id=agent.id,
+            kind="daily_review.generate",
+            payload={"report_date": "2026-07-04", "notes": "operator close"},
+        )
+    )
+
+    summary = worker.run_once()
+    completed = store.get_task(task.id)
+
+    assert summary.succeeded == 1
+    assert completed.status == "completed"
+    assert completed.result["report"]["report_date"] == "2026-07-04"
+    assert completed.result["report"]["account_summary"]["equity"] == 30_000
+    assert store.list_daily_reports(limit=1)[0].notes == "operator close"

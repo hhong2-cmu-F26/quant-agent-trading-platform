@@ -9,6 +9,7 @@ from datetime import timedelta
 
 from .backtest import MomentumBacktestConfig, MomentumBacktestEngine, backtest_record_from_result
 from .broker_order_sync import BrokerOrderSyncService
+from .daily_review import DailyReviewService
 from .live_safety import LiveSafetyConfig, LiveSafetyService
 from .market_data import DataQualityChecker, FeatureEngine, PriceBar
 from .models import AgentTask, ObservationRecord, ObservationStatus, utc_now
@@ -303,6 +304,22 @@ class LiveSafetyTaskHandlers:
         return report.model_dump(mode="json")
 
 
+class DailyReviewTaskHandlers:
+    def __init__(self, store: Repository):
+        self.service = DailyReviewService(store)
+
+    def generate(self, task: AgentTask) -> dict[str, Any]:
+        from datetime import date
+
+        report_date_value = task.payload.get("report_date")
+        try:
+            report_date = date.fromisoformat(str(report_date_value)) if report_date_value else None
+        except ValueError as exc:
+            raise ValueError("payload.report_date must use YYYY-MM-DD format") from exc
+        report = self.service.generate(report_date=report_date, notes=str(task.payload.get("notes") or ""))
+        return {"report": report.model_dump(mode="json")}
+
+
 def build_default_worker(store: Repository, workflow: OrderWorkflow) -> AgentTaskWorker:
     worker = AgentTaskWorker(store)
     quant_handlers = QuantTaskHandlers(workflow)
@@ -314,6 +331,7 @@ def build_default_worker(store: Repository, workflow: OrderWorkflow) -> AgentTas
     protection_handlers = ProtectionTaskHandlers(workflow)
     observation_handlers = ObservationTaskHandlers(store)
     live_safety_handlers = LiveSafetyTaskHandlers(workflow)
+    daily_review_handlers = DailyReviewTaskHandlers(store)
     worker.register("quant.momentum_proposal", quant_handlers.momentum_proposal)
     worker.register("market_data.quality_check", market_data_handlers.quality_check)
     worker.register("market_data.quote_snapshot", market_data_handlers.quote_snapshot)
@@ -326,4 +344,5 @@ def build_default_worker(store: Repository, workflow: OrderWorkflow) -> AgentTas
     worker.register("observation.record", observation_handlers.record)
     worker.register("observation.update", observation_handlers.update)
     worker.register("live.safety_check", live_safety_handlers.check)
+    worker.register("daily_review.generate", daily_review_handlers.generate)
     return worker

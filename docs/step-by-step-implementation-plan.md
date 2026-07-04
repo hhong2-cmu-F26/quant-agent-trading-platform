@@ -34,11 +34,11 @@
    - For equities, begin with policy annotations and sell-side exit checks.
    - For future crypto/perps, map to stop loss, take profit, reduceOnly, and funding filters.
 
-## Next Steps
-
 9. Daily Review Report
    - Generate account summary, realized/unrealized PnL placeholders, trade counts, costs, drawdown, current risk, anomalies, and next observation focus.
    - Add durable report records and dashboard report view.
+
+## Next Steps
 
 10. Backtest Expansion
    - Add grouped performance by timeframe, trigger kind, risk level, and market regime.

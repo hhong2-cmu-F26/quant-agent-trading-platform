@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from typing import Protocol
 
 from .market_data import PriceBar
-from .models import AccountState, Agent, AgentMessage, AgentTask, BacktestRecord, BrokerOrderSnapshot, ObservationRecord, OrderProposal, PortfolioPosition
+from .models import AccountState, Agent, AgentMessage, AgentTask, BacktestRecord, BrokerOrderSnapshot, DailyReviewReport, ObservationRecord, OrderProposal, PortfolioPosition
 
 
 class Repository(Protocol):
@@ -42,6 +42,9 @@ class Repository(Protocol):
     def save_observation(self, record: ObservationRecord) -> ObservationRecord: ...
     def get_observation(self, observation_id: str) -> ObservationRecord | None: ...
     def list_observations(self, status: str | None = None, symbol: str | None = None, limit: int = 50) -> list[ObservationRecord]: ...
+    def save_daily_report(self, report: DailyReviewReport) -> DailyReviewReport: ...
+    def get_daily_report(self, report_id: str) -> DailyReviewReport | None: ...
+    def list_daily_reports(self, limit: int = 50) -> list[DailyReviewReport]: ...
     def audit(self, event_type: str, **payload) -> None: ...
     def list_audit_events(self) -> list[dict]: ...
 
@@ -58,6 +61,7 @@ class InMemoryStore:
     price_bars: dict[tuple[str, str], PriceBar] = field(default_factory=dict)
     backtests: dict[str, BacktestRecord] = field(default_factory=dict)
     observations: dict[str, ObservationRecord] = field(default_factory=dict)
+    daily_reports: dict[str, DailyReviewReport] = field(default_factory=dict)
     audit_events: list[dict] = field(default_factory=list)
 
     def add_agent(self, agent: Agent) -> Agent:
@@ -203,6 +207,16 @@ class InMemoryStore:
             normalized_symbol = symbol.strip().upper()
             records = [record for record in records if record.symbol.upper() == normalized_symbol]
         return sorted(records, key=lambda record: record.created_at, reverse=True)[:limit]
+
+    def save_daily_report(self, report: DailyReviewReport) -> DailyReviewReport:
+        self.daily_reports[report.id] = report
+        return report
+
+    def get_daily_report(self, report_id: str) -> DailyReviewReport | None:
+        return self.daily_reports.get(report_id)
+
+    def list_daily_reports(self, limit: int = 50) -> list[DailyReviewReport]:
+        return sorted(self.daily_reports.values(), key=lambda report: report.generated_at, reverse=True)[:limit]
 
     def audit(self, event_type: str, **payload) -> None:
         self.audit_events.append(

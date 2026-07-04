@@ -8,6 +8,7 @@ import {
   Ban,
   ClipboardCheck,
   Eye,
+  FileText,
   LineChart,
   ListChecks,
   Search,
@@ -23,6 +24,7 @@ import {
   cancelOrderProposal,
   fetchBrokerQuotes,
   fetchBrokerTradability,
+  generateDailyReview,
   reviewProtection,
   runLiveSafetyCheck,
   runWorkerOnce,
@@ -56,6 +58,7 @@ export default function DashboardPage() {
   const [orderSyncRunning, setOrderSyncRunning] = useState(false);
   const [safetyReport, setSafetyReport] = useState<LiveSafetyReport | null>(null);
   const [safetyRunning, setSafetyRunning] = useState(false);
+  const [dailyReviewRunning, setDailyReviewRunning] = useState(false);
   const [protectingProposalId, setProtectingProposalId] = useState<string | null>(null);
   const [cancellingProposalId, setCancellingProposalId] = useState<string | null>(null);
 
@@ -165,6 +168,19 @@ export default function DashboardPage() {
     }
   }
 
+  async function runDailyReview() {
+    setDailyReviewRunning(true);
+    setError(null);
+    try {
+      await generateDailyReview();
+      await refresh();
+    } catch (exc) {
+      setError(exc instanceof Error ? exc.message : "Unable to generate daily review");
+    } finally {
+      setDailyReviewRunning(false);
+    }
+  }
+
   return (
     <main>
       <header className="shell header">
@@ -214,6 +230,10 @@ export default function DashboardPage() {
         <button className="actionButton secondary" onClick={runSafetyCheck} disabled={safetyRunning} type="button">
           <ShieldCheck size={16} />
           {safetyRunning ? "Checking" : "Safety Check"}
+        </button>
+        <button className="actionButton secondary" onClick={runDailyReview} disabled={dailyReviewRunning} type="button">
+          <FileText size={16} />
+          {dailyReviewRunning ? "Generating" : "Daily Review"}
         </button>
         {workerRun && (
           <span className="statusText">
@@ -320,6 +340,40 @@ function Operations({ data }: { data: DashboardData }) {
             </article>
           ))}
         </div>
+      </Panel>
+      <Panel title="Daily Reviews" icon={<FileText />}>
+        <table>
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Equity</th>
+              <th>Trades</th>
+              <th>Anomalies</th>
+              <th>Generated</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.dailyReports.length === 0 ? (
+              <tr>
+                <td>-</td>
+                <td>$0</td>
+                <td>0</td>
+                <td>0</td>
+                <td>-</td>
+              </tr>
+            ) : (
+              data.dailyReports.map((report) => (
+                <tr key={report.id}>
+                  <td>{report.report_date}</td>
+                  <td>{money(toNumber(report.account_summary.equity))}</td>
+                  <td>{metric(report.trade_summary.filled_order_count)}</td>
+                  <td>{report.anomalies.length}</td>
+                  <td>{time(report.generated_at)}</td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
       </Panel>
     </div>
   );
@@ -614,6 +668,10 @@ function number(value?: number | null) {
 
 function metric(value: unknown) {
   return typeof value === "number" ? value.toFixed(2).replace(/\.00$/, "") : "0";
+}
+
+function toNumber(value: unknown) {
+  return typeof value === "number" ? value : null;
 }
 
 function shortId(value: string) {

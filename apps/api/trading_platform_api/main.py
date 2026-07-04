@@ -11,10 +11,11 @@ from .agent_os import AgentOS
 from .backtest import MomentumBacktestConfig, MomentumBacktestEngine, backtest_record_from_result
 from .broker import MockRobinhoodGateway
 from .broker_order_sync import BrokerOrderSyncService
+from .daily_review import DailyReviewService
 from .execution_policy import ExecutionPolicy, ExecutionPolicyConfig
 from .live_safety import LiveSafetyConfig, LiveSafetyService
 from .market_data import DataQualityChecker, FeatureEngine, PriceBar
-from .models import AccountState, Agent, AgentMessage, AgentTask, BrokerOrderSnapshot, ObservationRecord, ObservationStatus, OrderProposalCreate
+from .models import AccountState, Agent, AgentMessage, AgentTask, BrokerOrderSnapshot, DailyReviewReport, ObservationRecord, ObservationStatus, OrderProposalCreate
 from .observations import ObservationService
 from .orders import OrderWorkflow
 from .paper import PaperTrade, PaperTradingEngine
@@ -56,6 +57,7 @@ reconciliation_service = ReconciliationService(repository)
 observation_service = ObservationService(repository)
 portfolio_sync_service = PortfolioSyncService(repository, order_workflow.broker)
 broker_order_sync_service = BrokerOrderSyncService(repository, order_workflow.broker)
+daily_review_service = DailyReviewService(repository)
 task_worker = build_default_worker(repository, order_workflow)
 
 
@@ -136,6 +138,11 @@ class LiveSafetyRequest(BaseModel):
     max_running_tasks: int = 10
     max_market_data_age_seconds: int = 86_400
     max_submitted_order_age_seconds: int = 3_600
+
+
+class DailyReviewRequest(BaseModel):
+    report_date: str | None = None
+    notes: str = ""
 
 
 def bad_request(exc: ValueError) -> HTTPException:
@@ -331,6 +338,30 @@ async def cancel_order(proposal_id: str):
 @app.get("/audit")
 async def audit_log() -> dict:
     return {"events": repository.list_audit_events()}
+
+
+@app.post("/reports/daily", response_model=DailyReviewReport)
+async def generate_daily_report(request: DailyReviewRequest | None = None) -> DailyReviewReport:
+    from datetime import date
+
+    try:
+        report_date = date.fromisoformat(request.report_date) if request and request.report_date else None
+    except ValueError as exc:
+        raise bad_request(ValueError("report_date must use YYYY-MM-DD format")) from exc
+    return daily_review_service.generate(report_date=report_date, notes=request.notes if request else "")
+
+
+@app.get("/reports/daily")
+async def list_daily_reports(limit: int = 50) -> dict:
+    return {"reports": daily_review_service.list(limit=limit)}
+
+
+@app.get("/reports/daily/{report_id}")
+async def get_daily_report(report_id: str):
+    report = daily_review_service.get(report_id)
+    if not report:
+        raise HTTPException(status_code=404, detail="daily report not found")
+    return report
 
 
 @app.post("/orders/reconcile")

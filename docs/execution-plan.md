@@ -51,6 +51,7 @@ Current status:
 - observation records keep unproven candidate rules out of live trading until reviewed
 - live safety checks report account, task, data freshness, reconciliation, and position-consistency issues
 - protection review keeps entry/exit protection decisions separate from live parameter changes
+- daily review reports persist account, trade, risk, performance, anomaly, and observation-focus snapshots
 - these modules intentionally have no FastAPI dependency so workers and tests can reuse them
 
 ## Phase 3: Robinhood MCP Gateway
@@ -117,6 +118,7 @@ Current status:
 - `portfolio.sync` persists broker-observed account and positions for risk checks
 - `broker.reconcile_submitted` polls submitted broker orders and reconciles fills
 - `live.safety_check` performs read-only live safety checks for operators and scheduled jobs
+- `daily_review.generate` creates durable operator review reports for scheduled close-of-day workflows
 - `market_data.quote_snapshot` and `market_data.tradability_check` expose broker market checks as durable tasks
 - worker service can run continuously or as a finite one-shot process for local checks and scheduled jobs
 - dashboard can trigger a worker batch through `/worker/run-once` and a broker portfolio sync through `/broker/sync-portfolio`
