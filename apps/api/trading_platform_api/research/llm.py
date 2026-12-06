@@ -105,6 +105,11 @@ def create_chat_model(settings: LLMSettings, model: str) -> Any:
             kwargs["effort"] = settings.effort
         return NormalizedChatAnthropic(**kwargs)
 
+    if settings.provider == "scripted":
+        from .scripted import ScriptedChatModel
+
+        return ScriptedChatModel(model=model)
+
     if settings.provider == "openai":
         try:
             from langchain_openai import ChatOpenAI
