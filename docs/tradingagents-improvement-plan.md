@@ -288,6 +288,41 @@ approvals are declined by the worker, unknown agent orders block live safety,
 the scorecard shows broker-realized results, and a research run can call the
 Robinhood tools with point-in-time filtering.
 
+### Phase J: Closing the gaps (after I; see [status.md](status.md))
+
+What [status.md](status.md) lists as missing and can be built without placing a
+real order. Running the dry-run drill and verifying real order replies stay with
+the operator.
+
+- **Research settings under approval.** The research strategy
+  (`llm_multi_agent_v1`) gets an allowed set of parameters: models, analyst set,
+  debate, risk and tool rounds, and the bridge's sizing and stop settings. A
+  change goes through propose/approve like the momentum parameters. Unknown
+  keys and out-of-range values are rejected. Each research run and bridge plan
+  uses the active snapshot and records its id. An active snapshot can't be
+  created by hand for this strategy; it has to be approved.
+- **Stored fundamentals and news.** Worker tasks `market_data.ingest_fundamentals`
+  and `market_data.ingest_news` fetch through the existing vendors and save
+  dated documents with `published_at` and `fetched_at`. Reads take an `as_of`
+  and never return documents published after it.
+- **Daily review numbers.** `realized_pnl` comes from the latest broker realized
+  results for the day (Phase I), and `costs` from the day's research token use.
+- **External scheduler.** `python -m trading_platform_api.worker_service --tick`
+  queues the due jobs once and exits, so cron or Windows Task Scheduler can drive
+  the schedule while the worker runs separately. Each job still runs at most once
+  a day. US exchange holidays are skipped.
+- **Secrets in the OS keychain.** The Robinhood refresh token can be kept in the
+  OS keychain (`keyring`) instead of the credentials file, chosen with
+  `TRADING_PLATFORM_SECRET_STORE=keyring`. The file keeps the non-secret fields.
+- **CI and deployment.** A GitHub Actions workflow runs the API tests and the web
+  type-check on every PR. Dockerfiles for the API/worker and the dashboard and a
+  compose file run the API, worker and dashboard with one shared database volume.
+
+**Done when:** a research parameter change takes effect only after approval,
+fundamentals and news are stored and read point-in-time, the daily review shows
+realized P&L and costs, `--tick` queues due jobs from an outside scheduler, the
+refresh token can live in the keychain, and CI runs on PRs.
+
 ## 6. Dashboard additions
 
 - Research runs: list with rating, cost and status. The detail view shows the
@@ -309,6 +344,7 @@ Robinhood tools with point-in-time filtering.
 | F Evaluation | C, E | medium |
 | G Live readiness | E | large |
 | I Robinhood MCP features | G | large |
+| J Closing the gaps | I | medium |
 
 A and B can run in parallel. D is the most important new code, because it is
 where an LLM's opinion becomes a bounded, reviewable order.
