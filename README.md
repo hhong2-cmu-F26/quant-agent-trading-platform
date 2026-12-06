@@ -117,7 +117,8 @@ expired session. In place of a static token it can refresh OAuth access tokens
 set ROBINHOOD_MCP_OAUTH_TOKEN_URL=https://...
 set ROBINHOOD_MCP_CLIENT_ID=...
 set ROBINHOOD_MCP_REFRESH_TOKEN=...
-set ROBINHOOD_MCP_REFRESH_TOKEN_PATH=C:\secureh_refresh_token
+set ROBINHOOD_MCP_REFRESH_TOKEN_PATH=C:\secure
+h_refresh_token
 ```
 
 Before trusting the adapter with orders, check that the server offers every
@@ -155,6 +156,14 @@ set TRADING_PLATFORM_LLM_QUICK_MODEL=claude-sonnet-5-5
 model that always answers Hold, for dry runs and tests. Other settings:
 `TRADING_PLATFORM_LLM_MAX_TOKENS`, `..._TEMPERATURE`, `..._MAX_RETRIES`,
 `..._TIMEOUT_SECONDS`, `..._EFFORT`, `..._BASE_URL`.
+
+Other providers use the clients adapted from TradingAgents: `google`, `azure`,
+`bedrock`, `openai`, and the OpenAI-compatible hosts (`xai`, `deepseek`, `qwen`,
+`glm`, `minimax`, `openrouter`, `mistral`, `kimi`, `groq`, `nvidia`, `ollama`,
+`openai_compatible`). Install their LangChain packages with
+`pip install -r requirements-providers.txt` and set the provider's key
+(for example `GOOGLE_API_KEY`). `..._EFFORT` maps to Google's thinking level and
+OpenAI's reasoning effort.
 
 Two guards bound what a run can spend. `TRADING_PLATFORM_LLM_DAILY_TOKEN_BUDGET`
 (unset by default) stops a run once the day's tokens, counted across all runs

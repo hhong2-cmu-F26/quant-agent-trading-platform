@@ -115,14 +115,39 @@ def create_chat_model(settings: LLMSettings, model: str) -> Any:
 
         return ScriptedChatModel(model=model)
 
-    if settings.provider == "openai":
-        try:
-            from langchain_openai import ChatOpenAI
-        except ImportError as exc:  # optional dependency
-            raise ValueError("provider 'openai' needs `pip install langchain-openai`") from exc
-        return ChatOpenAI(**kwargs)
+    # Every other provider goes through the vendored upstream clients: Google,
+    # Azure OpenAI, Bedrock, OpenAI and the OpenAI-compatible hosts (xAI, DeepSeek,
+    # Qwen, GLM, MiniMax, OpenRouter, Mistral, Kimi, Groq, NVIDIA, Ollama, ...).
+    from .llm_clients import create_llm_client
 
-    raise ValueError(f"unsupported LLM provider: {settings.provider}")
+    client_kwargs = provider_kwargs(settings)
+    try:
+        return create_llm_client(settings.provider, model, settings.base_url, **client_kwargs).get_llm()
+    except ImportError as exc:
+        raise ValueError(f"provider {settings.provider!r} needs its LangChain package: {exc}. "
+                         "See requirements-providers.txt.") from exc
+
+
+def provider_kwargs(settings: LLMSettings) -> dict[str, Any]:
+    """Settings in the keyword names the upstream clients take, per provider."""
+    provider = settings.provider
+    kwargs: dict[str, Any] = {}
+    if settings.temperature is not None:
+        kwargs["temperature"] = settings.temperature
+    if settings.max_retries is not None:
+        kwargs["max_retries"] = settings.max_retries
+    if settings.timeout_seconds is not None:
+        kwargs["timeout"] = settings.timeout_seconds
+    if settings.max_tokens is not None:
+        kwargs["max_output_tokens" if provider == "google" else "max_tokens"] = settings.max_tokens
+    if settings.effort:
+        # One knob, each provider's own name for it.
+        if provider == "google":
+            kwargs["thinking_level"] = settings.effort
+        elif provider in {"openai", "azure"}:
+            kwargs["reasoning_effort"] = settings.effort
+    kwargs.update(settings.extra)
+    return kwargs
 
 
 @dataclass
