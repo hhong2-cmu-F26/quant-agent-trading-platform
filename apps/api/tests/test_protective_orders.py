@@ -1,0 +1,205 @@
+import asyncio
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from trading_platform_api.agent_os import AgentOS
+from trading_platform_api.broker import MockRobinhoodGateway, ProtectiveOrderUpdate
+from trading_platform_api.broker_order_sync import BrokerOrderSyncService
+from trading_platform_api.broker_oversight import BrokerOversightService, OversightConfig
+from trading_platform_api.execution_policy import ExecutionPolicy, ExecutionPolicyConfig
+from trading_platform_api.market_data import PriceBar
+from trading_platform_api.models import (
+    Agent,
+    AgentRole,
+    BrokerOrderSnapshot,
+    BrokerOrderStatus,
+    OrderProposal,
+    OrderProposalCreate,
+    OrderSide,
+    OrderType,
+    ProtectionPlan,
+    ProtectiveOrderStatus,
+    TradeApproval,
+)
+from trading_platform_api.orders import OrderWorkflow
+from trading_platform_api.paper_broker import PaperGateway
+from trading_platform_api.protective_orders import ProtectiveOrderConfig, ProtectiveOrderService
+from trading_platform_api.risk import RiskEngine
+from trading_platform_api.store import InMemoryStore
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def buy(plan=ProtectionPlan(stop_loss_price=95.0, take_profit_price=110.0), qty=3.0, limit=100.0):
+    return OrderProposal(agent_id="a", symbol="AAPL", side=OrderSide.BUY, quantity=qty,
+                         order_type=OrderType.LIMIT, limit_price=limit, protection_plan=plan)
+
+
+@pytest.mark.parametrize("kwargs, market, expected", [
+    ({}, 100.0, ()),
+    ({"plan": ProtectionPlan(stop_loss_price=95.0)}, 100.0, ()),  # take-profit at 1:1 -> 105
+    ({"qty": 0.5}, 100.0, ("whole filled share",)),
+    ({}, 94.0, ("outside the exit band",)),
+    ({"plan": ProtectionPlan(stop_loss_price=99.9, take_profit_price=110.0)}, 100.0, ("closer than 0.25%",)),
+    ({"plan": ProtectionPlan(stop_loss_price=99.0, take_profit_price=99.05)}, 98.0, ("$0.10 apart",)),
+    ({"plan": ProtectionPlan(max_loss_pct=5.0)}, 100.0, ()),
+    ({}, None, ("no current price",)),
+])
+def test_exit_prices_follow_the_broker_oco_rules(kwargs, market, expected):
+    service = ProtectiveOrderService(InMemoryStore(), MockRobinhoodGateway())
+    proposal = buy(**kwargs)
+    prices = service.exit_prices(proposal, proposal.quantity, 100.0, market)
+    if not expected:
+        assert prices.ok, prices.reasons
+        assert prices.stop_loss < 100 < prices.take_profit
+    for fragment in expected:
+        assert any(fragment in r for r in prices.reasons), prices.reasons
+
+
+def test_stop_only_plan_gets_a_one_to_one_take_profit():
+    service = ProtectiveOrderService(InMemoryStore(), MockRobinhoodGateway())
+    prices = service.exit_prices(buy(plan=ProtectionPlan(stop_loss_price=95.0)), 3, 100.0, 100.0)
+    assert (prices.quantity, prices.stop_loss, prices.take_profit) == (3, 95.0, 105.0)
+
+
+def filled_workflow(broker, store=None):
+    store = store or InMemoryStore()
+    workflow = OrderWorkflow(store, RiskEngine(), broker, ExecutionPolicy(ExecutionPolicyConfig(allow_auto_submit=True)))
+    agent = AgentOS(store).register_agent(Agent(name="exec", role=AgentRole.EXECUTION))
+    return store, workflow, agent
+
+
+def submit(workflow, agent, side, qty, limit, plan=None):
+    proposal = workflow.create_proposal(OrderProposalCreate(agent_id=agent.id, symbol="AAPL", side=side, quantity=qty,
+                                                            order_type=OrderType.LIMIT, limit_price=limit,
+                                                            protection_plan=plan))
+    workflow.risk_review(proposal.id)
+    workflow.protection_review(proposal.id)
+    run(workflow.broker_review(proposal.id))
+    workflow.approve_for_execution(proposal.id)
+    return run(workflow.submit(proposal.id))
+
+
+def test_sync_places_a_broker_exit_after_a_buy_fills_and_a_sell_cancels_it():
+    broker = MockRobinhoodGateway()
+    store, workflow, agent = filled_workflow(broker)
+    proposal = submit(workflow, agent, OrderSide.BUY, 3, 100.0, ProtectionPlan(stop_loss_price=95.0,
+                                                                                take_profit_price=110.0))
+    broker.order_snapshots[proposal.execution.broker_order_id] = BrokerOrderSnapshot(
+        broker_order_id=proposal.execution.broker_order_id, proposal_id=proposal.id, symbol="AAPL",
+        side=OrderSide.BUY, status=BrokerOrderStatus.FILLED, submitted_quantity=3, filled_quantity=3,
+        average_fill_price=99.5)
+
+    result = run(BrokerOrderSyncService(store, broker).sync_submitted())
+    exit_order = store.get_proposal(proposal.id).protective_order
+    assert result["exits"]["placed"][0]["status"] == "active"
+    assert (exit_order.status, exit_order.quantity, exit_order.stop_loss_price, exit_order.take_profit_price) == (
+        ProtectiveOrderStatus.ACTIVE, 3, 95.0, 110.0)
+    assert exit_order.broker_order_id == f"mock_oco_oco_{proposal.id}"
+    run(BrokerOrderSyncService(store, broker).sync_submitted())  # idempotent: no second exit
+    assert len([e for e in store.list_audit_events() if e["event_type"] == "protective_order_recorded"]) == 1
+
+    submit(workflow, agent, OrderSide.SELL, 3, 101.0)
+    assert store.get_proposal(proposal.id).protective_order.status == ProtectiveOrderStatus.CANCELLED
+    assert broker.protective[exit_order.broker_order_id].status == ProtectiveOrderStatus.CANCELLED
+
+
+def test_triggered_exit_is_recorded_by_the_sync():
+    broker = MockRobinhoodGateway()
+    store = InMemoryStore()
+    proposal = buy()
+    proposal.status = "filled"
+    store.add_proposal(proposal)
+    service = ProtectiveOrderService(store, broker)
+    order = run(service.protect(proposal))
+    broker.protective[order.broker_order_id] = ProtectiveOrderUpdate(ProtectiveOrderStatus.STOP_LOSS_FILLED, 94.8)
+    assert run(service.sync())["changed"] == [{"proposal_id": proposal.id, "symbol": "AAPL",
+                                              "status": "stop_loss_filled", "fill_price": 94.8}]
+
+
+def test_disabled_auto_protect_places_nothing():
+    store = InMemoryStore()
+    proposal = buy()
+    proposal.status = "filled"
+    store.add_proposal(proposal)
+    service = ProtectiveOrderService(store, MockRobinhoodGateway(), ProtectiveOrderConfig(enabled=False))
+    assert run(service.protect_filled()) == {"enabled": False, "placed": [], "blocked": []}
+
+
+def bar(day, o, h, low, c):
+    return PriceBar(symbol="AAPL", timestamp=datetime(2025, 1, day, tzinfo=UTC), open=o, high=h, low=low, close=c)
+
+
+@pytest.mark.parametrize("next_bar, status, price", [
+    (bar(4, 99, 100, 94, 95), "stop_loss_filled", 95.0),
+    (bar(4, 93, 94, 90, 91), "stop_loss_filled", 93.0),        # gap below the stop fills at the open
+    (bar(4, 104, 111, 103, 110), "take_profit_filled", 110.0),
+    (bar(4, 100, 112, 90, 100), "stop_loss_filled", 95.0),     # both legs reached: the stop wins
+])
+def test_paper_exit_fills_against_later_bars(tmp_path, next_bar, status, price):
+    store = InMemoryStore()
+    store.save_price_bars([bar(2, 100, 101, 99.5, 100)])
+    today = {"value": "2025-01-03"}
+    paper = PaperGateway(store, tmp_path / "book.json", starting_cash=10_000, today=lambda: today["value"])
+    proposal = buy(qty=3, limit=101)
+    proposal.execution = run(paper.place_equity_order(proposal))
+    store.save_price_bars([bar(3, 100, 100.5, 99, 100)])
+    assert run(paper.get_positions())[0].quantity == 3
+
+    assert not run(paper.review_protective_order("AAPL", 4, 110, 95)).approved  # more than held
+    receipt = run(paper.place_protective_order("AAPL", 3, 110.0, 95.0, ref_id="p1"))
+    assert run(paper.get_protective_order(receipt.broker_order_id)).status == ProtectiveOrderStatus.ACTIVE
+    store.save_price_bars([next_bar])
+    update = run(paper.get_protective_order(receipt.broker_order_id))
+    assert (update.status.value, update.fill_price) == (status, price)
+    assert run(paper.get_positions()) == []
+
+
+class ApprovalBroker(MockRobinhoodGateway):
+    def __init__(self, approvals):
+        super().__init__()
+        self.approvals, self.declined = approvals, []
+
+    async def trade_approvals_required(self):
+        return True
+
+    async def list_trade_approvals(self):
+        return self.approvals
+
+    async def decline_trade_approval(self, approval_id):
+        self.declined.append(approval_id)
+        return {}
+
+
+def test_stale_approvals_are_declined():
+    now = datetime(2026, 12, 7, 15, 0, tzinfo=UTC)
+    approvals = [TradeApproval(approval_id="old", created_at=now - timedelta(minutes=45)),
+                 TradeApproval(approval_id="fresh", created_at=now - timedelta(minutes=5)),
+                 TradeApproval(approval_id="done", state="approved", created_at=now - timedelta(hours=3))]
+    broker, store = ApprovalBroker(approvals), InMemoryStore()
+    oversight = BrokerOversightService(store, broker, OversightConfig(max_approval_age_minutes=30))
+    listed = run(oversight.approvals(now))
+    assert listed["approvals_required"] is True
+    assert [(a["approval_id"], a["stale"]) for a in listed["approvals"]] == [("old", True), ("fresh", False),
+                                                                             ("done", False)]
+    assert run(oversight.decline_stale(now)) == {"declined": ["old"]} and broker.declined == ["old"]
+    assert any(e["event_type"] == "trade_approval_declined" for e in store.list_audit_events())
+
+
+def test_unknown_agent_orders_block_live_safety():
+    from trading_platform_api.live_safety import LiveSafetyService
+
+    broker = MockRobinhoodGateway()
+    store, workflow, agent = filled_workflow(broker)
+    submit(workflow, agent, OrderSide.BUY, 1, 100.0, ProtectionPlan(stop_loss_price=95.0))
+    oversight = BrokerOversightService(store, broker)
+    assert run(oversight.unknown_agent_orders()) == []
+
+    broker.placed.append({"id": "stranger", "symbol": "TSLA", "side": "buy", "quantity": "5", "state": "confirmed",
+                          "created_at": datetime.now(UTC).isoformat()})
+    assert [o["id"] for o in run(oversight.unknown_agent_orders())] == ["stranger"]
+    report = run(LiveSafetyService(store, broker).check())
+    assert any(i.code == "unknown_agent_orders" for i in report.issues) and not report.passed

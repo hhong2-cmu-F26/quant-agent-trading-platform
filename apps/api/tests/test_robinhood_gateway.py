@@ -114,7 +114,7 @@ def test_order_sent_for_approval_is_pending_then_found_by_search():
     gateway = RobinhoodMCPGateway(transport, account_number=ACCT)
     proposal = limit_buy()
     review = asyncio.run(gateway.review_equity_order(proposal))
-    assert review.approved and "customer approval required" in review.warnings[0]
+    assert review.approved and review.warnings == [] and review.raw["customer_approval_required"] is True
     receipt = asyncio.run(gateway.place_equity_order(proposal))
     assert receipt.status == "pending_approval" and receipt.broker_order_id == f"rh_ref_{proposal.id}"
     proposal.execution = receipt

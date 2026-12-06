@@ -250,7 +250,10 @@ class StrategyScoringTaskHandlers:
                 train_holdout_gap_penalty=float(task.payload.get("train_holdout_gap_penalty", 0.5)),
             )
         )
-        scores = scorer.score(records)
+        from .broker_results import latest_realized
+        from .scoring import attach_realized
+
+        scores = attach_realized(scorer.score(records), latest_realized(self.store))
         return {
             "score_count": len(scores),
             "scores": [score.model_dump(mode="json") for score in scores],
@@ -277,6 +280,39 @@ class BrokerTaskHandlers:
     def reconcile_submitted(self, task: AgentTask) -> dict[str, Any]:
         limit = int(task.payload.get("limit", 50))
         return asyncio.run(self.order_sync.sync_submitted(limit=limit))
+
+
+class BrokerOversightTaskHandlers:
+    """Broker-held exits, pending approvals and broker-realized results."""
+
+    def __init__(self, workflow: OrderWorkflow):
+        from .broker_oversight import BrokerOversightService, OversightConfig
+        from .broker_results import RealizedResultsService
+
+        self.workflow = workflow
+        self.oversight = BrokerOversightService(workflow.store, workflow.broker, OversightConfig.from_env())
+        self.results = RealizedResultsService(workflow.store, workflow.broker)
+
+    def place_exits(self, task: AgentTask) -> dict[str, Any]:
+        return asyncio.run(self.workflow.protective.protect_filled(limit=int(task.payload.get("limit", 100))))
+
+    def sync_exits(self, task: AgentTask) -> dict[str, Any]:
+        return asyncio.run(self.workflow.protective.sync())
+
+    def decline_stale_approvals(self, task: AgentTask) -> dict[str, Any]:
+        return asyncio.run(self.oversight.decline_stale())
+
+    def audit_agent_orders(self, task: AgentTask) -> dict[str, Any]:
+        unknown = asyncio.run(self.oversight.unknown_agent_orders())
+        return {"supported": unknown is not None, "unknown": unknown or []}
+
+    def realized_results(self, task: AgentTask) -> dict[str, Any]:
+        from datetime import date, timedelta
+
+        end = date.fromisoformat(task.payload["end"]) if task.payload.get("end") else date.today()
+        start = (date.fromisoformat(task.payload["start"]) if task.payload.get("start")
+                 else end - timedelta(days=int(task.payload.get("days", 90))))
+        return asyncio.run(self.results.collect(start, end, span=str(task.payload.get("span", "3month"))))
 
 
 class ProtectionTaskHandlers:
@@ -469,6 +505,12 @@ def build_default_worker(
     worker.register("portfolio.sync", portfolio_handlers.sync)
     worker.register("broker.reconcile_submitted", broker_handlers.reconcile_submitted)
     worker.register("protection.review", protection_handlers.review)
+    oversight_handlers = BrokerOversightTaskHandlers(workflow)
+    worker.register("protection.place_exits", oversight_handlers.place_exits)
+    worker.register("protection.sync_exits", oversight_handlers.sync_exits)
+    worker.register("broker.decline_stale_approvals", oversight_handlers.decline_stale_approvals)
+    worker.register("broker.audit_agent_orders", oversight_handlers.audit_agent_orders)
+    worker.register("broker.realized_results", oversight_handlers.realized_results)
     worker.register("observation.record", observation_handlers.record)
     worker.register("observation.update", observation_handlers.update)
     worker.register("live.safety_check", live_safety_handlers.check)

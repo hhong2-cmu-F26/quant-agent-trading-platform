@@ -21,7 +21,23 @@ class StrategyScoreCard(BaseModel):
     # Set for research (LLM) backtests: share of Buy/Overweight/Underweight/Sell calls
     # that beat the benchmark in the called direction. Reported, not scored.
     directional_hit_rate: float | None = None
+    # Realized at the broker for this strategy (broker_results), reported, not scored.
+    broker_realized_gain: float | None = None
+    broker_trade_count: int | None = None
+    broker_win_rate: float | None = None
     reasons: list[str] = Field(default_factory=list)
+
+
+def attach_realized(cards: list[StrategyScoreCard], realized: dict | None) -> list[StrategyScoreCard]:
+    """Copy each strategy's broker-realized results onto its score cards."""
+    by_strategy = (realized or {}).get("by_strategy") or {}
+    out = []
+    for card in cards:
+        found = by_strategy.get(card.strategy_id)
+        out.append(card.model_copy(update={"broker_realized_gain": found["realized_gain"],
+                                           "broker_trade_count": found["trade_count"],
+                                           "broker_win_rate": found["win_rate"]}) if found else card)
+    return out
 
 
 @dataclass(frozen=True)

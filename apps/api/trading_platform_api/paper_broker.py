@@ -21,7 +21,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .broker import BrokerGateway
+from .broker import BrokerGateway, ProtectiveOrderUpdate
 from .data.date_window import market_today
 from .models import (
     AccountState,
@@ -35,6 +35,7 @@ from .models import (
     OrderSide,
     OrderType,
     PortfolioPosition,
+    ProtectiveOrderStatus,
     TradabilityState,
 )
 from .store import Repository
@@ -74,6 +75,9 @@ class PaperGateway(BrokerGateway):
             for order in state["orders"].values():
                 if order["status"] in OPEN:
                     changed |= self._try_fill(state, order)
+            for oco in state.setdefault("protective", {}).values():
+                if oco["status"] == ProtectiveOrderStatus.ACTIVE.value:
+                    changed |= self._try_exit(state, oco)
             if changed:
                 self._save(state)
             return state
@@ -93,6 +97,28 @@ class PaperGateway(BrokerGateway):
             if price is None:
                 continue
             self._apply_fill(state, order, price, bar.timestamp.strftime("%Y-%m-%d"))
+            return True
+        return False
+
+    def _try_exit(self, state: dict[str, Any], oco: dict[str, Any]) -> bool:
+        """An OCO exit triggers on a bar after the day it was placed; the stop wins a bar that
+        reaches both legs (the conservative reading of a daily bar)."""
+        for bar in self._bars_from(oco["symbol"], oco["placed_date"]):
+            day = bar.timestamp.strftime("%Y-%m-%d")
+            if day <= oco["placed_date"]:
+                continue
+            if bar.low <= oco["stop_loss_price"]:
+                status, price = ProtectiveOrderStatus.STOP_LOSS_FILLED, min(bar.open, oco["stop_loss_price"])
+            elif bar.high >= oco["take_profit_price"]:
+                status, price = ProtectiveOrderStatus.TAKE_PROFIT_FILLED, max(bar.open, oco["take_profit_price"])
+            else:
+                continue
+            held = state["positions"].get(oco["symbol"], {}).get("quantity", 0.0)
+            quantity = min(oco["quantity"], held)
+            if quantity > 0:
+                self._apply_fill(state, {"symbol": oco["symbol"], "side": OrderSide.SELL.value,
+                                         "quantity": quantity}, price, day)
+            oco.update(status=status.value, fill_price=price, filled_date=day, filled_quantity=quantity)
             return True
         return False
 
@@ -232,6 +258,60 @@ class PaperGateway(BrokerGateway):
             submitted_quantity=order["quantity"], filled_quantity=order["filled_quantity"],
             average_fill_price=order["average_fill_price"], raw={"adapter": "paper", **order},
         )
+
+
+    # -- protective (OCO) exits ---------------------------------------------------
+
+    supports_protective_orders = True
+
+    async def review_protective_order(self, symbol, quantity, take_profit_price, stop_loss_price) -> BrokerReview:
+        state = self._settled()
+        held = state["positions"].get(symbol.upper(), {}).get("quantity", 0.0)
+        committed = sum(o["quantity"] for o in state.get("protective", {}).values()
+                        if o["symbol"] == symbol.upper() and o["status"] == ProtectiveOrderStatus.ACTIVE.value)
+        if quantity > held - committed + 1e-9:
+            return BrokerReview(approved=False, warnings=[f"paper account holds {held - committed:g} unprotected "
+                                                          f"shares of {symbol.upper()}"], raw={"adapter": "paper"})
+        return BrokerReview(approved=True, raw={"adapter": "paper"})
+
+    async def place_protective_order(self, symbol, quantity, take_profit_price, stop_loss_price,
+                                     ref_id) -> ExecutionReceipt:
+        broker_order_id = f"paper_oco_{ref_id}"
+        with _LOCK:
+            state = self._load()
+            book = state.setdefault("protective", {})
+            if broker_order_id not in book:
+                book[broker_order_id] = {
+                    "symbol": symbol.upper(), "quantity": quantity, "take_profit_price": take_profit_price,
+                    "stop_loss_price": stop_loss_price, "placed_date": self._today(),
+                    "status": ProtectiveOrderStatus.ACTIVE.value, "fill_price": None}
+                self._save(state)
+        return ExecutionReceipt(broker_order_id=broker_order_id, status="active", raw={"adapter": "paper"})
+
+    async def cancel_protective_order(self, broker_order_id: str) -> ExecutionReceipt:
+        self._settled()  # an exit the bars already triggered wins over the cancel
+        with _LOCK:
+            state = self._load()
+            oco = state.get("protective", {}).get(broker_order_id)
+            if oco is None:
+                raise ValueError(f"unknown paper protective order: {broker_order_id}")
+            if oco["status"] == ProtectiveOrderStatus.ACTIVE.value:
+                oco["status"] = ProtectiveOrderStatus.CANCELLED.value
+                self._save(state)
+            return ExecutionReceipt(broker_order_id=broker_order_id, status=oco["status"], raw={"adapter": "paper"})
+
+    async def get_protective_order(self, broker_order_id: str) -> ProtectiveOrderUpdate:
+        oco = self._settled().get("protective", {}).get(broker_order_id)
+        if oco is None:
+            raise ValueError(f"unknown paper protective order: {broker_order_id}")
+        return ProtectiveOrderUpdate(ProtectiveOrderStatus(oco["status"]), fill_price=oco.get("fill_price"),
+                                     raw={"adapter": "paper", **oco})
+
+    async def list_agent_orders(self, since) -> list[dict[str, Any]] | None:
+        stamp = since.astimezone(UTC).isoformat()
+        return [{"id": oid, "symbol": o["symbol"], "side": o["side"], "quantity": str(o["quantity"]),
+                 "state": o["status"], "created_at": o.get("placed_at")}
+                for oid, o in self._settled()["orders"].items() if (o.get("placed_at") or "") >= stamp]
 
 
 def _normalize(symbols: list[str]) -> list[str]:

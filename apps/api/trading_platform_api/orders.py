@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from .broker import BrokerGateway
 from .execution_policy import ExecutionPolicy
-from .models import OrderProposal, OrderProposalCreate, ProposalStatus, utc_now
+from .models import OrderProposal, OrderProposalCreate, OrderSide, ProposalStatus, utc_now
 from .protection import ProtectionService
 from .risk import RiskEngine
 from .store import Repository
@@ -21,6 +21,9 @@ class OrderWorkflow:
         self.broker = broker
         self.execution_policy = execution_policy or ExecutionPolicy()
         self.protection = ProtectionService(store)
+        from .protective_orders import ProtectiveOrderConfig, ProtectiveOrderService
+
+        self.protective = ProtectiveOrderService(store, broker, ProtectiveOrderConfig.from_env())
 
     def create_proposal(self, request: OrderProposalCreate) -> OrderProposal:
         if not self.store.get_agent(request.agent_id):
@@ -111,6 +114,11 @@ class OrderWorkflow:
             raise ValueError("proposal must be approved for execution")
         if not proposal.execution_policy or not proposal.execution_policy.approved:
             raise ValueError("proposal must have approved execution policy")
+        if proposal.side == OrderSide.SELL and self.broker.supports_protective_orders:
+            # The broker would reserve the shares for the exit, and both could execute.
+            cancelled = await self.protective.cancel_for_exit(proposal.symbol)
+            if cancelled:
+                self.store.audit("exits_cancelled_for_sell", proposal_id=proposal.id, cancelled=cancelled)
         receipt = await self.broker.place_equity_order(proposal)
         proposal.execution = receipt
         proposal.status = ProposalStatus.SUBMITTED

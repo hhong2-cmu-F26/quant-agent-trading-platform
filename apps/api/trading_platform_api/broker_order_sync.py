@@ -9,10 +9,13 @@ from .store import Repository
 class BrokerOrderSyncService:
     """Polls broker order truth for submitted proposals and reconciles fills."""
 
-    def __init__(self, store: Repository, broker: BrokerGateway):
+    def __init__(self, store: Repository, broker: BrokerGateway, protective=None):
+        from .protective_orders import ProtectiveOrderConfig, ProtectiveOrderService
+
         self.store = store
         self.broker = broker
         self.reconciliation = ReconciliationService(store)
+        self.protective = protective or ProtectiveOrderService(store, broker, ProtectiveOrderConfig.from_env())
 
     async def sync_submitted(self, limit: int = 50) -> dict:
         proposals = self.store.list_proposals(status=ProposalStatus.SUBMITTED.value, limit=limit)
@@ -33,6 +36,10 @@ class BrokerOrderSyncService:
                 }
             )
 
+        # A filled, planned buy gets its broker-held exit; open exits are refreshed.
+        exits = await self.protective.protect_filled()
+        exit_updates = await self.protective.sync() if self.broker.supports_protective_orders else {"changed": []}
+
         self.store.audit(
             "broker_orders_synced",
             checked=len(proposals),
@@ -44,4 +51,6 @@ class BrokerOrderSyncService:
             "reconciled": len(reconciled),
             "skipped": skipped,
             "orders": reconciled,
+            "exits": exits,
+            "exit_updates": exit_updates["changed"],
         }
