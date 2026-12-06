@@ -1,0 +1,95 @@
+# Adapted from TradingAgents tradingagents/agents/tools.py (Apache-2.0, upstream 8b22d43).
+# Modified for quant-agent-trading-platform. See third_party/README.md.
+"""News and fundamentals tools for the News and Fundamentals Analysts.
+
+Every dated tool reads ``trade_date`` from graph state and never serves data
+past it. A vendor failure is returned to the model as an explicit
+"unavailable" message: an exception out of a tool would end the run, and an
+empty string would read as "nothing happened".
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Annotated
+
+from langchain_core.tools import tool
+from langgraph.prebuilt import InjectedState
+
+from ..data.date_window import as_of, as_of_window
+from ..data.errors import NoMarketDataError, VendorError
+from ..data.vendors.yahoo_research import YahooResearchVendor
+
+
+def guarded(name: str, call: Callable[[], str]) -> str:
+    try:
+        return call()
+    except NoMarketDataError as exc:
+        return f"<{name}: no data available ({exc}); this is an absence of data, not a neutral finding>"
+    except VendorError as exc:
+        return f"<{name}: data vendor unavailable ({exc}); do not infer anything from its absence>"
+
+
+def build_news_tools(vendor: YahooResearchVendor) -> tuple:
+    @tool
+    def get_news(
+        start_date: Annotated[str, "Start date in yyyy-mm-dd format"],
+        end_date: Annotated[str, "End date in yyyy-mm-dd format"],
+        ticker: Annotated[str, InjectedState("company_of_interest")] = "",
+        trade_date: Annotated[str, InjectedState("trade_date")] = "",
+    ) -> str:
+        """Retrieve recent news articles about the instrument under analysis."""
+        start, end = as_of_window(start_date, end_date, trade_date)
+        return guarded("get_news", lambda: vendor.news(ticker, start, end))
+
+    @tool
+    def get_global_news(
+        curr_date: Annotated[str, "Current date in yyyy-mm-dd format"],
+        look_back_days: Annotated[int | None, "Days to look back; omit for the default"] = None,
+        limit: Annotated[int | None, "Max articles; omit for the default"] = None,
+        trade_date: Annotated[str, InjectedState("trade_date")] = "",
+    ) -> str:
+        """Retrieve global macroeconomic and market news."""
+        date = as_of(curr_date, trade_date) or trade_date
+        return guarded("get_global_news", lambda: vendor.global_news(date, look_back_days, limit))
+
+    @tool
+    def get_insider_transactions(
+        ticker: Annotated[str, InjectedState("company_of_interest")] = "",
+        trade_date: Annotated[str, InjectedState("trade_date")] = "",
+    ) -> str:
+        """Retrieve insider transactions for the company under analysis."""
+        return guarded("get_insider_transactions", lambda: vendor.insider_transactions(ticker, trade_date or None))
+
+    return (get_news, get_global_news, get_insider_transactions)
+
+
+def build_fundamentals_tools(vendor: YahooResearchVendor) -> tuple:
+    @tool
+    def get_fundamentals(
+        curr_date: Annotated[str, "Current date you are trading at, yyyy-mm-dd"],
+        ticker: Annotated[str, InjectedState("company_of_interest")] = "",
+        trade_date: Annotated[str, InjectedState("trade_date")] = "",
+    ) -> str:
+        """Retrieve a company fundamentals overview (valuation, margins, balance-sheet ratios)."""
+        return guarded("get_fundamentals", lambda: vendor.fundamentals(ticker, as_of(curr_date, trade_date)))
+
+    def _statement_tool(kind: str, doc: str):
+        def run(
+            freq: Annotated[str, "Reporting frequency: annual or quarterly"] = "quarterly",
+            curr_date: Annotated[str | None, "Current date you are trading at, yyyy-mm-dd"] = None,
+            ticker: Annotated[str, InjectedState("company_of_interest")] = "",
+            trade_date: Annotated[str, InjectedState("trade_date")] = "",
+        ) -> str:
+            return guarded(f"get_{kind}", lambda: vendor.statement(ticker, kind, freq, as_of(curr_date, trade_date)))
+
+        run.__name__ = f"get_{kind}"
+        run.__doc__ = doc
+        return tool(run)
+
+    return (
+        get_fundamentals,
+        _statement_tool("balance_sheet", "Retrieve balance sheet data for the company under analysis."),
+        _statement_tool("cashflow", "Retrieve cash flow statement data for the company under analysis."),
+        _statement_tool("income_statement", "Retrieve income statement data for the company under analysis."),
+    )
