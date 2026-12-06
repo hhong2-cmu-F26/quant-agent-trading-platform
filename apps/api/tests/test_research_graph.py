@@ -1,0 +1,84 @@
+from langchain_core.messages import AIMessage
+from langchain_core.tools import tool
+
+from trading_platform_api.research.graph import ResearchGraphConfig, build_research_graph, initial_state
+from trading_platform_api.research.llm import LLMPair
+from trading_platform_api.research.scripted import ScriptedChatModel, messages_text
+
+
+def _tool(name):
+    @tool(name)
+    def t(curr_date: str = "") -> str:
+        """Test data tool."""
+        return f"{name} data"
+    return t
+
+
+TOOLS = {"market": (_tool("get_stock_data"),), "news": (_tool("get_news"),),
+         "fundamentals": (_tool("get_fundamentals"),)}
+
+
+def scripted_pair(always_call_tools=False):
+    def responder(messages, tools):
+        text = messages_text(messages)
+        if tools:
+            called = any(getattr(m, "type", "") == "tool" for m in messages)
+            if always_call_tools or not called:
+                return AIMessage(content="", tool_calls=[{"name": tools[0], "args": {"curr_date": "2025-01-02"},
+                                                          "id": f"c{len(messages)}"}])
+            return f"Report from {tools[0]} analyst."
+        for role in ("Bull Analyst", "Bear Analyst", "Aggressive Risk Analyst", "Conservative Risk Analyst",
+                     "Neutral Risk Analyst"):
+            if role in text:
+                return f"{role} argument."
+        return "Analyst wrap-up report."
+
+    def structured(schema, prompt):
+        return {
+            "ResearchPlan": {"recommendation": "Overweight", "rationale": "bull won", "strategic_actions": "buy"},
+            "TraderProposal": {"action": "Buy", "reasoning": "trend", "entry_price": 101.5, "stop_loss": 95.0,
+                               "position_sizing": "5%"},
+            "PortfolioDecision": {"rating": "Overweight", "executive_summary": "add", "investment_thesis": "trend"},
+        }[schema.__name__]
+
+    quick = ScriptedChatModel(responder=responder, structured_responder=structured)
+    deep = ScriptedChatModel(responder=responder, structured_responder=structured)
+    return LLMPair(deep=deep, quick=quick)
+
+
+def test_graph_runs_end_to_end_and_keeps_typed_outputs():
+    llms = scripted_pair()
+    graph = build_research_graph(llms, TOOLS)
+    final = graph.invoke(initial_state("AAPL", "2025-01-02"), {"recursion_limit": 100})
+
+    assert final["market_report"] == "Report from get_stock_data analyst."
+    assert final["news_report"] and final["fundamentals_report"]
+    assert final["final_rating"] == "Overweight"
+    assert final["portfolio_decision"]["rating"] == "Overweight"
+    assert final["trader_proposal"]["stop_loss"] == 95.0
+    assert "Bull Analyst" in final["investment_debate_state"]["history"]
+    assert final["risk_debate_state"]["count"] == 3
+
+
+def test_analyst_wraps_up_after_tool_round_cap():
+    llms = scripted_pair(always_call_tools=True)
+    graph = build_research_graph(llms, TOOLS, ResearchGraphConfig(analysts=("market",), max_tool_rounds=2))
+    final = graph.invoke(initial_state("AAPL", "2025-01-02"), {"recursion_limit": 100})
+    assert final["final_rating"] == "Overweight"
+    assert final["market_report"]
+
+
+def test_more_debate_rounds_extend_the_debate():
+    llms = scripted_pair()
+    graph = build_research_graph(llms, TOOLS, ResearchGraphConfig(analysts=("news",), max_debate_rounds=2))
+    final = graph.invoke(initial_state("AAPL", "2025-01-02"), {"recursion_limit": 100})
+    assert final["investment_debate_state"]["count"] == 4
+
+
+def test_unknown_or_toolless_analyst_is_rejected():
+    import pytest
+
+    with pytest.raises(ValueError):
+        build_research_graph(scripted_pair(), TOOLS, ResearchGraphConfig(analysts=("social",)))
+    with pytest.raises(ValueError):
+        build_research_graph(scripted_pair(), {}, ResearchGraphConfig(analysts=("market",)))

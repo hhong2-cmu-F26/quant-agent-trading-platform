@@ -17,8 +17,19 @@ from langchain_core.runnables import RunnableLambda
 from pydantic import BaseModel, ConfigDict, Field
 
 
-def messages_text(messages: list[BaseMessage]) -> str:
-    return "\n".join(m.content if isinstance(m.content, str) else str(m.content) for m in messages)
+def _content(message) -> str:
+    if isinstance(message, dict):
+        content = message.get("content", "")
+    elif isinstance(message, tuple):
+        content = message[1] if len(message) > 1 else ""
+    else:
+        content = getattr(message, "content", message)
+    return content if isinstance(content, str) else str(content)
+
+
+def messages_text(messages) -> str:
+    """Plain text of a message list (LangChain messages, role dicts or (role, text) tuples)."""
+    return "\n".join(_content(m) for m in messages)
 
 
 Responder = Callable[[list[BaseMessage], list[str]], "AIMessage | str"]

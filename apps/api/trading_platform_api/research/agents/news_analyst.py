@@ -1,0 +1,51 @@
+# Adapted from TradingAgents tradingagents/agents/analysts/news_analyst.py (Apache-2.0, upstream 8b22d43).
+# Modified for quant-agent-trading-platform. See third_party/README.md.
+from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
+
+from .turn import take_turn
+from ..context import get_instrument_context_from_state, get_language_instruction
+
+
+def create_news_analyst(llm, tools):
+    def news_analyst_node(state):
+        current_date = state["trade_date"]
+        asset_type = state.get("asset_type", "stock")
+        asset_label = "company" if asset_type == "stock" else "asset"
+        instrument_context = get_instrument_context_from_state(state)
+
+        system_message = (
+            f"You are a news researcher tasked with analyzing recent news and trends over the past week. Please write a comprehensive report of the current state of the world that is relevant for trading and macroeconomics. Use the available tools: get_news(start_date, end_date) for news about the {asset_label} under analysis, and get_global_news(curr_date, look_back_days, limit) for broader macroeconomic news. Provide specific, actionable insights with supporting evidence to help traders make informed decisions."
+            + """ Make sure to append a Markdown table at the end of the report to organize key points in the report, organized and easy to read."""
+            + get_language_instruction()
+        )
+
+        prompt = ChatPromptTemplate.from_messages(
+            [
+                (
+                    "system",
+                    "You are a helpful AI assistant, collaborating with other assistants."
+                    " Use the provided tools to progress towards answering the question."
+                    " If you are unable to fully answer, that's OK; another assistant with different tools"
+                    " will help where you left off. Execute what you can to make progress."
+                    " Report what your tools support; another agent decides the trade."
+                    " You have access to the following tools: {tool_names}."
+                    " Today's date is {current_date}; treat it as 'now' for all analysis and tool-call date ranges. {instrument_context}\n"
+                    "{system_message}",
+                ),
+                MessagesPlaceholder(variable_name="messages"),
+            ]
+        )
+
+        prompt = prompt.partial(system_message=system_message)
+        prompt = prompt.partial(tool_names=", ".join([tool.name for tool in tools]))
+        prompt = prompt.partial(current_date=current_date)
+        prompt = prompt.partial(instrument_context=instrument_context)
+
+        result, report = take_turn(prompt, llm, tools, state["messages"])
+
+        return {
+            "messages": [result],
+            "news_report": report,
+        }
+
+    return news_analyst_node

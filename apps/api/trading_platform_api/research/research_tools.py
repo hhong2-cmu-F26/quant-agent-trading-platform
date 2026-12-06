@@ -53,15 +53,7 @@ def build_news_tools(vendor: YahooResearchVendor) -> tuple:
         date = as_of(curr_date, trade_date) or trade_date
         return guarded("get_global_news", lambda: vendor.global_news(date, look_back_days, limit))
 
-    @tool
-    def get_insider_transactions(
-        ticker: Annotated[str, InjectedState("company_of_interest")] = "",
-        trade_date: Annotated[str, InjectedState("trade_date")] = "",
-    ) -> str:
-        """Retrieve insider transactions for the company under analysis."""
-        return guarded("get_insider_transactions", lambda: vendor.insider_transactions(ticker, trade_date or None))
-
-    return (get_news, get_global_news, get_insider_transactions)
+    return (get_news, get_global_news)
 
 
 def build_fundamentals_tools(vendor: YahooResearchVendor) -> tuple:
@@ -87,9 +79,18 @@ def build_fundamentals_tools(vendor: YahooResearchVendor) -> tuple:
         run.__doc__ = doc
         return tool(run)
 
+    @tool
+    def get_insider_transactions(
+        ticker: Annotated[str, InjectedState("company_of_interest")] = "",
+        trade_date: Annotated[str, InjectedState("trade_date")] = "",
+    ) -> str:
+        """Retrieve insider transactions for the company under analysis."""
+        return guarded("get_insider_transactions", lambda: vendor.insider_transactions(ticker, trade_date or None))
+
     return (
         get_fundamentals,
         _statement_tool("balance_sheet", "Retrieve balance sheet data for the company under analysis."),
         _statement_tool("cashflow", "Retrieve cash flow statement data for the company under analysis."),
         _statement_tool("income_statement", "Retrieve income statement data for the company under analysis."),
+        get_insider_transactions,
     )

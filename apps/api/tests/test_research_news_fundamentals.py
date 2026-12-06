@@ -66,7 +66,8 @@ def test_tools_turn_vendor_errors_into_explicit_messages():
     out = get_fundamentals.func("2099-01-01", ticker="AAPL", trade_date="")
     assert "unavailable" in out
     names = [t.name for t in build_fundamentals_tools(vendor)]
-    assert names == ["get_fundamentals", "get_balance_sheet", "get_cashflow", "get_income_statement"]
+    assert names == ["get_fundamentals", "get_balance_sheet", "get_cashflow", "get_income_statement",
+                     "get_insider_transactions"]
 
 
 def test_extract_flat_article_is_utc():
