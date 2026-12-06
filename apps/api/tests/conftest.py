@@ -5,7 +5,7 @@ import pytest
 def offline_vendors(monkeypatch):
     """Unit tests never reach the external research vendors; integration tests opt back in."""
     monkeypatch.setenv("TRADING_PLATFORM_DISABLED_VENDORS",
-                       "sec_edgar,alpha_vantage,fred,polymarket,reddit,stocktwits")
+                       "sec_edgar,alpha_vantage,fred,polymarket,reddit,stocktwits,robinhood")
 
 
 _LLM_KEY_VARS = ("OPENAI_API_KEY", "GOOGLE_API_KEY", "ANTHROPIC_API_KEY", "XAI_API_KEY", "DEEPSEEK_API_KEY",

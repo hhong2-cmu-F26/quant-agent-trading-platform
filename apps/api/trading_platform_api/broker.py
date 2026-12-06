@@ -289,16 +289,13 @@ class HTTPMCPTransport:
     async def call_tool(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         import asyncio
 
-        payload = {
-            "jsonrpc": "2.0",
-            "id": next(self._ids),
-            "method": "tools/call",
-            "params": {
-                "name": tool_name,
-                "arguments": arguments,
-            },
-        }
-        raw = await asyncio.to_thread(self._post_json, payload)
+        return await asyncio.to_thread(self.call_tool_sync, tool_name, arguments)
+
+    def call_tool_sync(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        """``call_tool`` for synchronous callers, such as research tools inside a graph run."""
+        payload = {"jsonrpc": "2.0", "id": next(self._ids), "method": "tools/call",
+                   "params": {"name": tool_name, "arguments": arguments}}
+        raw = self._post_json(payload)
         if "error" in raw:
             raise MCPTransportError(str(raw["error"]))
         result = raw.get("result", raw)

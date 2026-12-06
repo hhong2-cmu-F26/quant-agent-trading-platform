@@ -16,9 +16,9 @@ DEFAULT_CACHE_DIR = Path(__file__).resolve().parents[3] / "data" / "cache"  # ap
 # Vendor order per data kind, first that serves wins. Point-in-time sources come
 # first so a historical run sees what was known then.
 DEFAULT_VENDORS = {
-    "ohlcv": ("yfinance", "alpha_vantage"),
+    "ohlcv": ("yfinance", "alpha_vantage", "robinhood"),
     "statement": ("sec_edgar", "yfinance", "alpha_vantage"),
-    "fundamentals": ("yfinance", "alpha_vantage"),
+    "fundamentals": ("yfinance", "alpha_vantage", "robinhood"),
     "news": ("yfinance", "alpha_vantage"),
     "global_news": ("yfinance", "alpha_vantage"),
     "insider": ("yfinance", "alpha_vantage"),
