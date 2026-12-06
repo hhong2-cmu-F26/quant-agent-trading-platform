@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from datetime import datetime
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -565,8 +566,8 @@ async def save_price_bars(request: PriceBarsRequest):
 
 
 @app.get("/market-data/bars/{symbol}")
-async def list_price_bars(symbol: str, limit: int = 200):
-    return {"bars": repository.list_price_bars(symbol, limit=limit)}
+async def list_price_bars(symbol: str, limit: int = 200, as_of: datetime | None = None):
+    return {"bars": repository.list_price_bars(symbol, limit=limit, as_of=as_of)}
 
 
 @app.post("/market-data/quality")

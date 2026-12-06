@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import asyncio
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from .backtest import MomentumBacktestConfig, MomentumBacktestEngine, backtest_record_from_result
 from .broker_order_sync import BrokerOrderSyncService
@@ -91,7 +91,12 @@ class QuantTaskHandlers:
             symbol = str(task.payload.get("symbol") or "").strip()
             if not symbol:
                 raise ValueError("payload.bars or payload.symbol is required")
-            bars = self.workflow.store.list_price_bars(symbol, limit=int(task.payload.get("limit", 200)))
+            as_of = task.payload.get("as_of")
+            bars = self.workflow.store.list_price_bars(
+                symbol,
+                limit=int(task.payload.get("limit", 200)),
+                as_of=datetime.fromisoformat(as_of) if as_of else None,
+            )
 
         features = self.feature_engine.build_snapshot(bars, lookback=lookback)
         strategy = MomentumStrategy(

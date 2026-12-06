@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 from typing import TypeVar
 
 from pydantic import BaseModel
 
 from .market_data import PriceBar
+from .store import bars_as_of
 from .models import AccountState, Agent, AgentMessage, AgentTask, BacktestRecord, BrokerOrderSnapshot, DailyReviewReport, ObservationRecord, OrderProposal, PortfolioPosition, StrategyParameterChange, StrategyParameterSnapshot, utc_now
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
@@ -170,14 +172,14 @@ class SQLiteStore:
             normalized.append(saved)
         return normalized
 
-    def list_price_bars(self, symbol: str, limit: int = 200) -> list[PriceBar]:
+    def list_price_bars(self, symbol: str, limit: int = 200, as_of: datetime | None = None) -> list[PriceBar]:
         normalized_symbol = symbol.strip().upper()
         bars = [
             bar
             for bar in self._list("price_bar", PriceBar)
             if bar.symbol.upper() == normalized_symbol
         ]
-        return sorted(bars, key=lambda bar: bar.timestamp)[-limit:]
+        return bars_as_of(bars, as_of)[-limit:]
 
     def save_backtest(self, record: BacktestRecord) -> BacktestRecord:
         self._put("backtest", record.id, record)
