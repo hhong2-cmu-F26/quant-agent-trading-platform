@@ -10,15 +10,49 @@ empty string would read as "nothing happened".
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
-from typing import Annotated
+from dataclasses import dataclass, field
+from typing import Annotated, Any
 
 from langchain_core.tools import tool
 from langgraph.prebuilt import InjectedState
 
 from ..data.date_window import as_of, as_of_window
 from ..data.errors import NoMarketDataError, VendorError
+from ..data.fallback import first_available
 from ..data.vendors.yahoo_research import YahooResearchVendor
+
+EXTERNAL_VENDORS = ("sec_edgar", "alpha_vantage", "fred", "polymarket", "reddit", "stocktwits")
+
+
+@dataclass
+class DataSources:
+    """The research data vendors a run may use. ``None`` means that vendor is off.
+
+    ``from_env`` turns on every vendor that needs no key, plus those whose key is set,
+    minus any named in ``TRADING_PLATFORM_DISABLED_VENDORS``.
+    """
+
+    yahoo: YahooResearchVendor = field(default_factory=YahooResearchVendor)
+    sec_edgar: Any | None = None
+
+    @classmethod
+    def from_env(cls, yahoo: YahooResearchVendor | None = None) -> "DataSources":
+        disabled = {v.strip().lower() for v in os.getenv("TRADING_PLATFORM_DISABLED_VENDORS", "").split(",")}
+        sources = cls(yahoo=yahoo or YahooResearchVendor())
+        if "sec_edgar" not in disabled:
+            from ..data.vendors import sec_edgar
+
+            sources.sec_edgar = sec_edgar
+        return sources
+
+    def statement_sources(self, ticker: str, kind: str, freq: str, as_of_date: str | None) -> dict[str, Callable[[], str]]:
+        sources: dict[str, Callable[[], str]] = {
+            "yfinance": lambda: self.yahoo.statement(ticker, kind, freq, as_of_date)}
+        if self.sec_edgar is not None:
+            sources["sec_edgar"] = lambda: getattr(self.sec_edgar, f"get_{kind}")(ticker, freq, as_of_date)
+        return sources
 
 
 def guarded(name: str, call: Callable[[], str]) -> str:
@@ -56,7 +90,9 @@ def build_news_tools(vendor: YahooResearchVendor) -> tuple:
     return (get_news, get_global_news)
 
 
-def build_fundamentals_tools(vendor: YahooResearchVendor) -> tuple:
+def build_fundamentals_tools(vendor: YahooResearchVendor, sources: DataSources | None = None) -> tuple:
+    sources = sources or DataSources(yahoo=vendor)
+
     @tool
     def get_fundamentals(
         curr_date: Annotated[str, "Current date you are trading at, yyyy-mm-dd"],
@@ -73,7 +109,9 @@ def build_fundamentals_tools(vendor: YahooResearchVendor) -> tuple:
             ticker: Annotated[str, InjectedState("company_of_interest")] = "",
             trade_date: Annotated[str, InjectedState("trade_date")] = "",
         ) -> str:
-            return guarded(f"get_{kind}", lambda: vendor.statement(ticker, kind, freq, as_of(curr_date, trade_date)))
+            date = as_of(curr_date, trade_date)
+            return guarded(f"get_{kind}", lambda: first_available(
+                "statement", sources.statement_sources(ticker, kind, freq or "quarterly", date)))
 
         run.__name__ = f"get_{kind}"
         run.__doc__ = doc

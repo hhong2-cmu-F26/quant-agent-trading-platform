@@ -22,7 +22,7 @@ from .market_tools import MarketDataToolkit
 from .memory import DecisionMemory, Reflector
 from .portfolio_context import render_portfolio_context
 from .rating import run_rating
-from .research_tools import build_fundamentals_tools, build_news_tools
+from .research_tools import DataSources, build_fundamentals_tools, build_news_tools
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +39,7 @@ class ResearchService:
         profile_lookup: Callable[[str], dict] | None = None,
         checkpointer_factory: Callable[[], Any] | None = None,
         use_memory: bool = True,
+        data_sources: DataSources | None = None,
     ):
         self.store = store
         self.settings = settings or LLMSettings.from_env()
@@ -46,6 +47,7 @@ class ResearchService:
         self._llms: LLMPair | None = None
         self.market_tools = MarketDataToolkit(store, ingestion or BarIngestionService(store))
         self.research_vendor = research_vendor or YahooResearchVendor()
+        self.data_sources = data_sources or DataSources.from_env(self.research_vendor)
         self.graph_config = graph_config or ResearchGraphConfig()
         self.profile_lookup = profile_lookup or self.research_vendor.company_profile
         self.checkpointer_factory = checkpointer_factory
@@ -61,7 +63,7 @@ class ResearchService:
         return {
             "market": self.market_tools.as_tools(),
             "news": build_news_tools(self.research_vendor),
-            "fundamentals": build_fundamentals_tools(self.research_vendor),
+            "fundamentals": build_fundamentals_tools(self.research_vendor, self.data_sources),
         }
 
     def analyze(self, symbol: str, trade_date: str | None = None, analysts: list[str] | None = None,
