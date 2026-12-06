@@ -35,6 +35,11 @@ T = TypeVar("T", bound=BaseModel)
 # structured attempt is discarded for a free-text retry. Agents on this path
 # state the constraint explicitly rather than relying on the binding alone
 # (#1130).
+CITE_EVIDENCE = (
+    "Each tool result starts with an evidence id such as [E3]. When your report states a figure, "
+    "cite the id it came from right after it, for example 'revenue grew 12% [E3]', and copy figures "
+    "as the tool gave them."
+)
 NO_EXTERNAL_TOOLS = (
     "Use only the evidence provided in this prompt. Do not call external tools "
     "or search the web; if something is missing, say so explicitly."
@@ -53,12 +58,15 @@ def bind_structured(llm: Any, schema: type[T], agent_name: str) -> Any | None:
         logger.warning(
             "%s: provider does not support with_structured_output (%s); "
             "falling back to free-text generation",
-            agent_name, exc,
+            agent_name,
+            exc,
         )
         return None
 
 
-def invoke_structured(structured_llm: Any | None, prompt: Any, agent_name: str) -> T | None:
+def invoke_structured(
+    structured_llm: Any | None, prompt: Any, agent_name: str
+) -> T | None:
     """Run the structured call; ``None`` when there is none or it fails.
 
     ``prompt`` is whatever the underlying LLM accepts (a string for chat
@@ -78,7 +86,8 @@ def invoke_structured(structured_llm: Any | None, prompt: Any, agent_name: str) 
     except Exception as exc:
         logger.warning(
             "%s: structured-output invocation failed (%s); retrying once as free text",
-            agent_name, exc,
+            agent_name,
+            exc,
         )
         return None
 

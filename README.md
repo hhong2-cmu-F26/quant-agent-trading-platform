@@ -236,6 +236,16 @@ created that UTC day, reach it, and refuses new runs until the next day.
 calling the model after that long. Each run records its token totals and SHA-256
 digests of every prompt and response under `usage`.
 
+Every tool result a research run receives is kept as numbered evidence (`E1`,
+`E2`, ...) and shown to the model with its id. The Portfolio Manager lists the
+claims its decision rests on, each citing evidence ids, and code checks every
+figure in a claim against the evidence it cites. A decision with no claims, too
+few cited claims (`evidence_min_cited_share`, default 0.8, a research parameter;
+env `TRADING_PLATFORM_EVIDENCE_MIN_CITED_SHARE`), or a figure its evidence
+doesn't contain is held: the bridge creates no proposal. Set
+`TRADING_PLATFORM_EVIDENCE_GATE=false` to record the check without holding. The
+AI Desk and the run report show each claim and its evidence.
+
 Research settings are governed like strategy parameters. The research
 strategy `llm_multi_agent_v1` accepts `deep_model`, `quick_model`, `analysts`,
 `max_debate_rounds`, `max_risk_rounds`, `max_tool_rounds` and the bridge's

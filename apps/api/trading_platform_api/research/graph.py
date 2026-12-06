@@ -28,20 +28,34 @@ from .agents.portfolio_manager import create_portfolio_manager
 from .agents.research_manager import create_research_manager
 from .agents.sentiment_analyst import create_sentiment_analyst
 from .agents.trader import create_trader
+from .evidence import EvidenceFeeds, EvidenceLedger, with_evidence
 from .agents.turn import WRAP_UP
 from .llm import LLMPair
 from .state import AgentState, InvestDebateState, RiskDebateState
 
 logger = logging.getLogger(__name__)
 
-DEBATE_PATH_MAP = {name: name for name in ("Bull Researcher", "Bear Researcher", "Research Manager")}
-RISK_PATH_MAP = {name: name for name in ("Aggressive Analyst", "Conservative Analyst", "Neutral Analyst",
-                                         "Portfolio Manager")}
+DEBATE_PATH_MAP = {
+    name: name for name in ("Bull Researcher", "Bear Researcher", "Research Manager")
+}
+RISK_PATH_MAP = {
+    name: name
+    for name in (
+        "Aggressive Analyst",
+        "Conservative Analyst",
+        "Neutral Analyst",
+        "Portfolio Manager",
+    )
+}
 ANALYSTS = {
     # key: (node name, report key, factory)
     "market": ("Market Analyst", "market_report", create_market_analyst),
     "news": ("News Analyst", "news_report", create_news_analyst),
-    "fundamentals": ("Fundamentals Analyst", "fundamentals_report", create_fundamentals_analyst),
+    "fundamentals": (
+        "Fundamentals Analyst",
+        "fundamentals_report",
+        create_fundamentals_analyst,
+    ),
 }
 # The sentiment analyst ("social", upstream's key) fetches its sources before
 # calling the model, so it is a single node fed a SentimentFeeds, not a tool loop.
@@ -67,7 +81,11 @@ class ConditionalLogic:
         debate = state["investment_debate_state"]
         if debate["count"] >= 2 * self.max_debate_rounds:
             return "Research Manager"
-        return "Bear Researcher" if debate["current_response"].startswith("Bull") else "Bull Researcher"
+        return (
+            "Bear Researcher"
+            if debate["current_response"].startswith("Bull")
+            else "Bull Researcher"
+        )
 
     def should_continue_risk_analysis(self, state) -> str:
         risk = state["risk_debate_state"]
@@ -80,13 +98,17 @@ class ConditionalLogic:
         return "Aggressive Analyst"
 
 
-def _analyst_graph(node_name: str, report_key: str, agent, tools: tuple, max_tool_rounds: int):
+def _analyst_graph(
+    node_name: str, report_key: str, agent, tools: tuple, max_tool_rounds: int
+):
     """One analyst on a private message history; returns only its report.
 
     After ``max_tool_rounds`` rounds of tool calls it is told to write its report,
     so a model that keeps calling tools cannot exhaust the recursion limit.
     """
-    output = TypedDict(f"{report_key.title().replace('_', '')}Output", {report_key: str})
+    output = TypedDict(
+        f"{report_key.title().replace('_', '')}Output", {report_key: str}
+    )
     graph = StateGraph(AgentState, output_schema=output)
     graph.add_node("agent", agent)
     graph.add_edge(START, "agent")
@@ -101,9 +123,17 @@ def _analyst_graph(node_name: str, report_key: str, agent, tools: tuple, max_too
         return "wrap_up" if rounds(state["messages"]) >= max_tool_rounds else "agent"
 
     def wrap_up(state):
-        calls = Counter(c["name"] for m in state["messages"] for c in (getattr(m, "tool_calls", None) or []))
-        logger.warning("%s used its %d tool rounds (%s); asking for its report", node_name, max_tool_rounds,
-                       ", ".join(f"{n} x{c}" for n, c in calls.most_common()))
+        calls = Counter(
+            c["name"]
+            for m in state["messages"]
+            for c in (getattr(m, "tool_calls", None) or [])
+        )
+        logger.warning(
+            "%s used its %d tool rounds (%s); asking for its report",
+            node_name,
+            max_tool_rounds,
+            ", ".join(f"{n} x{c}" for n, c in calls.most_common()),
+        )
         return agent({**state, "messages": [*state["messages"], HumanMessage(WRAP_UP)]})
 
     graph.add_node("tools", ToolNode(list(tools)))
@@ -114,9 +144,18 @@ def _analyst_graph(node_name: str, report_key: str, agent, tools: tuple, max_too
     return graph.compile()
 
 
-def build_research_graph(llms: LLMPair, tools: dict[str, tuple], config: ResearchGraphConfig | None = None,
-                         checkpointer: Any = None):
-    """Compile the graph. ``tools`` maps analyst key -> its LangChain tools."""
+def build_research_graph(
+    llms: LLMPair,
+    tools: dict[str, tuple],
+    config: ResearchGraphConfig | None = None,
+    checkpointer: Any = None,
+    evidence: EvidenceLedger | None = None,
+):
+    """Compile the graph. ``tools`` maps analyst key -> its LangChain tools.
+
+    With an ``evidence`` ledger, every tool result is recorded and labeled with an
+    evidence id, and the Portfolio Manager sees the index and cites it.
+    """
     config = config or ResearchGraphConfig()
     if not config.analysts:
         raise ValueError("at least one analyst must be selected")
@@ -128,8 +167,14 @@ def build_research_graph(llms: LLMPair, tools: dict[str, tuple], config: Researc
         if key in (SENTIMENT_KEY, "sentiment"):
             feeds = tools.get(SENTIMENT_KEY)
             if feeds is None:
-                raise ValueError("the sentiment analyst needs tools['social'] (a SentimentFeeds)")
-            workflow.add_node("Sentiment Analyst", create_sentiment_analyst(llms.quick, feeds))
+                raise ValueError(
+                    "the sentiment analyst needs tools['social'] (a SentimentFeeds)"
+                )
+            if evidence is not None:
+                feeds = EvidenceFeeds(feeds, evidence)
+            workflow.add_node(
+                "Sentiment Analyst", create_sentiment_analyst(llms.quick, feeds)
+            )
             analyst_nodes.append("Sentiment Analyst")
             continue
         if key not in ANALYSTS:
@@ -138,8 +183,18 @@ def build_research_graph(llms: LLMPair, tools: dict[str, tuple], config: Researc
         analyst_tools = tuple(tools.get(key, ()))
         if not analyst_tools:
             raise ValueError(f"analyst {key!r} has no tools")
-        workflow.add_node(node_name, _analyst_graph(node_name, report_key, factory(llms.quick, analyst_tools),
-                                                    analyst_tools, config.max_tool_rounds))
+        if evidence is not None:
+            analyst_tools = with_evidence(analyst_tools, evidence)
+        workflow.add_node(
+            node_name,
+            _analyst_graph(
+                node_name,
+                report_key,
+                factory(llms.quick, analyst_tools),
+                analyst_tools,
+                config.max_tool_rounds,
+            ),
+        )
         analyst_nodes.append(node_name)
 
     workflow.add_node("Bull Researcher", create_bull_researcher(llms.quick))
@@ -149,24 +204,36 @@ def build_research_graph(llms: LLMPair, tools: dict[str, tuple], config: Researc
     workflow.add_node("Aggressive Analyst", create_aggressive_debator(llms.quick))
     workflow.add_node("Conservative Analyst", create_conservative_debator(llms.quick))
     workflow.add_node("Neutral Analyst", create_neutral_debator(llms.quick))
-    workflow.add_node("Portfolio Manager", create_portfolio_manager(llms.deep))
+    workflow.add_node(
+        "Portfolio Manager", create_portfolio_manager(llms.deep, evidence)
+    )
 
     # Analysts run side by side; the debate starts once every report is in.
     for node in analyst_nodes:
         workflow.add_edge(START, node)
     workflow.add_edge(analyst_nodes, "Bull Researcher")
     for node in ("Bull Researcher", "Bear Researcher"):
-        workflow.add_conditional_edges(node, logic.should_continue_debate, DEBATE_PATH_MAP)
+        workflow.add_conditional_edges(
+            node, logic.should_continue_debate, DEBATE_PATH_MAP
+        )
     workflow.add_edge("Research Manager", "Trader")
     workflow.add_edge("Trader", "Aggressive Analyst")
     for node in ("Aggressive Analyst", "Conservative Analyst", "Neutral Analyst"):
-        workflow.add_conditional_edges(node, logic.should_continue_risk_analysis, RISK_PATH_MAP)
+        workflow.add_conditional_edges(
+            node, logic.should_continue_risk_analysis, RISK_PATH_MAP
+        )
     workflow.add_edge("Portfolio Manager", END)
     return workflow.compile(checkpointer=checkpointer)
 
 
-def initial_state(symbol: str, trade_date: str, *, instrument_context: str = "", portfolio_context: str = "",
-                  past_context: str = "") -> dict[str, Any]:
+def initial_state(
+    symbol: str,
+    trade_date: str,
+    *,
+    instrument_context: str = "",
+    portfolio_context: str = "",
+    past_context: str = "",
+) -> dict[str, Any]:
     return {
         "messages": [("human", symbol)],
         "company_of_interest": symbol,
@@ -176,11 +243,19 @@ def initial_state(symbol: str, trade_date: str, *, instrument_context: str = "",
         "past_context": past_context,
         "portfolio_context": portfolio_context,
         "investment_debate_state": InvestDebateState(
-            bull_history="", bear_history="", history="", current_response="", count=0),
+            bull_history="", bear_history="", history="", current_response="", count=0
+        ),
         "risk_debate_state": RiskDebateState(
-            aggressive_history="", conservative_history="", neutral_history="", history="", latest_speaker="",
-            current_aggressive_response="", current_conservative_response="", current_neutral_response="",
-            count=0),
+            aggressive_history="",
+            conservative_history="",
+            neutral_history="",
+            history="",
+            latest_speaker="",
+            current_aggressive_response="",
+            current_conservative_response="",
+            current_neutral_response="",
+            count=0,
+        ),
         "market_report": "",
         "fundamentals_report": "",
         "sentiment_report": "",

@@ -22,7 +22,8 @@ from ..schemas import PortfolioDecision, render_pm_decision
 from ..structured import NO_EXTERNAL_TOOLS, bind_structured, invoke_structured
 
 
-def create_portfolio_manager(llm):
+def create_portfolio_manager(llm, evidence=None):
+    """``evidence`` (an EvidenceLedger) puts the run's evidence index in the prompt."""
     structured_llm = bind_structured(llm, PortfolioDecision, "Portfolio Manager")
 
     def portfolio_manager_node(state) -> dict:
@@ -38,6 +39,19 @@ def create_portfolio_manager(llm):
         lessons_line = (
             f"- Lessons from prior decisions and outcomes:\n{past_context}\n"
             if past_context
+            else ""
+        )
+
+        evidence_index = evidence.index() if evidence is not None else ""
+        evidence_block = (
+            f"""
+**Evidence** (tool results the analysts used; their reports cite these ids):
+{evidence_index}
+
+List the claims your decision rests on, each citing the evidence ids it comes from. A figure
+in a claim must appear in the evidence it cites; code checks this and holds the trade if not.
+"""
+            if evidence_index
             else ""
         )
 
@@ -62,7 +76,7 @@ def create_portfolio_manager(llm):
 {lessons_line}
 **Risk Analysts Debate History:**
 {history}
-
+{evidence_block}
 ---
 
 Ground every conclusion in specific evidence from the analysts. The risk debate always contains conflicting stances; deciding which is stronger is the job, so conflict alone is not a reason to Hold. Commit to the stronger case, sized by how decisively it wins. Choose Hold only when the evidence is still balanced after that weighing, or too thin to support a call; do not force a direction to appear decisive. Weigh the analysts on their merits, independent of speaking order.
@@ -93,8 +107,12 @@ Write these sections, in this order, starting with the rating on its own line:
             "conservative_history": risk_debate_state["conservative_history"],
             "neutral_history": risk_debate_state["neutral_history"],
             "latest_speaker": "Judge",
-            "current_aggressive_response": risk_debate_state["current_aggressive_response"],
-            "current_conservative_response": risk_debate_state["current_conservative_response"],
+            "current_aggressive_response": risk_debate_state[
+                "current_aggressive_response"
+            ],
+            "current_conservative_response": risk_debate_state[
+                "current_conservative_response"
+            ],
             "current_neutral_response": risk_debate_state["current_neutral_response"],
             "count": risk_debate_state["count"],
         }
@@ -103,7 +121,9 @@ Write these sections, in this order, starting with the rating on its own line:
             "risk_debate_state": new_risk_debate_state,
             "final_trade_decision": final_trade_decision,
             "final_rating": final_rating,
-            "portfolio_decision": decision.model_dump(mode="json") if decision is not None else None,
+            "portfolio_decision": decision.model_dump(mode="json")
+            if decision is not None
+            else None,
         }
 
     return portfolio_manager_node

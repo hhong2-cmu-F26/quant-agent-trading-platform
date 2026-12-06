@@ -28,6 +28,7 @@ from .checkpointer import thread_id as checkpoint_thread_id
 from .budget import BudgetExceeded, RunGuard, tokens_spent_today
 from .context import build_instrument_context, resolve_instrument_identity
 from .parameters import MODEL_KEYS, active_research_parameters, apply_graph
+from .evidence import EvidenceLedger, GateConfig, check_claims
 from .graph import (
     DEFAULT_ANALYSTS,
     ResearchGraphConfig,
@@ -67,6 +68,7 @@ class ResearchService:
         self.store = store
         self.settings = settings or LLMSettings.from_env()
         self._models_before_governance: dict[str, str] | None = None
+        self.gate_config = GateConfig.from_env()
         self._llm_factory = llm_factory or (
             lambda: LLMPair.from_settings(self.settings)
         )
@@ -186,6 +188,7 @@ class ResearchService:
         )
 
         started = time.monotonic()
+        ledger: EvidenceLedger | None = None
         try:
             if past_context is None and self.memory is not None:
                 self.memory.settle_pending(symbol, guard=guard)
@@ -203,12 +206,16 @@ class ResearchService:
                 "callbacks": [guard],
             }
             if self.checkpoint_dir is None:
-                final = build_research_graph(self.llms, self.tools(), config).invoke(
-                    state, invoke_config
-                )
+                ledger = EvidenceLedger()
+                final = build_research_graph(
+                    self.llms, self.tools(), config, evidence=ledger
+                ).invoke(state, invoke_config)
             else:
-                final = self._invoke_resumable(run, config, state, invoke_config)
+                final, ledger = self._invoke_resumable(
+                    run, config, state, invoke_config
+                )
         except Exception as exc:
+            run.evidence = [item.as_dict() for item in ledger.items()] if ledger else []
             run.status = ResearchRunStatus.FAILED
             run.error = f"{type(exc).__name__}: {exc}"
             run.completed_at = utc_now()
@@ -225,6 +232,7 @@ class ResearchService:
             raise
 
         self._fill(run, final)
+        gate = self._check_evidence(run, ledger, params)
         run.status = ResearchRunStatus.COMPLETED
         run.completed_at = utc_now()
         run.duration_seconds = round(time.monotonic() - started, 3)
@@ -236,6 +244,7 @@ class ResearchService:
             symbol=symbol,
             trade_date=trade_date,
             rating=run.rating,
+            evidence_gate_passed=gate["passed"],
             duration_seconds=run.duration_seconds,
             total_tokens=guard.total_tokens,
             call_count=len(guard.calls),
@@ -257,6 +266,31 @@ class ResearchService:
             self.settings = replace(self.settings, **wanted)
             self._llms = None
 
+    def _check_evidence(
+        self, run: ResearchRun, ledger: EvidenceLedger, params: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Keep the run's evidence and check the decision's claims against it."""
+        config = self.gate_config
+        if "evidence_min_cited_share" in params:
+            config = replace(
+                config, min_cited_share=float(params["evidence_min_cited_share"])
+            )
+        run.evidence = [item.as_dict() for item in ledger.items()]
+        claims = (run.portfolio_decision or {}).get("claims") or []
+        gate = check_claims(claims, ledger, config)
+        run.evidence_gate = gate
+        self.store.audit(
+            "research_evidence_checked",
+            research_run_id=run.id,
+            symbol=run.symbol,
+            passed=gate["passed"],
+            enforced=gate["enforced"],
+            cited_share=gate["cited_share"],
+            evidence_count=gate["evidence_count"],
+            reasons=gate["reasons"],
+        )
+        return gate
+
     def _run_guard(self) -> RunGuard:
         budget = self.settings.daily_token_budget
         spent = tokens_spent_today(self.store) if budget is not None else 0
@@ -268,7 +302,7 @@ class ResearchService:
         config: ResearchGraphConfig,
         state: dict[str, Any],
         invoke_config: dict[str, Any],
-    ) -> dict[str, Any]:
+    ) -> tuple[dict[str, Any], EvidenceLedger]:
         signature = run_signature(
             ",".join(config.analysts),
             config.max_debate_rounds,
@@ -284,9 +318,11 @@ class ResearchService:
         step = checkpoint_step(
             self.checkpoint_dir, run.symbol, run.trade_date, signature
         )
+        # Evidence is kept beside the checkpoint so a resumed run keeps its ids.
+        ledger = EvidenceLedger(self.checkpoint_dir / f"evidence-{thread}.jsonl")
         with get_checkpointer(self.checkpoint_dir, run.symbol) as saver:
             graph = build_research_graph(
-                self.llms, self.tools(), config, checkpointer=saver
+                self.llms, self.tools(), config, checkpointer=saver, evidence=ledger
             )
             if step is not None:
                 run.resumed_from_step = step
@@ -303,7 +339,11 @@ class ResearchService:
                 {**invoke_config, "configurable": {"thread_id": thread}},
             )
         clear_checkpoint(self.checkpoint_dir, run.symbol, run.trade_date, signature)
-        return final
+        evidence = EvidenceLedger()
+        for item in ledger.items():
+            evidence.add(item.tool, item.args, item.text)
+        ledger.clear_file()
+        return final, evidence
 
     @staticmethod
     def _fill(run: ResearchRun, final: dict[str, Any]) -> None:

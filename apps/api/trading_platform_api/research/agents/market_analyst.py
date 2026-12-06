@@ -4,6 +4,7 @@ from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 
 from .turn import take_turn
 from ..context import get_instrument_context_from_state, get_language_instruction
+from ..structured import CITE_EVIDENCE
 
 
 def create_market_analyst(llm, tools):
@@ -55,8 +56,9 @@ Write a very detailed and nuanced report of the trends you observe. Provide spec
                     "You are a helpful AI assistant, collaborating with other assistants."
                     " Use the provided tools to progress towards answering the question."
                     " If you are unable to fully answer, that's OK; another assistant with different tools"
-                    " will help where you left off. Execute what you can to make progress."
-                    " Report what your tools support; another agent decides the trade."
+                    " will help where you left off. Execute what you can to make progress. "
+                    + CITE_EVIDENCE
+                    + " Report what your tools support; another agent decides the trade."
                     " You have access to the following tools: {tool_names}."
                     " Today's date is {current_date}; treat it as 'now' for all analysis and tool-call date ranges. {instrument_context}\n"
                     "{system_message}",

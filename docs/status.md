@@ -1,12 +1,13 @@
 # Status: what's built and what's missing
 
-As of branch `phase/j-hardening` (2026-12-06), on top of PRs #1–#13. The plan this tracks is
+As of `main` at `4bdd118` (2026-12-06), after PRs #1–#14. The plan this tracks is
 [tradingagents-improvement-plan.md](tradingagents-improvement-plan.md); the older
 build plans are [execution-plan.md](execution-plan.md) and
 [step-by-step-implementation-plan.md](step-by-step-implementation-plan.md).
 
-595 API tests pass offline (one Bedrock test is skipped without `langchain_aws`).
-The web dashboard type-checks and builds. Ruff and Pylint pass the CI checks.
+CI runs on every PR. On PR #14 all six jobs passed: format, lint, pylint,
+595 offline API tests (one Bedrock test is skipped without `langchain_aws`),
+the dashboard type-check and build, and the compose check.
 
 ## Built
 
@@ -27,7 +28,8 @@ The web dashboard type-checks and builds. Ruff and Pylint pass the CI checks.
 | I. Robinhood features | Exit orders held at Robinhood (take-profit + stop, one cancels the other); stale approvals declined; unknown agent orders block live safety; realized P&L by strategy on the scorecard; Robinhood bars, index values and research tools with point-in-time filtering; Broker tab | #11 |
 | Review fixes | Exits rechecked after partial fills, research replays reported without synthetic portfolio rankings, consistent price basis for ingested bars | #12 |
 | CI | GitHub Actions: ruff format and lint, Pylint errors, offline tests with a dashboard build, TypeScript checks | #13 |
-| J. Closing the gaps | Research settings under parameter approval; stored news and fundamentals read point-in-time; daily review with realized gain and LLM costs; NYSE holidays and `worker_service --tick` for an outside scheduler; refresh token in the OS keychain; Dockerfiles and compose; compose check in CI | this branch |
+| J. Closing the gaps | Research settings under parameter approval; stored news and fundamentals read point-in-time; daily review with realized gain and LLM costs; NYSE holidays and `worker_service --tick` for an outside scheduler; refresh token in the OS keychain; Dockerfiles and compose; compose check in CI | #14 |
+| K.1 Evidence gate | Tool results kept as numbered evidence; the Portfolio Manager's claims cite it; code checks every figure against its evidence and the bridge holds a decision that fails; shown on the AI Desk and in reports | `phase/k1-evidence-gate` |
 
 ## Missing
 
@@ -53,6 +55,17 @@ The web dashboard type-checks and builds. Ruff and Pylint pass the CI checks.
 
 ### Known limits
 
+- **The evidence gate hasn't run against a live model.** Tests use a scripted
+  model. A real model may cite less than the default 80% or restate figures in
+  forms the checker doesn't recognise, holding more decisions than it should.
+  Watch the cited share on the AI Desk during the dry-run drill before relying on it.
+- **The gate checks figures, not reasoning.** A claim with correct numbers and a
+  wrong conclusion passes; K.2's evals are what measure the conclusions.
+
+- **Duplicate key in the Live Safety table.** Two issues with the same code and
+  message share a React key, so the dashboard shows a "1 Issue" warning in
+  development. React may then drop or repeat one of those rows on re-render.
+
 - **Fundamentals history starts now.** Stored snapshots exist only from the day
   ingestion first runs; dates before that still get the live answer withheld.
 - **Early closes** (the day after Thanksgiving, Christmas Eve) aren't modelled;
@@ -61,6 +74,13 @@ The web dashboard type-checks and builds. Ruff and Pylint pass the CI checks.
   not each model's input and output prices.
 - **Secrets inside containers** stay in the mounted credentials file; the
   keychain option doesn't reach into containers.
+
+### Planned next
+
+- **Phase K, the rest** of the plan: golden evals mined from settled decisions
+  to test research setting changes (K.2), a triage agent that diagnoses the
+  platform's own failures (K.3), and later a read-only chat, dynamic specialists
+  and an entity graph (K.4). K.1, the evidence gate, is built.
 
 ### Left out on purpose
 

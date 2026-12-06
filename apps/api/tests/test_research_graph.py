@@ -1,7 +1,11 @@
 from langchain_core.messages import AIMessage
 from langchain_core.tools import tool
 
-from trading_platform_api.research.graph import ResearchGraphConfig, build_research_graph, initial_state
+from trading_platform_api.research.graph import (
+    ResearchGraphConfig,
+    build_research_graph,
+    initial_state,
+)
 from trading_platform_api.research.llm import LLMPair
 from trading_platform_api.research.scripted import ScriptedChatModel, messages_text
 
@@ -11,16 +15,25 @@ def _tool(name):
     def t(curr_date: str = "") -> str:
         """Test data tool."""
         return f"{name} data"
+
     return t
 
 
 class FakeFeeds:
     def collect(self, ticker, start, end):
-        return (f"news {start}..{end}", "StockTwits: 7 Bullish / 3 Bearish", "Reddit: r/stocks likes it")
+        return (
+            f"news {start}..{end}",
+            "StockTwits: 7 Bullish / 3 Bearish",
+            "Reddit: r/stocks likes it",
+        )
 
 
-TOOLS = {"market": (_tool("get_stock_data"),), "news": (_tool("get_news"),),
-         "fundamentals": (_tool("get_fundamentals"),), "social": FakeFeeds()}
+TOOLS = {
+    "market": (_tool("get_stock_data"),),
+    "news": (_tool("get_news"),),
+    "fundamentals": (_tool("get_fundamentals"),),
+    "social": FakeFeeds(),
+}
 
 
 def scripted_pair(always_call_tools=False):
@@ -29,23 +42,55 @@ def scripted_pair(always_call_tools=False):
         if tools:
             called = any(getattr(m, "type", "") == "tool" for m in messages)
             if always_call_tools or not called:
-                return AIMessage(content="", tool_calls=[{"name": tools[0], "args": {"curr_date": "2025-01-02"},
-                                                          "id": f"c{len(messages)}"}])
+                args = (
+                    {"start_date": "2024-12-01", "end_date": "2025-01-02"}
+                    if tools[0] == "get_stock_data"
+                    else {"curr_date": "2025-01-02"}
+                )
+                return AIMessage(
+                    content="",
+                    tool_calls=[
+                        {"name": tools[0], "args": args, "id": f"c{len(messages)}"}
+                    ],
+                )
             return f"Report from {tools[0]} analyst."
-        for role in ("Bull Analyst", "Bear Analyst", "Aggressive Risk Analyst", "Conservative Risk Analyst",
-                     "Neutral Risk Analyst"):
+        for role in (
+            "Bull Analyst",
+            "Bear Analyst",
+            "Aggressive Risk Analyst",
+            "Conservative Risk Analyst",
+            "Neutral Risk Analyst",
+        ):
             if role in text:
                 return f"{role} argument."
         return "Analyst wrap-up report."
 
     def structured(schema, prompt):
         return {
-            "ResearchPlan": {"recommendation": "Overweight", "rationale": "bull won", "strategic_actions": "buy"},
-            "TraderProposal": {"action": "Buy", "reasoning": "trend", "entry_price": 101.5, "stop_loss": 95.0,
-                               "position_sizing": "5%"},
-            "PortfolioDecision": {"rating": "Overweight", "executive_summary": "add", "investment_thesis": "trend"},
-            "SentimentReport": {"overall_band": "Mildly Bullish", "overall_score": 6.5, "confidence": "medium",
-                                "narrative": "Retail leans bullish."},
+            "ResearchPlan": {
+                "recommendation": "Overweight",
+                "rationale": "bull won",
+                "strategic_actions": "buy",
+            },
+            "TraderProposal": {
+                "action": "Buy",
+                "reasoning": "trend",
+                "entry_price": 101.5,
+                "stop_loss": 95.0,
+                "position_sizing": "5%",
+            },
+            "PortfolioDecision": {
+                "rating": "Overweight",
+                "executive_summary": "add",
+                "investment_thesis": "trend",
+                "claims": [{"text": "The price trend is up.", "evidence": ["E1"]}],
+            },
+            "SentimentReport": {
+                "overall_band": "Mildly Bullish",
+                "overall_score": 6.5,
+                "confidence": "medium",
+                "narrative": "Retail leans bullish.",
+            },
         }[schema.__name__]
 
     quick = ScriptedChatModel(responder=responder, structured_responder=structured)
@@ -69,7 +114,9 @@ def test_graph_runs_end_to_end_and_keeps_typed_outputs():
 
 def test_analyst_wraps_up_after_tool_round_cap():
     llms = scripted_pair(always_call_tools=True)
-    graph = build_research_graph(llms, TOOLS, ResearchGraphConfig(analysts=("market",), max_tool_rounds=2))
+    graph = build_research_graph(
+        llms, TOOLS, ResearchGraphConfig(analysts=("market",), max_tool_rounds=2)
+    )
     final = graph.invoke(initial_state("AAPL", "2025-01-02"), {"recursion_limit": 100})
     assert final["final_rating"] == "Overweight"
     assert final["market_report"]
@@ -77,7 +124,9 @@ def test_analyst_wraps_up_after_tool_round_cap():
 
 def test_more_debate_rounds_extend_the_debate():
     llms = scripted_pair()
-    graph = build_research_graph(llms, TOOLS, ResearchGraphConfig(analysts=("news",), max_debate_rounds=2))
+    graph = build_research_graph(
+        llms, TOOLS, ResearchGraphConfig(analysts=("news",), max_debate_rounds=2)
+    )
     final = graph.invoke(initial_state("AAPL", "2025-01-02"), {"recursion_limit": 100})
     assert final["investment_debate_state"]["count"] == 4
 
@@ -86,11 +135,17 @@ def test_unknown_or_toolless_analyst_is_rejected():
     import pytest
 
     with pytest.raises(ValueError):
-        build_research_graph(scripted_pair(), TOOLS, ResearchGraphConfig(analysts=("crystal_ball",)))
+        build_research_graph(
+            scripted_pair(), TOOLS, ResearchGraphConfig(analysts=("crystal_ball",))
+        )
     with pytest.raises(ValueError, match="SentimentFeeds"):
-        build_research_graph(scripted_pair(), {}, ResearchGraphConfig(analysts=("social",)))
+        build_research_graph(
+            scripted_pair(), {}, ResearchGraphConfig(analysts=("social",))
+        )
     with pytest.raises(ValueError):
-        build_research_graph(scripted_pair(), {}, ResearchGraphConfig(analysts=("market",)))
+        build_research_graph(
+            scripted_pair(), {}, ResearchGraphConfig(analysts=("market",))
+        )
 
 
 def test_sentiment_analyst_reads_prefetched_feeds_and_writes_structured_report():
@@ -98,5 +153,7 @@ def test_sentiment_analyst_reads_prefetched_feeds_and_writes_structured_report()
     graph = build_research_graph(llms, TOOLS, ResearchGraphConfig(analysts=("social",)))
     final = graph.invoke(initial_state("AAPL", "2025-01-08"), {"recursion_limit": 100})
     assert "Mildly Bullish" in final["sentiment_report"]
-    prompt = next(c["prompt"] for c in llms.quick.calls if c.get("schema") == "SentimentReport")
+    prompt = next(
+        c["prompt"] for c in llms.quick.calls if c.get("schema") == "SentimentReport"
+    )
     assert "news 2025-01-01..2025-01-08" in prompt and "7 Bullish / 3 Bearish" in prompt

@@ -131,13 +131,15 @@ class ResearchPlan(BaseModel):
 
 def render_research_plan(plan: ResearchPlan) -> str:
     """Render a ResearchPlan to markdown for storage and the trader's prompt context."""
-    return "\n".join([
-        f"**Recommendation**: {plan.recommendation.value}",
-        "",
-        f"**Rationale**: {plan.rationale}",
-        "",
-        f"**Strategic Actions**: {plan.strategic_actions}",
-    ])
+    return "\n".join(
+        [
+            f"**Recommendation**: {plan.recommendation.value}",
+            "",
+            f"**Rationale**: {plan.rationale}",
+            "",
+            f"**Strategic Actions**: {plan.strategic_actions}",
+        ]
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -204,20 +206,41 @@ def render_trader_proposal(proposal: TraderProposal) -> str:
     ]
     # Named even when absent, so a reader can tell a level the trader chose not
     # to give from one the schema never asked for.
-    for label, value in (("Entry Price", proposal.entry_price),
-                         ("Stop Loss", proposal.stop_loss),
-                         ("Position Sizing", proposal.position_sizing)):
-        parts.extend(["", f"**{label}**: {value if value is not None and value != '' else 'not provided'}"])
-    parts.extend([
-        "",
-        f"FINAL TRANSACTION PROPOSAL: **{proposal.action.value.upper()}**",
-    ])
+    for label, value in (
+        ("Entry Price", proposal.entry_price),
+        ("Stop Loss", proposal.stop_loss),
+        ("Position Sizing", proposal.position_sizing),
+    ):
+        parts.extend(
+            [
+                "",
+                f"**{label}**: {value if value is not None and value != '' else 'not provided'}",
+            ]
+        )
+    parts.extend(
+        [
+            "",
+            f"FINAL TRANSACTION PROPOSAL: **{proposal.action.value.upper()}**",
+        ]
+    )
     return "\n".join(parts)
 
 
 # ---------------------------------------------------------------------------
 # Portfolio Manager
 # ---------------------------------------------------------------------------
+
+
+class Claim(BaseModel):
+    """One statement the decision rests on, with the evidence ids behind it."""
+
+    text: str = Field(
+        description="One factual statement the decision rests on, with its figures as the evidence gives them."
+    )
+    evidence: list[str] = Field(
+        default_factory=list,
+        description="Ids of the evidence the statement comes from, such as ['E3', 'E7'].",
+    )
 
 
 class PortfolioDecision(BaseModel):
@@ -260,6 +283,14 @@ class PortfolioDecision(BaseModel):
         default=None,
         description="Optional recommended holding period, e.g. '3-6 months'.",
     )
+    claims: list[Claim] = Field(
+        default_factory=list,
+        description=(
+            "The three to eight factual statements the rating rests on. Each cites the evidence "
+            "ids it comes from; a figure in a statement must appear in the cited evidence. "
+            "Code checks this, and an unsupported figure stops the trade."
+        ),
+    )
 
     @field_validator("price_target", mode="before")
     @classmethod
@@ -284,9 +315,17 @@ def render_pm_decision(decision: PortfolioDecision) -> str:
     ]
     # Named even when absent: a missing line reads as a field nobody asked for,
     # so a reader cannot tell "no target" from "target not reported".
-    target = decision.price_target if decision.price_target is not None else "not provided"
+    target = (
+        decision.price_target if decision.price_target is not None else "not provided"
+    )
     parts.extend(["", f"**Price Target**: {target}"])
     parts.extend(["", f"**Time Horizon**: {decision.time_horizon or 'not provided'}"])
+    if decision.claims:
+        parts.extend(["", "**Claims**:"])
+        parts.extend(
+            f"- {c.text} [{', '.join(c.evidence) or 'no evidence'}]"
+            for c in decision.claims
+        )
     return "\n".join(parts)
 
 
@@ -372,10 +411,12 @@ def render_sentiment_report(report: SentimentReport) -> str:
     narrative so the saved report is both human-readable and machine-parseable
     without regex.
     """
-    return "\n".join([
-        f"**Overall Sentiment:** **{report.overall_band.value}** "
-        f"(Score: {report.overall_score:.1f}/10)",
-        f"**Confidence:** {report.confidence.capitalize()}",
-        "",
-        report.narrative,
-    ])
+    return "\n".join(
+        [
+            f"**Overall Sentiment:** **{report.overall_band.value}** "
+            f"(Score: {report.overall_score:.1f}/10)",
+            f"**Confidence:** {report.confidence.capitalize()}",
+            "",
+            report.narrative,
+        ]
+    )

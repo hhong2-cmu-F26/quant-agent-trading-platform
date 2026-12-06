@@ -10,10 +10,11 @@ from ..context import get_instrument_context_from_state, get_language_instructio
 _EXTRA_GUIDE = {
     "get_earnings_history": " Use `get_earnings_history` for reported EPS against estimates and the surprise trend.",
     "get_reported_financials": " Use `get_reported_financials` for revenue, gross profit, net income and net margin "
-                               "trends by period.",
+    "trends by period.",
     "get_analyst_ratings": " Use `get_analyst_ratings` for the sell-side consensus and price-target range; treat it "
-                           "as other people's opinion, not evidence.",
+    "as other people's opinion, not evidence.",
 }
+from ..structured import CITE_EVIDENCE
 
 
 def create_fundamentals_analyst(llm, tools):
@@ -36,8 +37,9 @@ def create_fundamentals_analyst(llm, tools):
                     "You are a helpful AI assistant, collaborating with other assistants."
                     " Use the provided tools to progress towards answering the question."
                     " If you are unable to fully answer, that's OK; another assistant with different tools"
-                    " will help where you left off. Execute what you can to make progress."
-                    " Report what your tools support; another agent decides the trade."
+                    " will help where you left off. Execute what you can to make progress. "
+                    + CITE_EVIDENCE
+                    + " Report what your tools support; another agent decides the trade."
                     " You have access to the following tools: {tool_names}."
                     " Today's date is {current_date}; treat it as 'now' for all analysis and tool-call date ranges. {instrument_context}\n"
                     "{system_message}",

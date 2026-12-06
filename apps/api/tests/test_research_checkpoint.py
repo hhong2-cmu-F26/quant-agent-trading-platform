@@ -13,7 +13,11 @@ def flaky_pair():
     state = {"failed": False}
 
     def responder(messages, tools):
-        if not tools and "Aggressive Risk Analyst" in " ".join(str(m.content) for m in messages)                 and not state["failed"]:
+        if (
+            not tools
+            and "Aggressive Risk Analyst" in " ".join(str(m.content) for m in messages)
+            and not state["failed"]
+        ):
             state["failed"] = True
             raise RuntimeError("provider hiccup")
         return inner(messages, tools)
@@ -33,8 +37,14 @@ def test_a_failed_run_resumes_from_its_checkpoint_and_then_clears_it(tmp_path):
     run = service.analyze("AAPL", trade_date="2025-01-02", analysts=["market"])
     assert run.status == "completed" and run.rating == "Overweight"
     assert run.resumed_from_step is not None
-    assert sum(1 for c in llms.quick.calls if c.get("tools")) == analyst_calls  # analysts were not rerun
-    assert store.list_audit_events()[-2]["event_type"] == "research_run_resumed"
+    assert (
+        sum(1 for c in llms.quick.calls if c.get("tools")) == analyst_calls
+    )  # analysts were not rerun
+    assert [e["event_type"] for e in store.list_audit_events()][-3:] == [
+        "research_run_resumed",
+        "research_evidence_checked",
+        "research_run_completed",
+    ]
 
     fresh = service.analyze("AAPL", trade_date="2025-01-02", analysts=["market"])
     assert fresh.resumed_from_step is None  # the completed run cleared its checkpoint

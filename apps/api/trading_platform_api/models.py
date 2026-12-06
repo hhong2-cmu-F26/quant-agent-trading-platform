@@ -397,6 +397,10 @@ class ResearchRun(BaseModel):
     bridge_outcome: str | None = None
     # The approved research parameter snapshot the run used (None: env defaults only).
     parameter_snapshot_id: str | None = None
+    # Tool results the run received, numbered E1, E2, ... (research/evidence.py).
+    evidence: list[dict[str, Any]] = Field(default_factory=list)
+    # The evidence gate's check of the decision's claims; None for runs made before it.
+    evidence_gate: dict[str, Any] | None = None
 
 
 class ResearchDocument(BaseModel):
