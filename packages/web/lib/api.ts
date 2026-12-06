@@ -574,3 +574,113 @@ export async function declineStaleApprovals() {
 export async function refreshRealizedResults(days = 90) {
   return getJson<RealizedResults>(`/broker/realized-results?refresh=true&days=${days}`);
 }
+
+export type GoldenCase = {
+  id: string;
+  research_run_id: string;
+  symbol: string;
+  trade_date: string;
+  sources: string[];
+  original_rating?: string | null;
+  selection: string;
+  selection_score: number;
+  outcome: Record<string, number | string | null>;
+  input_summary: { bar_count?: number; news_count?: number; fundamentals_as_of?: string | null; last_bar?: string | null };
+  status: "candidate" | "approved" | "rejected";
+  reviewed_by?: string | null;
+  review_note: string;
+  created_at: string;
+};
+
+export type EvalMetrics = {
+  case_count: number;
+  completed_count: number;
+  failed_count: number;
+  directional_count: number;
+  hit_rate: number | null;
+  mean_directional_alpha: number | null;
+  by_rating: Record<string, { count: number; hit_rate: number | null; mean_alpha: number | null }>;
+  gate_pass_rate: number | null;
+  total_tokens: number;
+  mean_tokens: number | null;
+  original_hit_rate: number | null;
+};
+
+export type EvalRun = {
+  id: string;
+  label: string;
+  status: "running" | "completed" | "failed";
+  parameters: Record<string, unknown>;
+  parameter_snapshot_id?: string | null;
+  change_id?: string | null;
+  case_ids: string[];
+  metrics: Partial<EvalMetrics>;
+  error?: string | null;
+  created_at: string;
+};
+
+export type EvalSummary = {
+  eval_id: string;
+  label: string;
+  status: string;
+  case_count?: number;
+  completed_count?: number;
+  failed_count?: number;
+  hit_rate?: number | null;
+  mean_directional_alpha?: number | null;
+  gate_pass_rate?: number | null;
+  total_tokens?: number;
+};
+
+export type EvalSide = { rating: string | null; hit: boolean | null; gate_passed: boolean | null; total_tokens: number; error: string | null } | null;
+
+export type EvalComparison = {
+  base: EvalSummary;
+  candidate: EvalSummary;
+  delta: Record<string, number | null>;
+  changed_count: number;
+  shared_case_count: number;
+  rows: {
+    case_id: string;
+    symbol: string;
+    trade_date: string;
+    selection: string;
+    outcome_return: number | null;
+    base: EvalSide;
+    candidate: EvalSide;
+    changed: boolean;
+  }[];
+};
+
+export type ChangeApproval = {
+  change_id: string;
+  ready_to_approve: boolean;
+  reason: string | null;
+  change_eval: EvalSummary | null;
+  active_eval: EvalSummary | null;
+  comparison: EvalComparison | null;
+};
+
+export async function loadEvalData() {
+  const [cases, evals, changes] = await Promise.all([
+    getJson<{ cases: GoldenCase[] }>("/research/golden"),
+    getJson<{ evals: EvalRun[] }>("/research/evals?limit=25"),
+    getJson<{ changes: StrategyParameterChange[] }>("/strategy-parameters/changes?strategy_id=llm_multi_agent_v1&status=proposed&limit=20")
+  ]);
+  const approvals = await Promise.all(
+    changes.changes.map((change) => getJson<ChangeApproval>(`/strategy-parameters/changes/${encodeURIComponent(change.id)}/eval`))
+  );
+  return { cases: cases.cases, evals: evals.evals, changes: changes.changes, approvals };
+}
+
+export async function mineGoldenCases(threshold = 0.02, perSelection = 10) {
+  return postJson<{ added: number }>("/research/golden/mine", { threshold, per_selection: perSelection });
+}
+
+export async function reviewGoldenCase(caseId: string, approve: boolean, note = "") {
+  return postJson<GoldenCase>(`/research/golden/${encodeURIComponent(caseId)}/${approve ? "approve" : "reject"}`, { note });
+}
+
+export async function compareEvals(base: string, candidate: string) {
+  return getJson<EvalComparison>(`/research/evals/compare?base=${encodeURIComponent(base)}&candidate=${encodeURIComponent(candidate)}`);
+}

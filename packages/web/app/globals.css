@@ -493,3 +493,9 @@ h3.panelNote {
   color: var(--red);
   text-decoration: line-through;
 }
+
+.evalChange {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+  margin-top: 8px;
+}

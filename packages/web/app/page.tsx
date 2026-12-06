@@ -7,6 +7,7 @@ import {
   Bot,
   Ban,
   ClipboardCheck,
+  FlaskConical,
   Eye,
   FileText,
   LineChart,
@@ -21,6 +22,14 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import {
+  compareEvals,
+  loadEvalData,
+  mineGoldenCases,
+  reviewGoldenCase,
+  type ChangeApproval,
+  type EvalComparison,
+  type EvalSummary,
+  type GoldenCase,
   declineStaleApprovals,
   declineTradeApproval,
   loadBrokerData,
@@ -64,7 +73,7 @@ import {
 
 type DashboardData = Awaited<ReturnType<typeof loadDashboardData>>;
 
-const tabs = ["Operations", "Orders", "Broker", "AI Desk", "Research", "Audit"] as const;
+const tabs = ["Operations", "Orders", "Broker", "AI Desk", "Evals", "Research", "Audit"] as const;
 type Tab = (typeof tabs)[number];
 
 export default function DashboardPage() {
@@ -317,6 +326,7 @@ export default function DashboardPage() {
           )}
           {activeTab === "Broker" && <Broker onError={setError} />}
           {activeTab === "AI Desk" && <AiDesk data={data} onRefresh={refresh} onError={setError} />}
+          {activeTab === "Evals" && <Evals data={data} onError={setError} />}
           {activeTab === "Research" && <Research data={data} onRefresh={refresh} onError={setError} />}
           {activeTab === "Audit" && <Audit data={data} />}
         </section>
@@ -991,6 +1001,296 @@ function AiDesk({ data, onRefresh, onError }: { data: DashboardData; onRefresh: 
   );
 }
 
+type EvalData = Awaited<ReturnType<typeof loadEvalData>>;
+
+function Evals({ data, onError }: { data: DashboardData; onError: (message: string | null) => void }) {
+  const [evalData, setEvalData] = useState<EvalData | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [caseFilter, setCaseFilter] = useState<GoldenCase["status"] | "all">("candidate");
+  const [baseId, setBaseId] = useState("");
+  const [candidateId, setCandidateId] = useState("");
+  const [comparison, setComparison] = useState<EvalComparison | null>(null);
+  const agent = data.agents[0];
+
+  async function load() {
+    try {
+      setEvalData(await loadEvalData());
+    } catch (exc) {
+      onError(exc instanceof Error ? exc.message : "Unable to load evals");
+    }
+  }
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  async function act(label: string, action: () => Promise<unknown>) {
+    setBusy(label);
+    onError(null);
+    try {
+      await action();
+      await load();
+    } catch (exc) {
+      onError(exc instanceof Error ? exc.message : `Unable to ${label}`);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function compare() {
+    setBusy("compare");
+    onError(null);
+    try {
+      setComparison(await compareEvals(baseId, candidateId));
+    } catch (exc) {
+      onError(exc instanceof Error ? exc.message : "Unable to compare evals");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const cases = (evalData?.cases ?? []).filter((c) => caseFilter === "all" || c.status === caseFilter);
+  const approvedCount = (evalData?.cases ?? []).filter((c) => c.status === "approved").length;
+  const evals = evalData?.evals ?? [];
+
+  return (
+    <div className="grid two">
+      <Panel title="Golden Set" icon={<FlaskConical />}>
+        <p className="hint">
+          Cases come from settled decisions and realized broker trades: clear wins, clear losses and Holds that missed a
+          move. Each keeps the bars, news and fundamentals the agents could see. Only approved cases are replayed.
+        </p>
+        <div className="inlineForm">
+          <button className="actionButton" type="button" disabled={busy !== null}
+            onClick={() => act("mine cases", () => mineGoldenCases())}>
+            {busy === "mine cases" ? "Mining..." : "Mine candidates"}
+          </button>
+          <select aria-label="Case status" value={caseFilter} onChange={(event) => setCaseFilter(event.target.value as typeof caseFilter)}>
+            <option value="candidate">Candidates</option>
+            <option value="approved">Approved ({approvedCount})</option>
+            <option value="rejected">Rejected</option>
+            <option value="all">All</option>
+          </select>
+          <button className="actionButton secondary" type="button" disabled={busy !== null} onClick={() => act("refresh", load)}>
+            <RefreshCw size={16} /> Refresh
+          </button>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Symbol</th>
+              <th>Date</th>
+              <th>Kind</th>
+              <th>Rating</th>
+              <th>Outcome</th>
+              <th>Inputs</th>
+              <th>Status</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {cases.map((c) => (
+              <tr key={c.id}>
+                <td>{c.symbol}</td>
+                <td>{c.trade_date}</td>
+                <td>{c.selection.replace("_", " ")}</td>
+                <td>{c.original_rating ?? "-"}</td>
+                <td>{caseOutcome(c)}</td>
+                <td>{c.input_summary.bar_count ?? 0} bars, {c.input_summary.news_count ?? 0} news</td>
+                <td><Badge value={c.status} /></td>
+                <td>
+                  {c.status !== "approved" && (
+                    <button className="actionButton secondary" type="button" disabled={busy !== null}
+                      onClick={() => act("approve case", () => reviewGoldenCase(c.id, true))}>Approve</button>
+                  )}
+                  {c.status !== "rejected" && (
+                    <button className="actionButton secondary" type="button" disabled={busy !== null}
+                      onClick={() => {
+                        const note = window.prompt(`Why reject ${c.symbol} ${c.trade_date}?`, "noisy outcome");
+                        if (note !== null) act("reject case", () => reviewGoldenCase(c.id, false, note));
+                      }}>Reject</button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Panel>
+      <Panel title="Eval Runs" icon={<ListChecks />}>
+        <p className="hint">
+          A replay reads only each case's stored data, so the same set gives the same inputs every time.
+        </p>
+        {!agent && <p className="hint">Register an agent first; evals run as worker tasks.</p>}
+        <div className="inlineForm">
+          <button className="actionButton" type="button" disabled={!agent || !approvedCount || busy !== null}
+            onClick={() => act("queue eval", () => queueAgentTask(agent.id, "research.eval", {}))}>
+            {busy === "queue eval" ? "Queueing..." : "Evaluate active settings"}
+          </button>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Eval</th>
+              <th>Status</th>
+              <th>Cases</th>
+              <th>Hit rate</th>
+              <th>Alpha</th>
+              <th>Gate</th>
+              <th>Tokens</th>
+            </tr>
+          </thead>
+          <tbody>
+            {evals.map((run) => (
+              <tr key={run.id}>
+                <td title={run.id}>{run.label || shortId(run.id)}</td>
+                <td><Badge value={run.status} /></td>
+                <td>{run.metrics.completed_count ?? 0}/{run.metrics.case_count ?? run.case_ids.length}</td>
+                <td>{percent(run.metrics.hit_rate)}</td>
+                <td>{percent(run.metrics.mean_directional_alpha)}</td>
+                <td>{percent(run.metrics.gate_pass_rate)}</td>
+                <td>{number(run.metrics.total_tokens)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <div className="inlineForm">
+          <select aria-label="Base eval" value={baseId} onChange={(event) => setBaseId(event.target.value)}>
+            <option value="">Base eval</option>
+            {evals.map((run) => <option key={run.id} value={run.id}>{run.label || shortId(run.id)}</option>)}
+          </select>
+          <select aria-label="Candidate eval" value={candidateId} onChange={(event) => setCandidateId(event.target.value)}>
+            <option value="">Candidate eval</option>
+            {evals.map((run) => <option key={run.id} value={run.id}>{run.label || shortId(run.id)}</option>)}
+          </select>
+          <button className="actionButton secondary" type="button" disabled={!baseId || !candidateId || busy !== null} onClick={compare}>
+            Compare
+          </button>
+        </div>
+      </Panel>
+      <Panel title="Research Setting Changes" icon={<ClipboardCheck />}>
+        <p className="hint">A research setting change can be approved only with a completed eval of its own parameters.</p>
+        {(evalData?.changes ?? []).length === 0 && <p className="hint">No proposed research setting changes.</p>}
+        {(evalData?.changes ?? []).map((change, index) => {
+          const approval: ChangeApproval | undefined = evalData?.approvals[index];
+          return (
+            <div key={change.id} className="evalChange">
+              <p><strong>{shortId(change.id)}</strong> {researchParameterSummary(change.proposed_parameters)}</p>
+              <table>
+                <thead>
+                  <tr>
+                    <th></th>
+                    <th>Hit rate</th>
+                    <th>Alpha</th>
+                    <th>Gate</th>
+                    <th>Tokens</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <EvalSummaryRow label="Active" summary={approval?.active_eval ?? null} />
+                  <EvalSummaryRow label="This change" summary={approval?.change_eval ?? null} />
+                </tbody>
+              </table>
+              {approval && !approval.ready_to_approve && <p className="hint">{approval.reason}</p>}
+              <div className="inlineForm">
+                <button className="actionButton" type="button" disabled={!agent || !approvedCount || busy !== null}
+                  onClick={() => act("queue change eval", () => queueAgentTask(agent.id, "research.eval", { change_id: change.id }))}>
+                  Evaluate change
+                </button>
+                <button className="actionButton secondary" type="button" disabled={!approval?.ready_to_approve || busy !== null}
+                  onClick={() => act("approve change", () => approveParameterChange(change.id))}>
+                  Approve
+                </button>
+                {approval?.comparison && (
+                  <button className="actionButton secondary" type="button" disabled={busy !== null}
+                    onClick={() => setComparison(approval.comparison)}>
+                    Case by case
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </Panel>
+      {comparison && <EvalCompare comparison={comparison} />}
+    </div>
+  );
+}
+
+function EvalSummaryRow({ label, summary }: { label: string; summary: EvalSummary | null }) {
+  if (!summary) {
+    return (
+      <tr>
+        <td>{label}</td>
+        <td colSpan={4}>no completed eval</td>
+      </tr>
+    );
+  }
+  return (
+    <tr>
+      <td title={summary.eval_id}>{label}</td>
+      <td>{percent(summary.hit_rate)}</td>
+      <td>{percent(summary.mean_directional_alpha)}</td>
+      <td>{percent(summary.gate_pass_rate)}</td>
+      <td>{number(summary.total_tokens)}</td>
+    </tr>
+  );
+}
+
+function EvalCompare({ comparison }: { comparison: EvalComparison }) {
+  const side = (value: EvalComparison["rows"][number]["base"]) =>
+    value ? `${value.error ? "failed" : value.rating ?? "-"}${value.hit === null ? "" : value.hit ? " (hit)" : " (miss)"}` : "-";
+  return (
+    <Panel title="Case by Case" icon={<BarChart3 />}>
+      <p className="hint">
+        {comparison.base.label || shortId(comparison.base.eval_id)} vs {comparison.candidate.label || shortId(comparison.candidate.eval_id)}:
+        {" "}{comparison.changed_count} of {comparison.rows.length} ratings changed; hit rate {signedPercent(comparison.delta.hit_rate)},
+        gate pass rate {signedPercent(comparison.delta.gate_pass_rate)}.
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th>Symbol</th>
+            <th>Date</th>
+            <th>Kind</th>
+            <th>Outcome</th>
+            <th>Base</th>
+            <th>Candidate</th>
+          </tr>
+        </thead>
+        <tbody>
+          {comparison.rows.map((row) => (
+            <tr key={row.case_id} className={row.changed ? "selected" : ""}>
+              <td>{row.symbol}</td>
+              <td>{row.trade_date}</td>
+              <td>{row.selection.replace("_", " ")}</td>
+              <td>{percent(row.outcome_return)}</td>
+              <td>{side(row.base)}</td>
+              <td>{side(row.candidate)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Panel>
+  );
+}
+
+function caseOutcome(c: GoldenCase) {
+  const alpha = c.outcome.alpha_return;
+  const realized = c.outcome.realized_gain;
+  const parts = [];
+  if (typeof alpha === "number") parts.push(`${(alpha * 100).toFixed(1)}% alpha`);
+  if (typeof realized === "number") parts.push(`${money(realized)} realized`);
+  return parts.join(", ") || "-";
+}
+
+function percent(value?: number | null) {
+  return typeof value === "number" ? `${(value * 100).toFixed(1)}%` : "-";
+}
+
+function signedPercent(value?: number | null) {
+  return typeof value === "number" ? `${value >= 0 ? "+" : ""}${(value * 100).toFixed(1)} pts` : "n/a";
+}
+
 function ResearchDetail({ run }: { run: ResearchRun }) {
   const decision = run.portfolio_decision ?? {};
   const sections: [string, string][] = [
@@ -1384,6 +1684,12 @@ function parameterSummary(value: Record<string, unknown>) {
   return keys
     .filter((key) => value[key] !== undefined)
     .map((key) => `${key.replaceAll("_", " ")} ${value[key]}`)
+    .join(", ") || "-";
+}
+
+function researchParameterSummary(value: Record<string, unknown>) {
+  return Object.entries(value)
+    .map(([key, item]) => `${key.replaceAll("_", " ")} ${Array.isArray(item) ? item.join("+") : String(item)}`)
     .join(", ") || "-";
 }
 
