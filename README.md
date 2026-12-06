@@ -96,6 +96,21 @@ set ROBINHOOD_MCP_ENDPOINT=https://agent.robinhood.com/mcp/trading
 set ROBINHOOD_MCP_TOKEN=your_token_here
 ```
 
+## Research LLM
+
+The research agents (adapted from TradingAgents) use Anthropic models by default:
+
+```bash
+set ANTHROPIC_API_KEY=your_key_here
+set TRADING_PLATFORM_LLM_DEEP_MODEL=claude-opus-5-5
+set TRADING_PLATFORM_LLM_QUICK_MODEL=claude-sonnet-5-5
+```
+
+`TRADING_PLATFORM_LLM_PROVIDER=scripted` runs the agents on a keyless scripted
+model that always answers Hold, for dry runs and tests. Other settings:
+`TRADING_PLATFORM_LLM_MAX_TOKENS`, `..._TEMPERATURE`, `..._MAX_RETRIES`,
+`..._TIMEOUT_SECONDS`, `..._EFFORT`, `..._BASE_URL`.
+
 ## Run Worker
 
 ```bash
