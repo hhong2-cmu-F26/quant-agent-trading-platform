@@ -339,3 +339,18 @@ Override it with:
 ```bash
 set NEXT_PUBLIC_API_BASE_URL=http://localhost:8000
 ```
+
+## Continuous integration
+
+GitHub Actions runs the `ci` workflow on pull requests and pushes to `main`.
+
+| Job | Check |
+| --- | --- |
+| `format` | Patch whitespace and Ruff formatting for changed Python files |
+| `lint` | Ruff correctness and whitespace checks across the backend and its tests |
+| `pylint` | Pylint errors across the API package |
+| `test` | Offline backend tests with the optional provider packages installed, plus a production dashboard build |
+| `types` | TypeScript checks across the dashboard |
+
+To format an edited Python file before opening a PR, install `ruff==0.17.6` and
+run `python -m ruff format --target-version py311 <path-to-file>`.
