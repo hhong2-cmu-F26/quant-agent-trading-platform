@@ -59,11 +59,14 @@ docs/step-by-step-implementation-plan.md
 
 ## Run Backend
 
+Requires Python 3.11 or newer (the research layer uses `datetime.UTC` and `StrEnum`).
+
 ```bash
 cd apps/api
-python -m venv .venv
+py -3.13 -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
+python -m pytest
 uvicorn trading_platform_api.main:app --reload
 ```
 
