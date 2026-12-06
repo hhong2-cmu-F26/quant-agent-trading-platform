@@ -129,6 +129,11 @@ to print the sign-in URL instead of opening it. The settings
 `ROBINHOOD_MCP_OAUTH_TOKEN_URL`, `ROBINHOOD_MCP_CLIENT_ID` and
 `ROBINHOOD_MCP_REFRESH_TOKEN` still override the file.
 
+To keep the refresh token in the OS keychain (Windows Credential Manager, macOS
+Keychain, Secret Service on Linux) instead of the file, install `keyring` and set
+`TRADING_PLATFORM_SECRET_STORE=keyring` before signing in. The file then holds
+only the non-secret fields and a marker; rotated tokens go back to the keychain.
+
 The adapter trades only in the one Robinhood account opened to agents
 (`agentic_allowed` in `get_accounts`); set `ROBINHOOD_MCP_ACCOUNT_NUMBER` to pin it.
 Any `order_checks` alert in Robinhood's review (such as not enough buying power)
@@ -231,6 +236,17 @@ created that UTC day, reach it, and refuses new runs until the next day.
 calling the model after that long. Each run records its token totals and SHA-256
 digests of every prompt and response under `usage`.
 
+Research settings are governed like strategy parameters. The research
+strategy `llm_multi_agent_v1` accepts `deep_model`, `quick_model`, `analysts`,
+`max_debate_rounds`, `max_risk_rounds`, `max_tool_rounds` and the bridge's
+`target_notional`, `overweight_fraction`, `underweight_fraction`,
+`limit_price_buffer_pct`, `max_entry_deviation_pct`, `default_max_loss_pct` and
+`max_stop_distance_pct`. Propose a change (`POST /strategy-parameters/changes` or
+the `parameters.propose_change` task); it applies only once approved. Unknown
+keys and out-of-range values are rejected, and an active snapshot can't be
+created directly. Each research run and bridge plan records the
+`parameter_snapshot_id` it used; without one, the env settings apply.
+
 ## Research from the command line
 
 ```bash
@@ -253,6 +269,14 @@ off-topic posts). Switch any off with `TRADING_PLATFORM_DISABLED_VENDORS`, and
 reorder a data kind with e.g. `TRADING_PLATFORM_STATEMENT_VENDORS=sec_edgar,yfinance`.
 Set `SEC_EDGAR_USER_AGENT` to your own name and email, as SEC asks.
 
+`market_data.ingest_news` and `market_data.ingest_fundamentals` (payload:
+`symbols`) store dated news articles and fundamentals snapshots (the Yahoo
+overview plus SEC EDGAR statements as filed). The news and fundamentals tools
+read stored documents first, and only those published by the run's date: a
+replay of a past date sees the snapshot fetched by then instead of having
+today-only fundamentals withheld. The scheduler queues both after the close for
+the watchlist, so the history grows each trading day.
+
 `TRADING_PLATFORM_RESEARCH_CHECKPOINTS=1` makes runs resumable: a run that
 fails part way continues from its last finished step on the next attempt with
 the same symbol, date and settings. Decisions are scored against the index of
@@ -266,13 +290,31 @@ python -m trading_platform_api.worker_service
 ```
 
 To also queue the trading day's jobs (a pre-open `pipeline.run_cycle` for the
-watchlist at 09:00 New York time, then `research.settle_decisions` and
-`daily_review.generate` at 16:30, weekdays):
+watchlist at 09:00 New York time, then news and fundamentals ingestion,
+`research.settle_decisions` and `daily_review.generate` at 16:30, on NYSE
+trading days):
 
 ```bash
 set TRADING_PLATFORM_WATCHLIST=AAPL,MSFT
 python -m trading_platform_api.worker_service --schedule
 ```
+
+Weekends and NYSE holidays are skipped. List unscheduled closures in
+`TRADING_PLATFORM_MARKET_CLOSED_DATES` (comma-separated dates).
+
+To drive the schedule from cron or Windows Task Scheduler instead, run the
+worker without `--schedule` and have the outside scheduler run this every few
+minutes. It queues the jobs that are due and exits; each job still runs at most
+once a day:
+
+```bash
+python -m trading_platform_api.worker_service --tick
+```
+
+The daily review reports the day's realized gain from the last recorded broker
+results (`broker.realized_results`) and the day's LLM tokens. Set
+`TRADING_PLATFORM_LLM_USD_PER_MILLION_TOKENS` to a blended rate to also see a
+dollar cost.
 
 A cycle never submits orders; policy-approved proposals stop at
 `approved_for_execution`. The execution policy approves a reviewed proposal only
@@ -307,6 +349,8 @@ daily_review.generate
 parameters.propose_change
 parameters.approve_change
 market_data.ingest_bars
+market_data.ingest_news
+market_data.ingest_fundamentals
 research.analyze
 research.propose
 research.settle_decisions
@@ -340,6 +384,26 @@ Override it with:
 set NEXT_PUBLIC_API_BASE_URL=http://localhost:8000
 ```
 
+## Run with Docker
+
+`docker-compose.yml` runs the API, the worker (with the scheduler) and the
+dashboard, sharing one SQLite database volume:
+
+```bash
+set TRADING_PLATFORM_API_TOKEN=<a long random string>
+docker compose up --build
+```
+
+It uses the paper broker unless `.env` or the environment sets
+`TRADING_PLATFORM_BROKER_GATEWAY`, and refuses to start without an API token.
+Other settings (watchlist, LLM keys) go in `.env` next to the compose file. The
+Robinhood sign-in folder in your home directory is mounted into the API and
+worker, read-write because refresh tokens rotate; the keychain option doesn't
+reach into containers, so use the file there. The dashboard's API address is
+fixed when the image is built (`NEXT_PUBLIC_API_BASE_URL`, default
+`http://localhost:8000`). Paste the API token into the dashboard as
+`localStorage.tradingPlatformApiToken`.
+
 ## Continuous integration
 
 GitHub Actions runs the `ci` workflow on pull requests and pushes to `main`.
@@ -351,6 +415,7 @@ GitHub Actions runs the `ci` workflow on pull requests and pushes to `main`.
 | `pylint` | Pylint errors across the API package |
 | `test` | Offline backend tests with the optional provider packages installed, plus a production dashboard build |
 | `types` | TypeScript checks across the dashboard |
+| `compose` | `docker-compose.yml` is valid |
 
 To format an edited Python file before opening a PR, install `ruff==0.17.6` and
 run `python -m ruff format --target-version py311 <path-to-file>`.

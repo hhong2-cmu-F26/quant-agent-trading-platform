@@ -123,3 +123,15 @@ jobs:
           cache-dependency-path: apps/web/package-lock.json
       - run: npm ci
       - run: npm run typecheck
+
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Validate the compose file
+        env:
+          TRADING_PLATFORM_API_TOKEN: ci-placeholder
+        run: docker compose config --quiet

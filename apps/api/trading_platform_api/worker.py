@@ -5,10 +5,16 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import asyncio
+import os
 from datetime import datetime, timedelta
 
-from .backtest import MomentumBacktestConfig, MomentumBacktestEngine, backtest_record_from_result
+from .backtest import (
+    MomentumBacktestConfig,
+    MomentumBacktestEngine,
+    backtest_record_from_result,
+)
 from .broker_order_sync import BrokerOrderSyncService
+from .data.documents import DocumentIngestionService
 from .data.ingestion import BarIngestionService
 from .daily_review import DailyReviewService
 from .live_safety import LiveSafetyConfig, LiveSafetyService
@@ -28,6 +34,28 @@ if TYPE_CHECKING:
 from .strategy import MomentumStrategy, MomentumStrategyConfig
 
 TaskHandler = Callable[[AgentTask], dict[str, Any]]
+
+
+def sec_statements():
+    """Quarterly statements as filed (SEC EDGAR) for fundamentals snapshots; None when disabled."""
+    disabled = {
+        v.strip().lower()
+        for v in os.getenv("TRADING_PLATFORM_DISABLED_VENDORS", "").split(",")
+    }
+    if "sec_edgar" in disabled:
+        return None
+    from .data.vendors import sec_edgar
+
+    def fetch(symbol: str) -> dict[str, str]:
+        out = {}
+        for kind in ("balance_sheet", "income_statement", "cashflow"):
+            try:
+                out[kind] = getattr(sec_edgar, f"get_{kind}")(symbol, "quarterly", None)
+            except Exception:  # noqa: BLE001 - not every symbol files with the SEC
+                continue
+        return out
+
+    return fetch
 
 
 @dataclass
@@ -64,23 +92,34 @@ class AgentTaskWorker:
 
             try:
                 if handler is None:
-                    raise ValueError(f"no handler registered for task kind: {task.kind}")
+                    raise ValueError(
+                        f"no handler registered for task kind: {task.kind}"
+                    )
                 task.result = handler(task)
                 task.status = "completed"
                 task.completed_at = utc_now()
                 task.error = None
                 succeeded += 1
-                self.store.audit("agent_task_completed", task_id=task.id, kind=task.kind)
+                self.store.audit(
+                    "agent_task_completed", task_id=task.id, kind=task.kind
+                )
             except Exception as exc:
                 task.status = "failed"
                 task.completed_at = utc_now()
                 task.error = str(exc)
                 failed += 1
-                self.store.audit("agent_task_failed", task_id=task.id, kind=task.kind, error=task.error)
+                self.store.audit(
+                    "agent_task_failed",
+                    task_id=task.id,
+                    kind=task.kind,
+                    error=task.error,
+                )
             finally:
                 self.store.save_task(task)
 
-        return TaskRunSummary(processed=len(pending), succeeded=succeeded, failed=failed)
+        return TaskRunSummary(
+            processed=len(pending), succeeded=succeeded, failed=failed
+        )
 
 
 class QuantTaskHandlers:
@@ -129,11 +168,18 @@ class QuantTaskHandlers:
 
 
 class MarketDataTaskHandlers:
-    def __init__(self, store: Repository, workflow: OrderWorkflow, ingestion: BarIngestionService | None = None):
+    def __init__(
+        self,
+        store: Repository,
+        workflow: OrderWorkflow,
+        ingestion: BarIngestionService | None = None,
+        documents: DocumentIngestionService | None = None,
+    ):
         self.store = store
         self.workflow = workflow
         self.quality_checker = DataQualityChecker()
         self.ingestion = ingestion or BarIngestionService(store)
+        self._documents = documents
 
     def ingest_bars(self, task: AgentTask) -> dict[str, Any]:
         return self.ingestion.ingest(
@@ -143,13 +189,39 @@ class MarketDataTaskHandlers:
             lookback_days=int(task.payload.get("lookback_days", 365)),
         )
 
+    def documents(self) -> DocumentIngestionService:
+        if self._documents is None:
+            self._documents = DocumentIngestionService(
+                self.store, statements=sec_statements()
+            )
+        return self._documents
+
+    def ingest_news(self, task: AgentTask) -> dict[str, Any]:
+        return {
+            "results": [
+                self.documents().ingest_news(symbol) for symbol in self._symbols(task)
+            ]
+        }
+
+    def ingest_fundamentals(self, task: AgentTask) -> dict[str, Any]:
+        return {
+            "results": [
+                self.documents().ingest_fundamentals(symbol)
+                for symbol in self._symbols(task)
+            ]
+        }
+
     def quality_check(self, task: AgentTask) -> dict[str, Any]:
         symbol = str(task.payload.get("symbol") or "").strip()
         if not symbol:
             raise ValueError("payload.symbol is required")
         limit = int(task.payload.get("limit", 200))
         max_staleness_seconds = task.payload.get("max_staleness_seconds")
-        max_staleness = timedelta(seconds=int(max_staleness_seconds)) if max_staleness_seconds is not None else None
+        max_staleness = (
+            timedelta(seconds=int(max_staleness_seconds))
+            if max_staleness_seconds is not None
+            else None
+        )
         bars = self.store.list_price_bars(symbol, limit=limit)
         report = self.quality_checker.check(
             bars,
@@ -161,7 +233,11 @@ class MarketDataTaskHandlers:
     def quote_snapshot(self, task: AgentTask) -> dict[str, Any]:
         symbols = self._symbols(task)
         quotes = asyncio.run(self.workflow.broker.get_equity_quotes(symbols))
-        self.store.audit("broker_quotes_checked", symbols=[quote.symbol for quote in quotes], quote_count=len(quotes))
+        self.store.audit(
+            "broker_quotes_checked",
+            symbols=[quote.symbol for quote in quotes],
+            quote_count=len(quotes),
+        )
         return {
             "quote_count": len(quotes),
             "quotes": [quote.model_dump(mode="json") for quote in quotes],
@@ -183,7 +259,11 @@ class MarketDataTaskHandlers:
     def _symbols(self, task: AgentTask) -> list[str]:
         payload_symbols = task.payload.get("symbols")
         if isinstance(payload_symbols, list):
-            symbols = [str(symbol).strip().upper() for symbol in payload_symbols if str(symbol).strip()]
+            symbols = [
+                str(symbol).strip().upper()
+                for symbol in payload_symbols
+                if str(symbol).strip()
+            ]
         else:
             symbol = str(task.payload.get("symbol") or "").strip().upper()
             symbols = [symbol] if symbol else []
@@ -204,7 +284,9 @@ class BacktestTaskHandlers:
             symbol = str(task.payload.get("symbol") or "").strip()
             if not symbol:
                 raise ValueError("payload.bars or payload.symbol is required")
-            bars = self.store.list_price_bars(symbol, limit=int(task.payload.get("limit", 500)))
+            bars = self.store.list_price_bars(
+                symbol, limit=int(task.payload.get("limit", 500))
+            )
 
         engine = MomentumBacktestEngine(
             MomentumBacktestConfig(
@@ -216,12 +298,21 @@ class BacktestTaskHandlers:
                 timeframe=str(task.payload.get("timeframe", "1d")),
                 trigger_kind=str(task.payload.get("trigger_kind", "momentum")),
                 risk_level=str(task.payload.get("risk_level", "standard")),
-                out_of_sample_ratio=float(task.payload.get("out_of_sample_ratio", 0.25)),
+                out_of_sample_ratio=float(
+                    task.payload.get("out_of_sample_ratio", 0.25)
+                ),
             )
         )
         result = engine.run(bars)
-        record = self.store.save_backtest(backtest_record_from_result(result, engine.config))
-        self.store.audit("backtest_recorded", backtest_id=record.id, symbol=record.symbol, strategy_id=record.strategy_id)
+        record = self.store.save_backtest(
+            backtest_record_from_result(result, engine.config)
+        )
+        self.store.audit(
+            "backtest_recorded",
+            backtest_id=record.id,
+            symbol=record.symbol,
+            strategy_id=record.strategy_id,
+        )
         return {
             "backtest_id": record.id,
             "record": record.model_dump(mode="json"),
@@ -244,10 +335,16 @@ class StrategyScoringTaskHandlers:
             StrategyScoringConfig(
                 min_trades=int(task.payload.get("min_trades", 1)),
                 drawdown_weight=float(task.payload.get("drawdown_weight", 1.0)),
-                rejected_trade_penalty=float(task.payload.get("rejected_trade_penalty", 2.0)),
+                rejected_trade_penalty=float(
+                    task.payload.get("rejected_trade_penalty", 2.0)
+                ),
                 low_trade_penalty=float(task.payload.get("low_trade_penalty", 5.0)),
-                out_of_sample_weight=float(task.payload.get("out_of_sample_weight", 0.25)),
-                train_holdout_gap_penalty=float(task.payload.get("train_holdout_gap_penalty", 0.5)),
+                out_of_sample_weight=float(
+                    task.payload.get("out_of_sample_weight", 0.25)
+                ),
+                train_holdout_gap_penalty=float(
+                    task.payload.get("train_holdout_gap_penalty", 0.5)
+                ),
             )
         )
         from .broker_results import latest_realized
@@ -268,7 +365,9 @@ class PortfolioTaskHandlers:
         result = asyncio.run(self.sync_service.sync())
         return {
             "account": result["account"].model_dump(mode="json"),
-            "positions": [position.model_dump(mode="json") for position in result["positions"]],
+            "positions": [
+                position.model_dump(mode="json") for position in result["positions"]
+            ],
             "position_count": result["position_count"],
         }
 
@@ -290,11 +389,17 @@ class BrokerOversightTaskHandlers:
         from .broker_results import RealizedResultsService
 
         self.workflow = workflow
-        self.oversight = BrokerOversightService(workflow.store, workflow.broker, OversightConfig.from_env())
+        self.oversight = BrokerOversightService(
+            workflow.store, workflow.broker, OversightConfig.from_env()
+        )
         self.results = RealizedResultsService(workflow.store, workflow.broker)
 
     def place_exits(self, task: AgentTask) -> dict[str, Any]:
-        return asyncio.run(self.workflow.protective.protect_filled(limit=int(task.payload.get("limit", 100))))
+        return asyncio.run(
+            self.workflow.protective.protect_filled(
+                limit=int(task.payload.get("limit", 100))
+            )
+        )
 
     def sync_exits(self, task: AgentTask) -> dict[str, Any]:
         return asyncio.run(self.workflow.protective.sync())
@@ -309,10 +414,21 @@ class BrokerOversightTaskHandlers:
     def realized_results(self, task: AgentTask) -> dict[str, Any]:
         from datetime import date, timedelta
 
-        end = date.fromisoformat(task.payload["end"]) if task.payload.get("end") else date.today()
-        start = (date.fromisoformat(task.payload["start"]) if task.payload.get("start")
-                 else end - timedelta(days=int(task.payload.get("days", 90))))
-        return asyncio.run(self.results.collect(start, end, span=str(task.payload.get("span", "3month"))))
+        end = (
+            date.fromisoformat(task.payload["end"])
+            if task.payload.get("end")
+            else date.today()
+        )
+        start = (
+            date.fromisoformat(task.payload["start"])
+            if task.payload.get("start")
+            else end - timedelta(days=int(task.payload.get("days", 90)))
+        )
+        return asyncio.run(
+            self.results.collect(
+                start, end, span=str(task.payload.get("span", "3month"))
+            )
+        )
 
 
 class ProtectionTaskHandlers:
@@ -326,7 +442,9 @@ class ProtectionTaskHandlers:
         proposal = self.workflow.protection_review(proposal_id)
         return {
             "proposal_id": proposal.id,
-            "protection": proposal.protection.model_dump(mode="json") if proposal.protection else None,
+            "protection": proposal.protection.model_dump(mode="json")
+            if proposal.protection
+            else None,
         }
 
 
@@ -359,8 +477,12 @@ class LiveSafetyTaskHandlers:
         config = LiveSafetyConfig(
             max_pending_tasks=int(task.payload.get("max_pending_tasks", 100)),
             max_running_tasks=int(task.payload.get("max_running_tasks", 10)),
-            max_market_data_age_seconds=int(task.payload.get("max_market_data_age_seconds", 86_400)),
-            max_submitted_order_age_seconds=int(task.payload.get("max_submitted_order_age_seconds", 3_600)),
+            max_market_data_age_seconds=int(
+                task.payload.get("max_market_data_age_seconds", 86_400)
+            ),
+            max_submitted_order_age_seconds=int(
+                task.payload.get("max_submitted_order_age_seconds", 3_600)
+            ),
         )
         service = LiveSafetyService(self.workflow.store, self.workflow.broker, config)
         report = asyncio.run(service.check())
@@ -376,10 +498,16 @@ class DailyReviewTaskHandlers:
 
         report_date_value = task.payload.get("report_date")
         try:
-            report_date = date.fromisoformat(str(report_date_value)) if report_date_value else None
+            report_date = (
+                date.fromisoformat(str(report_date_value))
+                if report_date_value
+                else None
+            )
         except ValueError as exc:
             raise ValueError("payload.report_date must use YYYY-MM-DD format") from exc
-        report = self.service.generate(report_date=report_date, notes=str(task.payload.get("notes") or ""))
+        report = self.service.generate(
+            report_date=report_date, notes=str(task.payload.get("notes") or "")
+        )
         return {"report": report.model_dump(mode="json")}
 
 
@@ -392,8 +520,12 @@ class ResearchTaskHandlers:
         if self.research.memory is None:
             raise ValueError("decision memory is disabled")
         settled = self.research.memory.settle_pending(task.payload.get("symbol"))
-        return {"settled": len(settled),
-                "outcomes": [o.model_dump(mode="json", exclude={"reflection"}) for o in settled]}
+        return {
+            "settled": len(settled),
+            "outcomes": [
+                o.model_dump(mode="json", exclude={"reflection"}) for o in settled
+            ],
+        }
 
     def backtest(self, task: AgentTask) -> dict[str, Any]:
         from .research.backtest import backtest_summary, run_research_backtest
@@ -403,11 +535,17 @@ class ResearchTaskHandlers:
         if not isinstance(symbols, list) or not symbols:
             raise ValueError("payload.symbols must be a non-empty list of symbols")
         if not payload.get("start_date") or not payload.get("end_date"):
-            raise ValueError("payload.start_date and payload.end_date are required (YYYY-MM-DD)")
+            raise ValueError(
+                "payload.start_date and payload.end_date are required (YYYY-MM-DD)"
+            )
         analysts = payload.get("analysts")
         record = run_research_backtest(
-            self.research, [str(s) for s in symbols], str(payload["start_date"]), str(payload["end_date"]),
-            every_n_days=int(payload.get("every_n_days", 5)), analysts=list(analysts) if analysts else None,
+            self.research,
+            [str(s) for s in symbols],
+            str(payload["start_date"]),
+            str(payload["end_date"]),
+            every_n_days=int(payload.get("every_n_days", 5)),
+            analysts=list(analysts) if analysts else None,
         )
         return backtest_summary(record)
 
@@ -415,7 +553,9 @@ class ResearchTaskHandlers:
         run_id = str(task.payload.get("research_run_id") or "").strip()
         if not run_id:
             raise ValueError("payload.research_run_id is required")
-        return self.bridge.propose(run_id, agent_id=task.payload.get("agent_id") or task.agent_id)
+        return self.bridge.propose(
+            run_id, agent_id=task.payload.get("agent_id") or task.agent_id
+        )
 
     def analyze(self, task: AgentTask) -> dict[str, Any]:
         symbol = str(task.payload.get("symbol") or "").strip()
@@ -428,8 +568,13 @@ class ResearchTaskHandlers:
             analysts=list(analysts) if analysts else None,
             agent_id=task.agent_id,
         )
-        return {"research_run_id": run.id, "symbol": run.symbol, "trade_date": run.trade_date,
-                "rating": run.rating, "status": run.status.value}
+        return {
+            "research_run_id": run.id,
+            "symbol": run.symbol,
+            "trade_date": run.trade_date,
+            "rating": run.rating,
+            "status": run.status.value,
+        }
 
 
 class PipelineTaskHandlers:
@@ -442,7 +587,9 @@ class PipelineTaskHandlers:
             raise ValueError("payload.watchlist must be a list of symbols")
         analysts = task.payload.get("analysts")
         return self.pipeline.run_cycle(
-            [str(s) for s in watchlist], agent_id=task.agent_id, trade_date=task.payload.get("trade_date"),
+            [str(s) for s in watchlist],
+            agent_id=task.agent_id,
+            trade_date=task.payload.get("trade_date"),
             analysts=list(analysts) if analysts else None,
         )
 
@@ -453,14 +600,20 @@ class ParameterGovernanceTaskHandlers:
 
     def propose(self, task: AgentTask) -> dict[str, Any]:
         strategy_id = str(task.payload.get("strategy_id") or "").strip()
-        parameters = task.payload.get("proposed_parameters") or task.payload.get("parameters") or {}
+        parameters = (
+            task.payload.get("proposed_parameters")
+            or task.payload.get("parameters")
+            or {}
+        )
         if not isinstance(parameters, dict):
             raise ValueError("payload.proposed_parameters must be an object")
         change = self.service.propose(
             strategy_id,
             parameters,
             rationale=str(task.payload.get("rationale") or ""),
-            evidence=task.payload.get("evidence") if isinstance(task.payload.get("evidence"), dict) else {},
+            evidence=task.payload.get("evidence")
+            if isinstance(task.payload.get("evidence"), dict)
+            else {},
             proposed_by=task.agent_id,
         )
         return {"change": change.model_dump(mode="json")}
@@ -497,9 +650,15 @@ def build_default_worker(
     parameter_handlers = ParameterGovernanceTaskHandlers(store)
     worker.register("quant.momentum_proposal", quant_handlers.momentum_proposal)
     worker.register("market_data.ingest_bars", market_data_handlers.ingest_bars)
+    worker.register("market_data.ingest_news", market_data_handlers.ingest_news)
+    worker.register(
+        "market_data.ingest_fundamentals", market_data_handlers.ingest_fundamentals
+    )
     worker.register("market_data.quality_check", market_data_handlers.quality_check)
     worker.register("market_data.quote_snapshot", market_data_handlers.quote_snapshot)
-    worker.register("market_data.tradability_check", market_data_handlers.tradability_check)
+    worker.register(
+        "market_data.tradability_check", market_data_handlers.tradability_check
+    )
     worker.register("backtest.momentum", backtest_handlers.momentum)
     worker.register("strategy.score_backtests", scoring_handlers.score_backtests)
     worker.register("portfolio.sync", portfolio_handlers.sync)
@@ -508,7 +667,9 @@ def build_default_worker(
     oversight_handlers = BrokerOversightTaskHandlers(workflow)
     worker.register("protection.place_exits", oversight_handlers.place_exits)
     worker.register("protection.sync_exits", oversight_handlers.sync_exits)
-    worker.register("broker.decline_stale_approvals", oversight_handlers.decline_stale_approvals)
+    worker.register(
+        "broker.decline_stale_approvals", oversight_handlers.decline_stale_approvals
+    )
     worker.register("broker.audit_agent_orders", oversight_handlers.audit_agent_orders)
     worker.register("broker.realized_results", oversight_handlers.realized_results)
     worker.register("observation.record", observation_handlers.record)
@@ -530,6 +691,8 @@ def build_default_worker(
     worker.register("research.backtest", research_handlers.backtest)
     from .research.pipeline import PipelineService
 
-    pipeline = PipelineService(workflow, research, market_data_handlers.ingestion, research_handlers.bridge)
+    pipeline = PipelineService(
+        workflow, research, market_data_handlers.ingestion, research_handlers.bridge
+    )
     worker.register("pipeline.run_cycle", PipelineTaskHandlers(pipeline).run_cycle)
     return worker

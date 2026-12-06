@@ -1,9 +1,13 @@
 """Queue the trading day's recurring tasks at fixed New York times.
 
 Each job runs at most once per trading day: before queueing, the scheduler
-looks for a task it already queued for that job and date. Weekends are skipped;
-exchange holidays are not modelled, so a holiday cycle will find stale data
-and the live safety check reports it.
+looks for a task it already queued for that job and date. Weekends and NYSE
+holidays are skipped (``data/market_calendar.py``).
+
+The worker can tick the scheduler on every poll (``--schedule``), or an outside
+scheduler such as cron or Windows Task Scheduler can run
+``python -m trading_platform_api.worker_service --tick`` every few minutes: it
+queues the due jobs and exits, and a separately running worker processes them.
 """
 
 from __future__ import annotations
@@ -14,6 +18,7 @@ from datetime import datetime, time
 from zoneinfo import ZoneInfo
 
 from .agent_os import AgentOS
+from .data.market_calendar import is_trading_day
 from .models import Agent, AgentRole, AgentTask
 from .store import Repository
 
@@ -38,12 +43,26 @@ class ScheduleConfig:
 
     @classmethod
     def from_env(cls) -> "ScheduleConfig":
-        watchlist = tuple(s.strip().upper() for s in os.getenv("TRADING_PLATFORM_WATCHLIST", "").split(",")
-                          if s.strip())
-        analysts = tuple(a.strip() for a in os.getenv("TRADING_PLATFORM_ANALYSTS", "").split(",") if a.strip())
-        return cls(watchlist=watchlist, analysts=analysts or None,
-                   pre_open=time.fromisoformat(os.getenv("TRADING_PLATFORM_PRE_OPEN_TIME", "09:00")),
-                   post_close=time.fromisoformat(os.getenv("TRADING_PLATFORM_POST_CLOSE_TIME", "16:30")))
+        watchlist = tuple(
+            s.strip().upper()
+            for s in os.getenv("TRADING_PLATFORM_WATCHLIST", "").split(",")
+            if s.strip()
+        )
+        analysts = tuple(
+            a.strip()
+            for a in os.getenv("TRADING_PLATFORM_ANALYSTS", "").split(",")
+            if a.strip()
+        )
+        return cls(
+            watchlist=watchlist,
+            analysts=analysts or None,
+            pre_open=time.fromisoformat(
+                os.getenv("TRADING_PLATFORM_PRE_OPEN_TIME", "09:00")
+            ),
+            post_close=time.fromisoformat(
+                os.getenv("TRADING_PLATFORM_POST_CLOSE_TIME", "16:30")
+            ),
+        )
 
     def jobs(self) -> list[ScheduledJob]:
         jobs = []
@@ -51,9 +70,35 @@ class ScheduleConfig:
             payload: dict = {"watchlist": list(self.watchlist)}
             if self.analysts:
                 payload["analysts"] = list(self.analysts)
-            jobs.append(ScheduledJob("pre_open_cycle", self.pre_open, "pipeline.run_cycle", payload))
-        jobs.append(ScheduledJob("settle_decisions", self.post_close, "research.settle_decisions"))
-        jobs.append(ScheduledJob("daily_review", self.post_close, "daily_review.generate"))
+            jobs.append(
+                ScheduledJob(
+                    "pre_open_cycle", self.pre_open, "pipeline.run_cycle", payload
+                )
+            )
+        if self.watchlist:
+            # Build the news and fundamentals history later replays read point-in-time.
+            symbols = {"symbols": list(self.watchlist)}
+            jobs.append(
+                ScheduledJob(
+                    "ingest_news", self.post_close, "market_data.ingest_news", symbols
+                )
+            )
+            jobs.append(
+                ScheduledJob(
+                    "ingest_fundamentals",
+                    self.post_close,
+                    "market_data.ingest_fundamentals",
+                    symbols,
+                )
+            )
+        jobs.append(
+            ScheduledJob(
+                "settle_decisions", self.post_close, "research.settle_decisions"
+            )
+        )
+        jobs.append(
+            ScheduledJob("daily_review", self.post_close, "daily_review.generate")
+        )
         return jobs
 
 
@@ -67,12 +112,14 @@ class Scheduler:
         for agent in self.store.list_agents():
             if agent.name == SCHEDULER_AGENT_NAME:
                 return agent.id
-        return self.agent_os.register_agent(Agent(name=SCHEDULER_AGENT_NAME, role=AgentRole.MONITORING)).id
+        return self.agent_os.register_agent(
+            Agent(name=SCHEDULER_AGENT_NAME, role=AgentRole.MONITORING)
+        ).id
 
     def tick(self, now: datetime | None = None) -> list[AgentTask]:
         """Queue every job whose time has passed today and that has not been queued today."""
         local = (now or datetime.now(NEW_YORK)).astimezone(NEW_YORK)
-        if local.weekday() >= 5:
+        if not is_trading_day(local.date()):
             return []
         day = local.date().isoformat()
         agent_id = self.agent_id()
@@ -90,8 +137,17 @@ class Scheduler:
                 payload["trade_date"] = day
             if job.kind == "daily_review.generate":
                 payload["report_date"] = day
-            created.append(self.agent_os.create_task(AgentTask(agent_id=agent_id, kind=job.kind, payload=payload)))
+            created.append(
+                self.agent_os.create_task(
+                    AgentTask(agent_id=agent_id, kind=job.kind, payload=payload)
+                )
+            )
         for task in created:
-            self.store.audit("schedule_task_queued", task_id=task.id, kind=task.kind,
-                             job=task.payload["schedule_job"], date=day)
+            self.store.audit(
+                "schedule_task_queued",
+                task_id=task.id,
+                kind=task.kind,
+                job=task.payload["schedule_job"],
+                date=day,
+            )
         return created
