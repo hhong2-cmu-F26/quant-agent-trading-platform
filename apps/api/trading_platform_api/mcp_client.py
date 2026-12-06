@@ -90,8 +90,8 @@ def find_response(messages: list[Any], request_id: Any) -> dict[str, Any] | None
 class OAuthRefreshTokenProvider:
     """Access tokens from an OAuth refresh-token grant, refreshed shortly before expiry.
 
-    A rotated refresh token is written to ``refresh_token_path`` (if given) so a restart
-    does not fall back to a token the server has already retired.
+    A supplied refresh token takes precedence over the credentials file. Rotated
+    tokens are written to the configured path and read on restarts without an override.
     """
 
     def __init__(self, token_url: str, client_id: str, refresh_token: str, client_secret: str | None = None,
@@ -109,9 +109,9 @@ class OAuthRefreshTokenProvider:
             text = self.refresh_token_path.read_text(encoding="utf-8").strip()
             if text.startswith("{"):
                 self._stored = json.loads(text)
-                refresh_token = self._stored.get("refresh_token") or refresh_token
+                refresh_token = refresh_token or self._stored.get("refresh_token") or ""
             else:
-                refresh_token = text or refresh_token
+                refresh_token = refresh_token or text
         self.refresh_token = refresh_token
         self._http = http_client or httpx.Client(timeout=30.0)
         self._clock = clock
