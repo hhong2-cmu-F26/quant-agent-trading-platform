@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 
 from .models import ExecutionPolicyDecision, OrderProposal
@@ -10,6 +11,25 @@ class ExecutionPolicyConfig:
     allow_auto_submit: bool = False
     block_broker_warnings: bool = True
     max_reviewed_notional: float = 1_000.0
+
+    @classmethod
+    def from_env(cls) -> "ExecutionPolicyConfig":
+        """Policy for the API and worker.
+
+        ``TRADING_PLATFORM_ALLOW_AUTO_SUBMIT`` decides whether the policy may approve a
+        reviewed proposal for execution. Unset, it is on for the simulated brokers (mock,
+        paper) and off for a live one, so going live needs an explicit opt-in.
+        """
+        broker = os.getenv("TRADING_PLATFORM_BROKER_GATEWAY", "mock").strip().lower()
+        simulated = broker in {"", "mock", "mock_robinhood", "paper"}
+        raw = os.getenv("TRADING_PLATFORM_ALLOW_AUTO_SUBMIT", "").strip().lower()
+        allow = simulated if not raw else raw in {"1", "true", "yes", "on"}
+        return cls(
+            allow_auto_submit=allow,
+            block_broker_warnings=os.getenv("TRADING_PLATFORM_BLOCK_BROKER_WARNINGS", "true").strip().lower()
+            not in {"0", "false", "no", "off"},
+            max_reviewed_notional=float(os.getenv("TRADING_PLATFORM_MAX_REVIEWED_NOTIONAL", "1000")),
+        )
 
 
 class ExecutionPolicy:

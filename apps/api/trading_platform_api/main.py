@@ -57,7 +57,7 @@ order_workflow = OrderWorkflow(
     repository,
     PortfolioRiskEngine(repository),
     build_broker_gateway_from_env(repository),
-    ExecutionPolicy(ExecutionPolicyConfig(allow_auto_submit=True)),
+    ExecutionPolicy(ExecutionPolicyConfig.from_env()),
 )
 feature_engine = FeatureEngine()
 quality_checker = DataQualityChecker()

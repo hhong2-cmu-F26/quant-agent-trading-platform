@@ -72,7 +72,7 @@ def build_worker_from_repository(repository: Repository) -> AgentTaskWorker:
         repository,
         PortfolioRiskEngine(repository),
         build_broker_gateway_from_env(repository),
-        ExecutionPolicy(ExecutionPolicyConfig(allow_auto_submit=True)),
+        ExecutionPolicy(ExecutionPolicyConfig.from_env()),
     )
     return build_default_worker(repository, workflow)
 

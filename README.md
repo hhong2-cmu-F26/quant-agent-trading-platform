@@ -154,7 +154,10 @@ python -m trading_platform_api.worker_service --schedule
 ```
 
 A cycle never submits orders; policy-approved proposals stop at
-`approved_for_execution`.
+`approved_for_execution`. The execution policy approves a reviewed proposal only
+when `TRADING_PLATFORM_ALLOW_AUTO_SUBMIT` allows it: unset, it is on for the mock
+and paper brokers and off for a live broker. `TRADING_PLATFORM_MAX_REVIEWED_NOTIONAL`
+(default 1000) caps the notional it approves.
 
 For a one-shot batch useful in local checks:
 
