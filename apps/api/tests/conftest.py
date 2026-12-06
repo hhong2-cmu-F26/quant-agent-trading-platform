@@ -21,3 +21,15 @@ def placeholder_llm_keys(request, monkeypatch):
     if request.node.fspath.basename.startswith("test_llm_"):
         for name in _LLM_KEY_VARS:
             monkeypatch.setenv(name, os.environ.get(name) or "placeholder")
+
+
+@pytest.fixture(autouse=True)
+def no_saved_broker_sign_in(monkeypatch, tmp_path_factory):
+    """A real sign-in saved by mcp_login on this machine must not reach the tests."""
+    from trading_platform_api import mcp_client
+
+    monkeypatch.setattr(mcp_client, "DEFAULT_CREDENTIALS_PATH",
+                        tmp_path_factory.mktemp("creds") / "robinhood_mcp.json")
+    for name in ("ROBINHOOD_MCP_TOKEN", "ROBINHOOD_MCP_REFRESH_TOKEN", "ROBINHOOD_MCP_REFRESH_TOKEN_PATH",
+                 "ROBINHOOD_MCP_CLIENT_ID", "ROBINHOOD_MCP_OAUTH_TOKEN_URL"):
+        monkeypatch.delenv(name, raising=False)

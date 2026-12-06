@@ -4,7 +4,8 @@
 
 Reads the same environment as the API (TRADING_PLATFORM_BROKER_GATEWAY=robinhood_mcp,
 ROBINHOOD_MCP_*). It only lists tools; it never calls one. Exit code 0 when every tool
-the adapter uses is offered, 1 otherwise.
+the adapter uses is offered, 1 when some are missing, 2 when the server could not be reached
+or refused the credentials.
 """
 
 from __future__ import annotations
@@ -12,7 +13,8 @@ from __future__ import annotations
 import asyncio
 import sys
 
-from .broker import RobinhoodMCPGateway
+from .broker import MCPTransportError, RobinhoodMCPGateway
+from .mcp_client import MCPProtocolError
 from .broker_factory import build_broker_gateway_from_env
 
 
@@ -23,11 +25,19 @@ def compare(offered: list[str]) -> tuple[list[str], list[str]]:
 
 
 def main() -> int:
-    gateway = build_broker_gateway_from_env()
+    try:
+        gateway = build_broker_gateway_from_env()
+    except ValueError as exc:
+        print(f"Broker configuration: {exc}")
+        return 2
     if not isinstance(gateway, RobinhoodMCPGateway):
         print("TRADING_PLATFORM_BROKER_GATEWAY is not robinhood_mcp; nothing to check.")
         return 1
-    tools = asyncio.run(gateway.transport.list_tools())
+    try:
+        tools = asyncio.run(gateway.transport.list_tools())
+    except (MCPTransportError, MCPProtocolError) as exc:
+        print(f"Could not list the server's tools: {exc}")
+        return 2
     transport = gateway.transport
     print(f"server: {transport.server_info or 'unnamed'}; protocol {transport.protocol_version}")
     missing, extra = compare([t.get("name", "") for t in tools])

@@ -29,15 +29,23 @@ def build_broker_gateway_from_env(store=None) -> BrokerGateway:
         provider = None
         refresh_token = os.getenv("ROBINHOOD_MCP_REFRESH_TOKEN")
         refresh_path = os.getenv("ROBINHOOD_MCP_REFRESH_TOKEN_PATH")
-        if refresh_token or refresh_path:
-            from .mcp_client import OAuthRefreshTokenProvider
+        from .mcp_client import DEFAULT_CREDENTIALS_PATH, OAuthRefreshTokenProvider, read_credentials
 
-            token_url, client_id = os.getenv("ROBINHOOD_MCP_OAUTH_TOKEN_URL"), os.getenv("ROBINHOOD_MCP_CLIENT_ID")
+        if not (token or refresh_token or refresh_path) and DEFAULT_CREDENTIALS_PATH.exists():
+            refresh_path = str(DEFAULT_CREDENTIALS_PATH)  # left there by mcp_login
+        if refresh_token or refresh_path:
+            stored = read_credentials(refresh_path) if refresh_path else {}
+            token_url = os.getenv("ROBINHOOD_MCP_OAUTH_TOKEN_URL") or stored.get("token_url")
+            client_id = os.getenv("ROBINHOOD_MCP_CLIENT_ID") or stored.get("client_id")
             if not token_url or not client_id:
-                raise ValueError("OAuth refresh needs ROBINHOOD_MCP_OAUTH_TOKEN_URL and ROBINHOOD_MCP_CLIENT_ID")
+                raise ValueError("OAuth refresh needs ROBINHOOD_MCP_OAUTH_TOKEN_URL and ROBINHOOD_MCP_CLIENT_ID "
+                                 "(or a credentials file from python -m trading_platform_api.mcp_login)")
+            if not (refresh_token or stored.get("refresh_token")):
+                raise ValueError(f"no refresh token in {refresh_path}; run python -m trading_platform_api.mcp_login")
             provider = OAuthRefreshTokenProvider(
                 token_url, client_id, refresh_token or "", client_secret=os.getenv("ROBINHOOD_MCP_CLIENT_SECRET"),
-                scope=os.getenv("ROBINHOOD_MCP_OAUTH_SCOPE"), refresh_token_path=refresh_path)
+                scope=os.getenv("ROBINHOOD_MCP_OAUTH_SCOPE") or stored.get("scope"),
+                refresh_token_path=refresh_path, resource=stored.get("resource"))
         return RobinhoodMCPGateway(HTTPMCPTransport(endpoint, access_token=token, timeout_seconds=timeout,
                                                     token_provider=provider))
     raise ValueError(f"unsupported broker gateway mode: {mode}")

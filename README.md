@@ -110,16 +110,24 @@ set ROBINHOOD_MCP_TOKEN=your_token_here
 
 The transport speaks MCP Streamable HTTP: it runs the `initialize` handshake,
 keeps the `Mcp-Session-Id`, reads JSON or event-stream replies and renews an
-expired session. In place of a static token it can refresh OAuth access tokens
-(the first refresh token comes from a one-time browser sign-in):
+expired session. In place of a static token, sign in once in your browser:
 
 ```bash
-set ROBINHOOD_MCP_OAUTH_TOKEN_URL=https://...
-set ROBINHOOD_MCP_CLIENT_ID=...
-set ROBINHOOD_MCP_REFRESH_TOKEN=...
-set ROBINHOOD_MCP_REFRESH_TOKEN_PATH=C:\secure
-h_refresh_token
+cd apps/api
+python -m trading_platform_api.mcp_login
 ```
+
+It finds Robinhood's OAuth server from the MCP endpoint, registers this app as a
+public client, opens Robinhood's sign-in page (you sign in there; the command
+never sees your password) and saves the refresh token, client id and token URL
+to `~/.quant-agent-trading-platform/robinhood_mcp.json`, outside the repository.
+The API and worker read that file when `TRADING_PLATFORM_BROKER_GATEWAY=robinhood_mcp`
+and no token is set, refresh access tokens from it and write rotated refresh
+tokens back. Afterwards it runs the tool check below. Use `--path` (or
+`ROBINHOOD_MCP_REFRESH_TOKEN_PATH`) to keep the file elsewhere and `--no-browser`
+to print the sign-in URL instead of opening it. The settings
+`ROBINHOOD_MCP_OAUTH_TOKEN_URL`, `ROBINHOOD_MCP_CLIENT_ID` and
+`ROBINHOOD_MCP_REFRESH_TOKEN` still override the file.
 
 Before trusting the adapter with orders, check that the server offers every
 tool it calls (this lists tools and calls none):

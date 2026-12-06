@@ -159,6 +159,10 @@ class MCPTransportError(RuntimeError):
     pass
 
 
+class MCPAuthError(MCPTransportError):
+    """The server answered 401: no credentials, or ones it no longer accepts."""
+
+
 class _SessionExpired(Exception):
     pass
 
@@ -295,6 +299,11 @@ class HTTPMCPTransport:
             response = self._client().post(self.endpoint, content=body, headers=self._headers())
         if response.status_code == 404 and self.session_id and message.get("method") != "initialize":
             raise _SessionExpired()
+        if response.status_code == 401:
+            hint = ("no access token is configured" if self._static_token is None and self.token_provider is None
+                    else "the server refused the access token")
+            raise MCPAuthError(f"MCP server needs authorization ({hint}). Sign in once with "
+                               "python -m trading_platform_api.mcp_login")
         if response.status_code >= 400:
             raise MCPTransportError(f"MCP HTTP {response.status_code} for {message.get('method')}")
         session_id = response.headers.get("mcp-session-id")
