@@ -1,0 +1,3 @@
+[submodule ".external/AI-Trader"]
+	path = .external/AI-Trader
+	url = https://github.com/HKUDS/AI-Trader.git
