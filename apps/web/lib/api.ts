@@ -98,7 +98,7 @@ export type AuditEvent = {
 };
 
 export type DashboardSummary = {
-  account: AccountState;
+  account: AccountState | null;
   agent_count: number;
   pending_task_count: number;
   running_task_count: number;
@@ -227,6 +227,53 @@ export type StrategyParameterChange = {
   approved_snapshot_id?: string | null;
 };
 
+export type ResearchRun = {
+  id: string;
+  symbol: string;
+  trade_date: string;
+  status: "running" | "completed" | "failed";
+  agent_id?: string | null;
+  analysts: string[];
+  provider: string;
+  deep_model: string;
+  quick_model: string;
+  reports: Record<string, string>;
+  investment_debate: string;
+  investment_plan: string;
+  trader_plan: string;
+  trader_proposal?: Record<string, unknown> | null;
+  risk_debate: string;
+  final_decision: string;
+  rating?: string | null;
+  portfolio_decision?: Record<string, unknown> | null;
+  past_context: string;
+  error?: string | null;
+  created_at: string;
+  duration_seconds?: number | null;
+  proposal_id?: string | null;
+  bridge_outcome?: string | null;
+};
+
+export type DecisionOutcome = {
+  research_run_id: string;
+  symbol: string;
+  trade_date: string;
+  rating: string;
+  benchmark: string;
+  holding_days: number;
+  raw_return: number;
+  alpha_return: number;
+  resolution_date: string;
+  reflection: string;
+};
+
+export type BridgeResult = {
+  research_run_id: string;
+  proposal_id?: string | null;
+  action: string;
+  reason: string;
+};
+
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 
 async function getJson<T>(path: string): Promise<T> {
@@ -250,7 +297,7 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
 }
 
 export async function loadDashboardData() {
-  const [summary, agents, tasks, proposals, backtests, brokerOrders, audit, scores, observations, safety, dailyReports, parameterSnapshots, parameterChanges] = await Promise.all([
+  const [summary, agents, tasks, proposals, backtests, brokerOrders, audit, scores, observations, safety, dailyReports, parameterSnapshots, parameterChanges, researchRuns, outcomes] = await Promise.all([
     getJson<DashboardSummary>("/dashboard/summary"),
     getJson<{ agents: Agent[] }>("/agents"),
     getJson<{ tasks: AgentTask[] }>("/agents/tasks?limit=25"),
@@ -263,7 +310,9 @@ export async function loadDashboardData() {
     postJson<LiveSafetyReport>("/live/safety-check", {}),
     getJson<{ reports: DailyReviewReport[] }>("/reports/daily?limit=10"),
     getJson<{ snapshots: StrategyParameterSnapshot[] }>("/strategy-parameters/snapshots?limit=10"),
-    getJson<{ changes: StrategyParameterChange[] }>("/strategy-parameters/changes?limit=10")
+    getJson<{ changes: StrategyParameterChange[] }>("/strategy-parameters/changes?limit=10"),
+    getJson<{ runs: ResearchRun[] }>("/research/runs?limit=25"),
+    getJson<{ outcomes: DecisionOutcome[] }>("/research/outcomes?limit=25")
   ]);
 
   return {
@@ -279,7 +328,9 @@ export async function loadDashboardData() {
     safety,
     dailyReports: dailyReports.reports,
     parameterSnapshots: parameterSnapshots.snapshots,
-    parameterChanges: parameterChanges.changes
+    parameterChanges: parameterChanges.changes,
+    researchRuns: researchRuns.runs,
+    outcomes: outcomes.outcomes
   };
 }
 
@@ -329,6 +380,14 @@ export async function fetchBrokerQuotes(symbols: string[]) {
 
 export async function fetchBrokerTradability(symbols: string[]) {
   return postJson<{ tradability: EquityTradability[] }>("/broker/tradability", { symbols });
+}
+
+export async function queueAgentTask(agentId: string, kind: string, payload: Record<string, unknown>) {
+  return postJson<AgentTask>("/agents/tasks", { agent_id: agentId, kind, payload });
+}
+
+export async function proposeFromResearch(runId: string) {
+  return postJson<BridgeResult>(`/research/runs/${runId}/propose`, {});
 }
 
 export async function runLiveSafetyCheck() {

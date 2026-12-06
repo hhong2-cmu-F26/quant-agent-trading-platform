@@ -23,6 +23,7 @@ from .store import Repository
 
 if TYPE_CHECKING:
     from .research.bridge_service import ResearchBridgeService
+    from .research.pipeline import PipelineService
     from .research.service import ResearchService
 from .strategy import MomentumStrategy, MomentumStrategyConfig
 
@@ -351,6 +352,13 @@ class ResearchTaskHandlers:
         self.research = research
         self.bridge = bridge
 
+    def settle_decisions(self, task: AgentTask) -> dict[str, Any]:
+        if self.research.memory is None:
+            raise ValueError("decision memory is disabled")
+        settled = self.research.memory.settle_pending(task.payload.get("symbol"))
+        return {"settled": len(settled),
+                "outcomes": [o.model_dump(mode="json", exclude={"reflection"}) for o in settled]}
+
     def propose(self, task: AgentTask) -> dict[str, Any]:
         run_id = str(task.payload.get("research_run_id") or "").strip()
         if not run_id:
@@ -370,6 +378,21 @@ class ResearchTaskHandlers:
         )
         return {"research_run_id": run.id, "symbol": run.symbol, "trade_date": run.trade_date,
                 "rating": run.rating, "status": run.status.value}
+
+
+class PipelineTaskHandlers:
+    def __init__(self, pipeline: "PipelineService"):
+        self.pipeline = pipeline
+
+    def run_cycle(self, task: AgentTask) -> dict[str, Any]:
+        watchlist = task.payload.get("watchlist") or task.payload.get("symbols")
+        if not isinstance(watchlist, list):
+            raise ValueError("payload.watchlist must be a list of symbols")
+        analysts = task.payload.get("analysts")
+        return self.pipeline.run_cycle(
+            [str(s) for s in watchlist], agent_id=task.agent_id, trade_date=task.payload.get("trade_date"),
+            analysts=list(analysts) if analysts else None,
+        )
 
 
 class ParameterGovernanceTaskHandlers:
@@ -445,4 +468,9 @@ def build_default_worker(
     research_handlers = ResearchTaskHandlers(research, ResearchBridgeService(workflow))
     worker.register("research.analyze", research_handlers.analyze)
     worker.register("research.propose", research_handlers.propose)
+    worker.register("research.settle_decisions", research_handlers.settle_decisions)
+    from .research.pipeline import PipelineService
+
+    pipeline = PipelineService(workflow, research, market_data_handlers.ingestion, research_handlers.bridge)
+    worker.register("pipeline.run_cycle", PipelineTaskHandlers(pipeline).run_cycle)
     return worker

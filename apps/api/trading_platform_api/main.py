@@ -207,14 +207,6 @@ async def list_agents() -> dict:
     return {"agents": repository.list_agents()}
 
 
-@app.get("/agents/{agent_id}")
-async def get_agent(agent_id: str):
-    agent = repository.get_agent(agent_id)
-    if not agent:
-        raise HTTPException(status_code=404, detail="agent not found")
-    return agent
-
-
 @app.post("/agents/tasks", response_model=AgentTask)
 async def create_task(task: AgentTask) -> AgentTask:
     try:
@@ -257,6 +249,16 @@ async def heartbeat(agent_id: str) -> dict:
         raise bad_request(exc) from exc
 
 
+# Declared after the literal /agents/tasks and /agents/messages routes, which it would
+# otherwise capture as agent ids.
+@app.get("/agents/{agent_id}")
+async def get_agent(agent_id: str):
+    agent = repository.get_agent(agent_id)
+    if not agent:
+        raise HTTPException(status_code=404, detail="agent not found")
+    return agent
+
+
 @app.get("/agents/{agent_id}/tasks")
 async def list_agent_tasks(agent_id: str, status: str | None = None, limit: int = 50) -> dict:
     if not repository.get_agent(agent_id):
@@ -273,7 +275,9 @@ async def list_agent_messages(agent_id: str, unread_only: bool = False, limit: i
 
 @app.post("/worker/run-once")
 async def run_worker_once(limit: int = 10):
-    summary = task_worker.run_once(limit=limit)
+    # Handlers call asyncio.run() for broker I/O, which cannot run on the API's
+    # event loop; a worker thread gets its own.
+    summary = await asyncio.to_thread(task_worker.run_once, limit)
     return {
         "processed": summary.processed,
         "succeeded": summary.succeeded,
@@ -624,6 +628,11 @@ async def propose_from_research(run_id: str, request: ResearchProposeRequest | N
         )
     except ValueError as exc:
         raise bad_request(exc) from exc
+
+
+@app.get("/research/outcomes")
+async def list_decision_outcomes(symbol: str | None = None, limit: int = 100):
+    return {"outcomes": repository.list_decision_outcomes(symbol=symbol, limit=limit)}
 
 
 @app.get("/research/runs/{run_id}")

@@ -27,6 +27,8 @@ import {
   fetchBrokerQuotes,
   fetchBrokerTradability,
   generateDailyReview,
+  proposeFromResearch,
+  queueAgentTask,
   approveParameterChange,
   proposeParameterChange,
   rejectParameterChange,
@@ -45,12 +47,13 @@ import {
   type EquityTradability,
   type LiveSafetyReport,
   type PortfolioSyncResult,
+  type ResearchRun,
   type WorkerRunSummary
 } from "../lib/api";
 
 type DashboardData = Awaited<ReturnType<typeof loadDashboardData>>;
 
-const tabs = ["Operations", "Orders", "Research", "Audit"] as const;
+const tabs = ["Operations", "Orders", "AI Desk", "Research", "Audit"] as const;
 type Tab = (typeof tabs)[number];
 
 export default function DashboardPage() {
@@ -226,8 +229,8 @@ export default function DashboardPage() {
       </header>
 
       <section className="shell statusBand" aria-label="Platform status">
-        <Metric icon={<WalletCards />} label="Equity" value={money(summary?.account.equity)} detail={`Cash ${money(summary?.account.cash)}`} />
-        <Metric icon={<ShieldCheck />} label="Buying Power" value={money(summary?.account.buying_power)} detail={riskState} tone={riskState === "Constrained" ? "warn" : "ok"} />
+        <Metric icon={<WalletCards />} label="Equity" value={money(summary?.account?.equity)} detail={`Cash ${money(summary?.account?.cash)}`} />
+        <Metric icon={<ShieldCheck />} label="Buying Power" value={money(summary?.account?.buying_power)} detail={riskState} tone={riskState === "Constrained" ? "warn" : "ok"} />
         <Metric icon={<Bot />} label="Agents" value={summary?.agent_count ?? 0} detail={`${summary?.pending_task_count ?? 0} pending tasks`} />
         <Metric icon={<ListChecks />} label="Orders" value={summary?.proposal_count ?? 0} detail={`${summary?.open_position_count ?? 0} open positions`} />
         <Metric icon={<BarChart3 />} label="Backtests" value={summary?.backtest_count ?? 0} detail={`${data?.scores.length ?? 0} scored`} />
@@ -301,6 +304,7 @@ export default function DashboardPage() {
               submittingProposalId={submittingProposalId}
             />
           )}
+          {activeTab === "AI Desk" && <AiDesk data={data} onRefresh={refresh} onError={setError} />}
           {activeTab === "Research" && <Research data={data} onRefresh={refresh} onError={setError} />}
           {activeTab === "Audit" && <Audit data={data} />}
         </section>
@@ -846,6 +850,150 @@ function Research({ data, onRefresh, onError }: { data: DashboardData; onRefresh
   );
 }
 
+function AiDesk({ data, onRefresh, onError }: { data: DashboardData; onRefresh: () => Promise<void>; onError: (message: string | null) => void }) {
+  const [symbolsText, setSymbolsText] = useState("AAPL,MSFT");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const agent = data.agents[0];
+  const selected = data.researchRuns.find((run) => run.id === selectedId) ?? data.researchRuns[0];
+  const symbols = symbolsText.split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
+
+  async function act(label: string, action: () => Promise<unknown>) {
+    setBusy(label);
+    onError(null);
+    try {
+      await action();
+      await onRefresh();
+    } catch (exc) {
+      onError(exc instanceof Error ? exc.message : `Unable to ${label}`);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <div className="grid two">
+      <Panel title="Research Queue" icon={<Bot />}>
+        <p className="hint">
+          Agents research, debate and rate; the bridge sizes orders deterministically and every proposal still passes
+          risk, protection, broker and policy review. Cycles never submit orders.
+        </p>
+        <div className="inlineForm">
+          <input aria-label="Watchlist" value={symbolsText} onChange={(event) => setSymbolsText(event.target.value)} />
+        </div>
+        {!agent && <p className="hint">Register an agent first; queued tasks run as an agent.</p>}
+        <div className="inlineForm">
+          <button className="actionButton" type="button" disabled={!agent || !symbols.length || busy !== null}
+            onClick={() => act("queue research", () => Promise.all(symbols.map((symbol) =>
+              queueAgentTask(agent.id, "research.analyze", { symbol }))))}>
+            {busy === "queue research" ? "Queueing..." : "Queue research"}
+          </button>
+          <button className="actionButton" type="button" disabled={!agent || !symbols.length || busy !== null}
+            onClick={() => act("queue cycle", () => queueAgentTask(agent.id, "pipeline.run_cycle", { watchlist: symbols }))}>
+            {busy === "queue cycle" ? "Queueing..." : "Queue full cycle"}
+          </button>
+          <button className="actionButton secondary" type="button" disabled={!agent || busy !== null}
+            onClick={() => act("settle", () => queueAgentTask(agent.id, "research.settle_decisions", {}))}>
+            Settle decisions
+          </button>
+        </div>
+      </Panel>
+      <Panel title="Research Runs" icon={<Search />}>
+        <table>
+          <thead>
+            <tr>
+              <th>Symbol</th>
+              <th>Date</th>
+              <th>Status</th>
+              <th>Rating</th>
+              <th>Bridge</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.researchRuns.map((run) => (
+              <tr key={run.id} className={run.id === selected?.id ? "selected" : ""} onClick={() => setSelectedId(run.id)}>
+                <td>{run.symbol}</td>
+                <td>{run.trade_date}</td>
+                <td><Badge value={run.status} /></td>
+                <td>{run.rating ?? "-"}</td>
+                <td>{run.proposal_id ? shortId(run.proposal_id) : run.bridge_outcome ?? "-"}</td>
+                <td>
+                  {run.status === "completed" && !run.proposal_id && !run.bridge_outcome && (
+                    <button className="actionButton secondary" type="button" disabled={busy !== null} onClick={(event) => {
+                      event.stopPropagation();
+                      act("propose", () => proposeFromResearch(run.id));
+                    }}>Propose</button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Panel>
+      {selected && <ResearchDetail run={selected} />}
+      <Panel title="Decision Outcomes" icon={<LineChart />}>
+        <table>
+          <thead>
+            <tr>
+              <th>Symbol</th>
+              <th>Date</th>
+              <th>Rating</th>
+              <th>Return</th>
+              <th>Alpha</th>
+              <th>Lesson</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.outcomes.map((outcome) => (
+              <tr key={outcome.research_run_id}>
+                <td>{outcome.symbol}</td>
+                <td>{outcome.trade_date}</td>
+                <td>{outcome.rating}</td>
+                <td>{(outcome.raw_return * 100).toFixed(1)}%</td>
+                <td>{(outcome.alpha_return * 100).toFixed(1)}% vs {outcome.benchmark}</td>
+                <td>{outcome.reflection}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Panel>
+    </div>
+  );
+}
+
+function ResearchDetail({ run }: { run: ResearchRun }) {
+  const decision = run.portfolio_decision ?? {};
+  const sections: [string, string][] = [
+    ["Portfolio manager decision", run.final_decision],
+    ["Trader proposal", run.trader_plan],
+    ["Research plan", run.investment_plan],
+    ...Object.entries(run.reports).map(([key, text]) => [key.replaceAll("_", " "), text] as [string, string]),
+    ["Bull / bear debate", run.investment_debate],
+    ["Risk debate", run.risk_debate],
+    ["Lessons given to the run", run.past_context]
+  ];
+  return (
+    <Panel title={`Decision: ${run.symbol} ${run.trade_date}`} icon={<FileText />}>
+      <p>
+        <strong>{run.rating ?? "No rating"}</strong>
+        {typeof decision.executive_summary === "string" ? ` - ${decision.executive_summary}` : ""}
+      </p>
+      <p className="hint">
+        {run.provider === "scripted" ? "Scripted model (no live LLM)" : `${run.provider}: ${run.deep_model} / ${run.quick_model}`}
+        {run.duration_seconds != null ? ` | ${run.duration_seconds.toFixed(1)}s` : ""}
+        {run.error ? ` | error: ${run.error}` : ""}
+      </p>
+      {sections.filter(([, text]) => text).map(([title, text]) => (
+        <details key={title}>
+          <summary>{title}</summary>
+          <pre className="prose">{text}</pre>
+        </details>
+      ))}
+    </Panel>
+  );
+}
+
 function Audit({ data }: { data: DashboardData }) {
   return (
     <Panel title="Audit Log" icon={<Activity />}>
@@ -899,6 +1047,7 @@ function Badge({ value }: { value: string }) {
 
 function riskLabel(summary?: DashboardSummary) {
   if (!summary) return "Unknown";
+  if (!summary.account) return "Not synced";
   if (summary.account.buying_power <= 0) return "Constrained";
   if (summary.running_task_count > 5) return "Busy";
   return "Ready";

@@ -10,6 +10,7 @@ from .broker_factory import build_broker_gateway_from_env
 from .execution_policy import ExecutionPolicy, ExecutionPolicyConfig
 from .orders import OrderWorkflow
 from .risk import PortfolioRiskEngine
+from .scheduler import Scheduler
 from .sqlite_store import SQLiteStore
 from .store import Repository
 from .worker import AgentTaskWorker, TaskRunSummary, build_default_worker
@@ -21,6 +22,7 @@ class WorkerServiceConfig:
     batch_size: int = 10
     max_iterations: int | None = None
     idle_sleep: bool = True
+    schedule: bool = False
 
 
 @dataclass
@@ -35,9 +37,12 @@ class WorkerServiceStats:
 class WorkerService:
     """Polls durable agent tasks with a reusable worker instance."""
 
-    def __init__(self, worker: AgentTaskWorker, config: WorkerServiceConfig | None = None):
+    def __init__(self, worker: AgentTaskWorker, config: WorkerServiceConfig | None = None,
+                 scheduler: Scheduler | None = None):
         self.worker = worker
         self.config = config or WorkerServiceConfig()
+        self.scheduler = scheduler if scheduler is not None else (
+            Scheduler(worker.store) if self.config.schedule else None)
         self.stop_requested = False
 
     def stop(self) -> None:
@@ -46,6 +51,8 @@ class WorkerService:
     def run(self) -> WorkerServiceStats:
         stats = WorkerServiceStats()
         while not self.stop_requested:
+            if self.scheduler is not None:
+                self.scheduler.tick()
             summary = self.worker.run_once(limit=self.config.batch_size)
             stats.iterations += 1
             stats.processed += summary.processed
@@ -85,6 +92,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--batch-size", type=int, default=10)
     parser.add_argument("--poll-interval", type=float, default=2.0)
     parser.add_argument("--max-iterations", type=int, default=None)
+    parser.add_argument("--schedule", action="store_true",
+                        help="queue the pre-open cycle and post-close jobs (TRADING_PLATFORM_WATCHLIST)")
     args = parser.parse_args(argv)
 
     service = build_service_from_env(
@@ -92,6 +101,7 @@ def main(argv: list[str] | None = None) -> int:
             batch_size=args.batch_size,
             poll_interval_seconds=args.poll_interval,
             max_iterations=args.max_iterations,
+            schedule=args.schedule or os.getenv("TRADING_PLATFORM_SCHEDULE_ENABLED", "").lower() in ("1", "true"),
         )
     )
     stats = service.run()

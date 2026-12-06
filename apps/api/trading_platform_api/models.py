@@ -349,3 +349,20 @@ class ResearchRun(BaseModel):
     duration_seconds: float | None = None
     proposal_id: str | None = None
     bridge_outcome: str | None = None
+
+
+class DecisionOutcome(BaseModel):
+    """A research decision scored once its holding window has traded."""
+
+    research_run_id: str
+    symbol: str
+    trade_date: str
+    rating: str
+    benchmark: str
+    holding_days: int
+    raw_return: float
+    benchmark_return: float
+    alpha_return: float
+    resolution_date: str
+    reflection: str = ""
+    settled_at: datetime = Field(default_factory=utc_now)
