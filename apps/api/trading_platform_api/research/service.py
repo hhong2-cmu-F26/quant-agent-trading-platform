@@ -68,7 +68,8 @@ class ResearchService:
                 "1", "true", "yes", "on"}:
             checkpoint_dir = cache_dir()
         self.checkpoint_dir = Path(checkpoint_dir) if checkpoint_dir else None
-        self.memory = DecisionMemory(store, self.market_tools, lambda: Reflector(self.llms.quick)) if use_memory else None
+        self.memory = DecisionMemory(store, self.market_tools, lambda: Reflector(self.llms.quick),
+                                     guard_factory=self._run_guard) if use_memory else None
 
     @property
     def llms(self) -> LLMPair:
@@ -93,32 +94,24 @@ class ResearchService:
         datetime.strptime(trade_date, "%Y-%m-%d")  # validate
         if portfolio_context is None:
             portfolio_context = render_portfolio_context(self.store, symbol) if trade_date == today else ""
-        if past_context is None:
-            past_context = ""
-            if self.memory is not None:
-                # Settle this symbol's earlier decisions on the way in, then recall
-                # only lessons whose outcome was known by the trade date.
-                self.memory.settle_pending(symbol)
-                past_context = self.memory.past_context(symbol, as_of=trade_date)
         config = self.graph_config
         if analysts:
             config = ResearchGraphConfig(**{**config.__dict__, "analysts": tuple(analysts)})
 
-        spent = tokens_spent_today(self.store) if self.settings.daily_token_budget is not None else 0
-        if self.settings.daily_token_budget is not None and spent >= self.settings.daily_token_budget:
+        guard = self._run_guard()
+        spent = guard.spent_before
+        if guard.daily_token_budget is not None and spent >= guard.daily_token_budget:
             self.store.audit("research_budget_exhausted", symbol=symbol, trade_date=trade_date,
                              tokens_spent_today=spent, daily_token_budget=self.settings.daily_token_budget)
             raise BudgetExceeded(f"daily LLM token budget of {self.settings.daily_token_budget} is spent "
                                  f"({spent} tokens used today)")
-        guard = RunGuard(self.settings.max_run_seconds, self.settings.daily_token_budget, spent_before=spent)
-
         identity = resolve_instrument_identity(symbol, self.profile_lookup)
         run = ResearchRun(
             symbol=symbol, trade_date=trade_date, agent_id=agent_id, analysts=list(config.analysts),
             provider=self.settings.provider, deep_model=self.settings.deep_model,
             quick_model=self.settings.quick_model,
             instrument_context=build_instrument_context(symbol, "stock", identity, trade_date),
-            portfolio_context=portfolio_context, past_context=past_context,
+            portfolio_context=portfolio_context, past_context=past_context or "",
         )
         self.store.save_research_run(run)
         self.store.audit("research_run_started", research_run_id=run.id, symbol=symbol, trade_date=trade_date,
@@ -126,8 +119,12 @@ class ResearchService:
 
         started = time.monotonic()
         try:
+            if past_context is None and self.memory is not None:
+                self.memory.settle_pending(symbol, guard=guard)
+                guard.check()
+                run.past_context = self.memory.past_context(symbol, as_of=trade_date)
             state = initial_state(symbol, trade_date, instrument_context=run.instrument_context,
-                                  portfolio_context=portfolio_context, past_context=past_context)
+                                  portfolio_context=portfolio_context, past_context=run.past_context)
             invoke_config: dict[str, Any] = {"recursion_limit": config.recursion_limit, "callbacks": [guard]}
             if self.checkpoint_dir is None:
                 final = build_research_graph(self.llms, self.tools(), config).invoke(state, invoke_config)
@@ -154,6 +151,11 @@ class ResearchService:
                          rating=run.rating, duration_seconds=run.duration_seconds,
                          total_tokens=guard.total_tokens, call_count=len(guard.calls))
         return run
+
+    def _run_guard(self) -> RunGuard:
+        budget = self.settings.daily_token_budget
+        spent = tokens_spent_today(self.store) if budget is not None else 0
+        return RunGuard(self.settings.max_run_seconds, budget, spent_before=spent)
 
     def _invoke_resumable(self, run: ResearchRun, config: ResearchGraphConfig, state: dict[str, Any],
                           invoke_config: dict[str, Any]) -> dict[str, Any]:

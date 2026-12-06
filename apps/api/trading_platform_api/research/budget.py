@@ -18,6 +18,9 @@ from langchain_core.callbacks import BaseCallbackHandler
 from ..store import Repository
 
 
+REFLECTION_USAGE_EVENT = "research_reflection_usage"
+
+
 class BudgetExceeded(RuntimeError):
     pass
 
@@ -27,12 +30,15 @@ def _digest(text: str) -> str:
 
 
 def tokens_spent_today(store: Repository, today: str | None = None) -> int:
-    """Tokens recorded on research runs created on ``today`` (UTC date)."""
+    """Tokens recorded on research runs and standalone settlements for a UTC date."""
     today = today or datetime.now(UTC).strftime("%Y-%m-%d")
     total = 0
     for run in store.list_research_runs(limit=10_000):
         if run.created_at.strftime("%Y-%m-%d") == today:
             total += int((run.usage or {}).get("total_tokens", 0))
+    for event in store.list_audit_events():
+        if event["event_type"] == REFLECTION_USAGE_EVENT and event["payload"]["budget_date"] == today:
+            total += event["payload"]["total_tokens"]
     return total
 
 
