@@ -65,6 +65,8 @@ def test_trades_are_attributed_to_the_strategy_that_made_the_position():
         "unattributed": {"realized_gain": -1.0, "trade_count": 1, "win_rate": 0.0},
     }
     assert latest_realized(store)["by_strategy"]["llm_multi_agent_v1"]["realized_gain"] == 12.5
+    assert len(result["trades"]) == 4  # the trade without a gain is not stored
+    assert {t["strategy_id"] for t in result["trades"]} == {"llm_multi_agent_v1", "long_momentum_v1", "unattributed"}
 
     record = BacktestRecord(strategy_id="long_momentum_v1", symbol="NVDA",
                             metrics={"return_pct": 4, "max_drawdown_pct": 1, "trade_count": 3})

@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import os
 from collections import Counter
 from datetime import date
 from typing import Any
 
+from .broker_results import realized_on
 from .models import BrokerOrderStatus, DailyReviewReport, ObservationStatus
 from .research.bridge import STRATEGY_ID as RESEARCH_STRATEGY_ID
+from .research.budget import tokens_spent_today
 from .store import Repository
 
 
@@ -32,8 +35,9 @@ class DailyReviewService:
         filled_orders = [order for order in broker_orders if order.status == BrokerOrderStatus.FILLED]
         open_observations = [record for record in observations if record.status == ObservationStatus.OBSERVING]
 
+        report_day = report_date or date.today()
         report = DailyReviewReport(
-            report_date=report_date or date.today(),
+            report_date=report_day,
             account_summary={
                 "buying_power": account.buying_power if account else None,
                 "cash": account.cash if account else None,
@@ -51,8 +55,8 @@ class DailyReviewService:
                     sum(order.submitted_quantity * (order.average_fill_price or 0.0) for order in broker_orders),
                     2,
                 ),
-                "realized_pnl": None,
-                "costs": None,
+                "realized_pnl": realized_on(self.store, report_day),
+                "costs": self._costs(report_day),
             },
             risk_summary={
                 "pending_task_count": len(pending_tasks),
@@ -85,6 +89,24 @@ class DailyReviewService:
 
     def get(self, report_id: str) -> DailyReviewReport | None:
         return self.store.get_daily_report(report_id)
+
+    def _costs(self, day: date) -> dict[str, Any]:
+        """The day's LLM spend: tokens from research runs and settlements, priced if a rate is set.
+
+        ``TRADING_PLATFORM_LLM_USD_PER_MILLION_TOKENS`` is a blended rate; without it the
+        cost stays None. Equity orders at the broker are commission-free, so no fees.
+        """
+        day_iso = day.isoformat()
+        tokens = tokens_spent_today(self.store, day_iso)
+        runs = [run for run in self.store.list_research_runs(limit=10_000)
+                if run.created_at.strftime("%Y-%m-%d") == day_iso]
+        rate = os.getenv("TRADING_PLATFORM_LLM_USD_PER_MILLION_TOKENS", "").strip()
+        return {
+            "llm_tokens": tokens,
+            "research_runs": len(runs),
+            "llm_cost_usd": round(tokens / 1_000_000 * float(rate), 4) if rate else None,
+            "broker_fees": 0.0,
+        }
 
     def _failed_tasks(self, limit: int) -> list[Any]:
         return self.store.list_tasks(status="failed", limit=limit)

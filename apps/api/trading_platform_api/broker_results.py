@@ -79,11 +79,16 @@ class RealizedResultsService:
         proposals = self.store.list_proposals(limit=10_000)
         by_strategy: dict[str, dict[str, float]] = defaultdict(lambda: {"realized_gain": 0.0, "trade_count": 0,
                                                                          "wins": 0})
+        recorded_trades = []
         for trade in trades or []:
             gain = realized_gain(trade)
             if gain is None:
                 continue
-            bucket = by_strategy[self.attribute(trade, proposals)]
+            strategy = self.attribute(trade, proposals)
+            when = _when(trade)
+            recorded_trades.append({"symbol": str(trade.get("symbol") or "").upper(), "strategy_id": strategy,
+                                    "date": when.date().isoformat() if when else None, "realized_gain": gain})
+            bucket = by_strategy[strategy]
             bucket["realized_gain"] += gain
             bucket["trade_count"] += 1
             bucket["wins"] += gain > 0
@@ -96,12 +101,30 @@ class RealizedResultsService:
             "supported": True, "start": start.isoformat(), "end": end.isoformat(), "trade_span": span,
             "window": None if window is None else {k: window[k] for k in ("total", "rate_pct", "trade_count")},
             "by_strategy": strategies,
+            "trades": recorded_trades,
         }
         self.store.audit(EVENT, **result)
         return result
 
     def latest(self) -> dict[str, Any] | None:
         return latest_realized(self.store)
+
+
+def realized_on(store: Repository, day: date) -> dict[str, Any] | None:
+    """Realized gain of the closed trades dated ``day`` in the last recorded results.
+
+    None when no results are recorded, or the recorded trade window doesn't reach ``day``.
+    """
+    latest = latest_realized(store)
+    if not latest or not latest.get("supported"):
+        return None
+    day_iso = day.isoformat()
+    trades = [t for t in latest.get("trades") or [] if t.get("date") == day_iso]
+    if not trades and not (latest.get("start", "") <= day_iso <= latest.get("end", "")):
+        return None
+    return {"realized_gain": round(sum(float(t["realized_gain"]) for t in trades), 2),
+            "trade_count": len(trades), "wins": sum(1 for t in trades if float(t["realized_gain"]) > 0),
+            "source": "broker", "recorded_end": latest.get("end")}
 
 
 def latest_realized(store: Repository) -> dict[str, Any] | None:

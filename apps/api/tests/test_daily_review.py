@@ -77,3 +77,41 @@ def test_daily_review_flags_missing_account_and_failed_tasks():
 
     assert "account state has not been synced" in report.anomalies
     assert "failed worker tasks require review" in report.anomalies
+
+
+def test_daily_review_reports_the_days_realized_gain_and_llm_costs(monkeypatch):
+    from datetime import UTC, datetime
+
+    from trading_platform_api.models import ResearchRun
+
+    store = InMemoryStore()
+    store.audit("realized_results_recorded", supported=True, start="2026-07-01", end="2026-07-06",
+                trade_span="3month", window=None, by_strategy={},
+                trades=[{"symbol": "AAPL", "strategy_id": "s1", "date": "2026-07-06", "realized_gain": 12.5},
+                        {"symbol": "MSFT", "strategy_id": "s1", "date": "2026-07-06", "realized_gain": -2.5},
+                        {"symbol": "NVDA", "strategy_id": "s2", "date": "2026-07-02", "realized_gain": 40.0}])
+    store.save_research_run(ResearchRun(symbol="AAPL", trade_date="2026-07-06",
+                                        created_at=datetime(2026, 7, 6, 13, tzinfo=UTC),
+                                        usage={"total_tokens": 250_000}))
+    store.save_research_run(ResearchRun(symbol="AAPL", trade_date="2026-07-02",
+                                        created_at=datetime(2026, 7, 2, 13, tzinfo=UTC),
+                                        usage={"total_tokens": 999}))
+    monkeypatch.setenv("TRADING_PLATFORM_LLM_USD_PER_MILLION_TOKENS", "8")
+
+    report = DailyReviewService(store).generate(report_date=date(2026, 7, 6))
+
+    assert report.trade_summary["realized_pnl"]["realized_gain"] == 10.0
+    assert report.trade_summary["realized_pnl"]["trade_count"] == 2
+    assert report.trade_summary["costs"] == {"llm_tokens": 250_000, "research_runs": 1, "llm_cost_usd": 2.0,
+                                             "broker_fees": 0.0}
+
+
+def test_daily_review_leaves_realized_gain_empty_outside_the_recorded_window(monkeypatch):
+    monkeypatch.delenv("TRADING_PLATFORM_LLM_USD_PER_MILLION_TOKENS", raising=False)
+    store = InMemoryStore()
+    assert DailyReviewService(store).generate(report_date=date(2026, 7, 6)).trade_summary["realized_pnl"] is None
+    store.audit("realized_results_recorded", supported=True, start="2026-06-01", end="2026-06-30",
+                trade_span="3month", window=None, by_strategy={}, trades=[])
+    report = DailyReviewService(store).generate(report_date=date(2026, 7, 6))
+    assert report.trade_summary["realized_pnl"] is None
+    assert report.trade_summary["costs"]["llm_cost_usd"] is None
