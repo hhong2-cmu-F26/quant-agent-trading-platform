@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from .market_data import PriceBar
 from .store import bars_as_of
-from .models import AccountState, Agent, AgentMessage, AgentTask, BacktestRecord, BrokerOrderSnapshot, DailyReviewReport, ObservationRecord, OrderProposal, PortfolioPosition, StrategyParameterChange, StrategyParameterSnapshot, utc_now
+from .models import AccountState, Agent, AgentMessage, AgentTask, BacktestRecord, BrokerOrderSnapshot, DailyReviewReport, ObservationRecord, OrderProposal, PortfolioPosition, StrategyParameterChange, StrategyParameterSnapshot, ResearchRun, utc_now
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
 
@@ -255,6 +255,19 @@ class SQLiteStore:
         if status is not None:
             changes = [change for change in changes if change.status == status]
         return sorted(changes, key=lambda change: change.created_at, reverse=True)[:limit]
+
+    def save_research_run(self, run: ResearchRun) -> ResearchRun:
+        self._put("research_run", run.id, run)
+        return run
+
+    def get_research_run(self, run_id: str) -> ResearchRun | None:
+        return self._get("research_run", run_id, ResearchRun)
+
+    def list_research_runs(self, symbol: str | None = None, limit: int = 50) -> list[ResearchRun]:
+        runs = self._list("research_run", ResearchRun)
+        if symbol is not None:
+            runs = [run for run in runs if run.symbol == symbol.strip().upper()]
+        return sorted(runs, key=lambda run: run.created_at, reverse=True)[:limit]
 
     def audit(self, event_type: str, **payload) -> None:
         with self._connect() as conn:

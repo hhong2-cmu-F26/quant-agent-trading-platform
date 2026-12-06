@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from typing import Protocol
 
 from .market_data import PriceBar
-from .models import AccountState, Agent, AgentMessage, AgentTask, BacktestRecord, BrokerOrderSnapshot, DailyReviewReport, ObservationRecord, OrderProposal, PortfolioPosition, StrategyParameterChange, StrategyParameterSnapshot
+from .models import AccountState, Agent, AgentMessage, AgentTask, BacktestRecord, BrokerOrderSnapshot, DailyReviewReport, ObservationRecord, OrderProposal, PortfolioPosition, StrategyParameterChange, StrategyParameterSnapshot, ResearchRun
 
 
 def _aware(value: datetime) -> datetime:
@@ -68,6 +68,9 @@ class Repository(Protocol):
     def save_parameter_change(self, change: StrategyParameterChange) -> StrategyParameterChange: ...
     def get_parameter_change(self, change_id: str) -> StrategyParameterChange | None: ...
     def list_parameter_changes(self, strategy_id: str | None = None, status: str | None = None, limit: int = 50) -> list[StrategyParameterChange]: ...
+    def save_research_run(self, run: ResearchRun) -> ResearchRun: ...
+    def get_research_run(self, run_id: str) -> ResearchRun | None: ...
+    def list_research_runs(self, symbol: str | None = None, limit: int = 50) -> list[ResearchRun]: ...
     def audit(self, event_type: str, **payload) -> None: ...
     def list_audit_events(self) -> list[dict]: ...
 
@@ -87,6 +90,7 @@ class InMemoryStore:
     daily_reports: dict[str, DailyReviewReport] = field(default_factory=dict)
     parameter_snapshots: dict[str, StrategyParameterSnapshot] = field(default_factory=dict)
     parameter_changes: dict[str, StrategyParameterChange] = field(default_factory=dict)
+    research_runs: dict[str, ResearchRun] = field(default_factory=dict)
     audit_events: list[dict] = field(default_factory=list)
 
     def add_agent(self, agent: Agent) -> Agent:
@@ -272,6 +276,19 @@ class InMemoryStore:
         if status is not None:
             changes = [change for change in changes if change.status == status]
         return sorted(changes, key=lambda change: change.created_at, reverse=True)[:limit]
+
+    def save_research_run(self, run: ResearchRun) -> ResearchRun:
+        self.research_runs[run.id] = run
+        return run
+
+    def get_research_run(self, run_id: str) -> ResearchRun | None:
+        return self.research_runs.get(run_id)
+
+    def list_research_runs(self, symbol: str | None = None, limit: int = 50) -> list[ResearchRun]:
+        runs = list(self.research_runs.values())
+        if symbol is not None:
+            runs = [run for run in runs if run.symbol == symbol.strip().upper()]
+        return sorted(runs, key=lambda run: run.created_at, reverse=True)[:limit]
 
     def audit(self, event_type: str, **payload) -> None:
         self.audit_events.append(
