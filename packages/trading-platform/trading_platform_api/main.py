@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import os
 from datetime import datetime
+from typing import Any
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -861,6 +862,138 @@ async def get_research_run(run_id: str):
     if not run:
         raise HTTPException(status_code=404, detail="research run not found")
     return run
+
+
+class GoldenMineRequest(BaseModel):
+    threshold: float = 0.02
+    per_selection: int = 10
+
+
+class GoldenReviewRequest(BaseModel):
+    reviewed_by: str | None = None
+    note: str = ""
+
+
+class EvalRequest(BaseModel):
+    parameters: dict[str, Any] | None = None
+    change_id: str | None = None
+    label: str = ""
+
+
+@app.post("/research/golden/mine")
+async def mine_golden(request: GoldenMineRequest | None = None):
+    from .research.golden import mine_golden_cases
+
+    request = request or GoldenMineRequest()
+    try:
+        return mine_golden_cases(
+            repository,
+            threshold=request.threshold,
+            per_selection=request.per_selection,
+        )
+    except ValueError as exc:
+        raise bad_request(exc) from exc
+
+
+@app.get("/research/golden")
+async def list_golden_cases(status: str | None = None, limit: int = 500):
+    from .research.golden import case_for_display
+
+    cases = repository.list_golden_cases(status=status, limit=limit)
+    return {"cases": [case_for_display(c) for c in cases]}
+
+
+@app.get("/research/golden/{case_id}")
+async def get_golden_case(case_id: str):
+    case = repository.get_golden_case(case_id)
+    if not case:
+        raise HTTPException(status_code=404, detail="golden case not found")
+    return case
+
+
+@app.post("/research/golden/{case_id}/approve")
+async def approve_golden_case(case_id: str, request: GoldenReviewRequest | None = None):
+    return _review_golden(case_id, True, request)
+
+
+@app.post("/research/golden/{case_id}/reject")
+async def reject_golden_case(case_id: str, request: GoldenReviewRequest | None = None):
+    return _review_golden(case_id, False, request)
+
+
+def _review_golden(case_id: str, approve: bool, request: GoldenReviewRequest | None):
+    from .research.golden import case_for_display, review_case
+
+    request = request or GoldenReviewRequest()
+    try:
+        case = review_case(
+            repository,
+            case_id,
+            approve,
+            reviewed_by=request.reviewed_by,
+            note=request.note,
+        )
+    except ValueError as exc:
+        raise bad_request(exc) from exc
+    return case_for_display(case)
+
+
+@app.post("/research/evals")
+async def run_eval(request: EvalRequest):
+    """Replay the golden set synchronously (minutes with a live model); prefer the
+    research.eval worker task."""
+    from .research.golden_eval import run_golden_eval
+
+    try:
+        return await asyncio.to_thread(
+            run_golden_eval,
+            research_service,
+            parameters=request.parameters,
+            change_id=request.change_id,
+            label=request.label,
+        )
+    except ValueError as exc:
+        raise bad_request(exc) from exc
+
+
+@app.get("/research/evals")
+async def list_evals(limit: int = 50):
+    """Eval runs without their per-case rows; fetch one eval for those."""
+    return {
+        "evals": [
+            run.model_dump(mode="json", exclude={"cases"})
+            for run in repository.list_eval_runs(limit=limit)
+        ]
+    }
+
+
+@app.get("/research/evals/compare")
+async def compare_evals_route(base: str, candidate: str):
+    from .research.golden_eval import compare_evals
+
+    left, right = repository.get_eval_run(base), repository.get_eval_run(candidate)
+    if not left or not right:
+        raise HTTPException(status_code=404, detail="eval run not found")
+    return compare_evals(left, right)
+
+
+@app.get("/research/evals/{eval_id}")
+async def get_eval(eval_id: str):
+    record = repository.get_eval_run(eval_id)
+    if not record:
+        raise HTTPException(status_code=404, detail="eval run not found")
+    return record
+
+
+@app.get("/strategy-parameters/changes/{change_id}/eval")
+async def parameter_change_eval(change_id: str):
+    """The change's golden-set eval next to the active snapshot's."""
+    from .research.golden_eval import approval_view
+
+    change = repository.get_parameter_change(change_id)
+    if not change:
+        raise HTTPException(status_code=404, detail="parameter change not found")
+    return approval_view(repository, change)
 
 
 @app.get("/market-data/bars/{symbol}")

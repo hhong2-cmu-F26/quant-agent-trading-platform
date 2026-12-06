@@ -549,6 +549,35 @@ class ResearchTaskHandlers:
         )
         return backtest_summary(record)
 
+    def mine_golden_cases(self, task: AgentTask) -> dict[str, Any]:
+        from .research.golden import (
+            DEFAULT_PER_SELECTION,
+            DEFAULT_THRESHOLD,
+            mine_golden_cases,
+        )
+
+        payload = task.payload
+        return mine_golden_cases(
+            self.research.store,
+            threshold=float(payload.get("threshold", DEFAULT_THRESHOLD)),
+            per_selection=int(payload.get("per_selection", DEFAULT_PER_SELECTION)),
+        )
+
+    def eval(self, task: AgentTask) -> dict[str, Any]:
+        from .research.golden_eval import eval_summary, run_golden_eval
+
+        payload = task.payload
+        parameters = payload.get("parameters")
+        if parameters is not None and not isinstance(parameters, dict):
+            raise ValueError("payload.parameters must be an object")
+        record = run_golden_eval(
+            self.research,
+            parameters=parameters,
+            change_id=str(payload.get("change_id") or "").strip() or None,
+            label=str(payload.get("label") or ""),
+        )
+        return {**eval_summary(record), "metrics": record.metrics}
+
     def propose(self, task: AgentTask) -> dict[str, Any]:
         run_id = str(task.payload.get("research_run_id") or "").strip()
         if not run_id:
@@ -689,6 +718,8 @@ def build_default_worker(
     worker.register("research.propose", research_handlers.propose)
     worker.register("research.settle_decisions", research_handlers.settle_decisions)
     worker.register("research.backtest", research_handlers.backtest)
+    worker.register("research.mine_golden_cases", research_handlers.mine_golden_cases)
+    worker.register("research.eval", research_handlers.eval)
     from .research.pipeline import PipelineService
 
     pipeline = PipelineService(
