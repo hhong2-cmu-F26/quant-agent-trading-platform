@@ -804,7 +804,21 @@ async def run_research(request: ResearchRequest):
 
 @app.get("/research/runs")
 async def list_research_runs(symbol: str | None = None, limit: int = 50):
-    return {"runs": repository.list_research_runs(symbol=symbol, limit=limit)}
+    """Runs without their evidence text (it can be large); fetch one run for the full text."""
+    runs = repository.list_research_runs(symbol=symbol, limit=limit)
+    return {
+        "runs": [
+            run.model_copy(
+                update={
+                    "evidence": [
+                        {key: item.get(key) for key in ("id", "tool", "args")}
+                        for item in run.evidence
+                    ]
+                }
+            )
+            for run in runs
+        ]
+    }
 
 
 class ResearchProposeRequest(BaseModel):

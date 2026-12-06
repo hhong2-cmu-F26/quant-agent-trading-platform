@@ -35,7 +35,9 @@ BRIDGE_KEYS = {
     "default_max_loss_pct": (0.5, 50.0),
     "max_stop_distance_pct": (0.5, 50.0),
 }
-ALLOWED_KEYS = {*MODEL_KEYS, "analysts", *ROUND_KEYS, *BRIDGE_KEYS}
+# Evidence gate (research/evidence.py): the share of claims that must cite valid evidence.
+GATE_KEYS = {"evidence_min_cited_share": (0.0, 1.0)}
+ALLOWED_KEYS = {*MODEL_KEYS, "analysts", *ROUND_KEYS, *BRIDGE_KEYS, *GATE_KEYS}
 
 
 def is_research_strategy(strategy_id: str) -> bool:
@@ -76,7 +78,7 @@ def validate_research_parameters(parameters: dict[str, Any]) -> dict[str, Any]:
             if not low <= value <= high:
                 raise ValueError(f"{key} must be between {low} and {high}")
             cleaned[key] = value
-    for key, (low, high) in BRIDGE_KEYS.items():
+    for key, (low, high) in {**BRIDGE_KEYS, **GATE_KEYS}.items():
         if key in parameters:
             value = float(parameters[key])
             if not low <= value <= high:

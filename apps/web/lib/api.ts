@@ -315,6 +315,34 @@ export type ResearchRun = {
   duration_seconds?: number | null;
   proposal_id?: string | null;
   bridge_outcome?: string | null;
+  evidence?: EvidenceItem[];
+  evidence_gate?: EvidenceGate | null;
+};
+
+export type EvidenceItem = {
+  id: string;
+  tool: string;
+  args: Record<string, unknown>;
+  text?: string;
+};
+
+export type CheckedClaim = {
+  text: string;
+  evidence: string[];
+  valid_evidence: string[];
+  missing_evidence: string[];
+  unmatched_numbers: string[];
+  ok: boolean;
+};
+
+export type EvidenceGate = {
+  passed: boolean;
+  enforced: boolean;
+  cited_share: number;
+  min_cited_share: number;
+  evidence_count: number;
+  claims: CheckedClaim[];
+  reasons: string[];
 };
 
 export type DecisionOutcome = {
