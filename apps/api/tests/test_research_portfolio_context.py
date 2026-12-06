@@ -19,7 +19,8 @@ def test_renders_held_position_cash_and_others():
     assert "No current position in TSLA" in render_portfolio_context(store, "TSLA")
 
 
-def test_research_run_receives_synced_portfolio():
+def test_current_research_run_receives_synced_portfolio(monkeypatch):
+    monkeypatch.setattr("trading_platform_api.research.service.market_today", lambda: "2025-01-02")
     store = InMemoryStore()
     store.save_account_state(AccountState(buying_power=5_000, cash=5_000, equity=5_000))
     service = make_service(store)
@@ -28,3 +29,19 @@ def test_research_run_receives_synced_portfolio():
     trader_prompt = next(c["prompt"] for c in service.llms.quick.calls
                          if c.get("schema") == "TraderProposal")
     assert "Cash available: 5,000.00" in trader_prompt
+
+
+def test_historical_research_only_uses_explicit_portfolio_context(monkeypatch):
+    monkeypatch.setattr("trading_platform_api.research.service.market_today", lambda: "2025-01-03")
+    store = InMemoryStore()
+    store.save_account_state(AccountState(buying_power=5_000, cash=5_000, equity=5_000))
+    service = make_service(store, use_memory=False)
+    run = service.analyze("AAPL", trade_date="2025-01-02", analysts=["market"])
+    assert run.portfolio_context == ""
+    trader_prompt = next(c["prompt"] for c in service.llms.quick.calls
+                         if c.get("schema") == "TraderProposal")
+    assert "Cash available: 5,000.00" not in trader_prompt
+
+    explicit = service.analyze("AAPL", trade_date="2025-01-02", analysts=["market"],
+                               portfolio_context="Snapshot for January 2")
+    assert explicit.portfolio_context == "Snapshot for January 2"

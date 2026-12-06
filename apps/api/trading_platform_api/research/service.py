@@ -88,10 +88,11 @@ class ResearchService:
                 agent_id: str | None = None, portfolio_context: str | None = None,
                 past_context: str | None = None) -> ResearchRun:
         symbol = normalize_symbol(symbol)
-        trade_date = trade_date or market_today()
+        today = market_today()
+        trade_date = trade_date or today
         datetime.strptime(trade_date, "%Y-%m-%d")  # validate
         if portfolio_context is None:
-            portfolio_context = render_portfolio_context(self.store, symbol)
+            portfolio_context = render_portfolio_context(self.store, symbol) if trade_date == today else ""
         if past_context is None:
             past_context = ""
             if self.memory is not None:
