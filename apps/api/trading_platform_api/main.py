@@ -14,6 +14,7 @@ from .backtest import MomentumBacktestConfig, MomentumBacktestEngine, backtest_r
 from .broker_factory import build_broker_gateway_from_env
 from .broker_order_sync import BrokerOrderSyncService
 from .data.ingestion import BarIngestionService
+from .research.service import ResearchService
 from .daily_review import DailyReviewService
 from .execution_policy import ExecutionPolicy, ExecutionPolicyConfig
 from .live_safety import LiveSafetyConfig, LiveSafetyService
@@ -64,7 +65,8 @@ portfolio_sync_service = PortfolioSyncService(repository, order_workflow.broker)
 broker_order_sync_service = BrokerOrderSyncService(repository, order_workflow.broker)
 daily_review_service = DailyReviewService(repository)
 parameter_governance_service = ParameterGovernanceService(repository)
-task_worker = build_default_worker(repository, order_workflow, bar_ingestion)
+research_service = ResearchService(repository, ingestion=bar_ingestion)
+task_worker = build_default_worker(repository, order_workflow, bar_ingestion, research_service)
 
 
 class FeatureRequest(BaseModel):
@@ -583,6 +585,37 @@ async def ingest_price_bars(request: IngestBarsRequest):
         )
     except ValueError as exc:
         raise bad_request(exc) from exc
+
+
+class ResearchRequest(BaseModel):
+    symbol: str
+    trade_date: str | None = None
+    analysts: list[str] | None = None
+
+
+@app.post("/research/runs")
+async def run_research(request: ResearchRequest):
+    """Run the research graph synchronously (minutes with a live model); prefer the
+    research.analyze worker task for scheduled use."""
+    try:
+        return await asyncio.to_thread(
+            research_service.analyze, request.symbol, request.trade_date, request.analysts,
+        )
+    except ValueError as exc:
+        raise bad_request(exc) from exc
+
+
+@app.get("/research/runs")
+async def list_research_runs(symbol: str | None = None, limit: int = 50):
+    return {"runs": repository.list_research_runs(symbol=symbol, limit=limit)}
+
+
+@app.get("/research/runs/{run_id}")
+async def get_research_run(run_id: str):
+    run = repository.get_research_run(run_id)
+    if not run:
+        raise HTTPException(status_code=404, detail="research run not found")
+    return run
 
 
 @app.get("/market-data/bars/{symbol}")

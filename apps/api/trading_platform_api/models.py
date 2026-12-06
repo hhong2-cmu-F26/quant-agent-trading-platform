@@ -307,3 +307,43 @@ class OrderProposal(BaseModel):
     execution: ExecutionReceipt | None = None
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
+
+
+class ResearchRunStatus(str, Enum):
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
+class ResearchRun(BaseModel):
+    """One run of the multi-agent research graph for one symbol and date.
+
+    It records what the agents said and decided. It never places an order: a
+    separate deterministic step may turn ``portfolio_decision`` into a proposal.
+    """
+
+    id: str = Field(default_factory=lambda: new_id("research"))
+    symbol: str
+    trade_date: str
+    status: ResearchRunStatus = ResearchRunStatus.RUNNING
+    agent_id: str | None = None
+    analysts: list[str] = Field(default_factory=list)
+    provider: str = ""
+    deep_model: str = ""
+    quick_model: str = ""
+    instrument_context: str = ""
+    portfolio_context: str = ""
+    past_context: str = ""
+    reports: dict[str, str] = Field(default_factory=dict)
+    investment_debate: str = ""
+    investment_plan: str = ""
+    trader_plan: str = ""
+    trader_proposal: dict[str, Any] | None = None
+    risk_debate: str = ""
+    final_decision: str = ""
+    rating: str | None = None
+    portfolio_decision: dict[str, Any] | None = None
+    error: str | None = None
+    created_at: datetime = Field(default_factory=utc_now)
+    completed_at: datetime | None = None
+    duration_seconds: float | None = None

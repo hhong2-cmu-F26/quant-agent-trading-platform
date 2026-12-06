@@ -1,0 +1,129 @@
+"""Run the research graph for a symbol and persist what the agents said and decided."""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any
+
+from ..data.ingestion import BarIngestionService
+from ..data.symbols import normalize_symbol
+from ..data.vendors.yahoo_research import YahooResearchVendor
+from ..models import ResearchRun, ResearchRunStatus, utc_now
+from ..store import Repository
+from .context import build_instrument_context, resolve_instrument_identity
+from .graph import DEFAULT_ANALYSTS, ResearchGraphConfig, build_research_graph, initial_state
+from .llm import LLMPair, LLMSettings
+from .market_tools import MarketDataToolkit
+from .portfolio_context import render_portfolio_context
+from .rating import run_rating
+from .research_tools import build_fundamentals_tools, build_news_tools
+
+logger = logging.getLogger(__name__)
+
+
+class ResearchService:
+    def __init__(
+        self,
+        store: Repository,
+        llm_factory: Callable[[], LLMPair] | None = None,
+        settings: LLMSettings | None = None,
+        ingestion: BarIngestionService | None = None,
+        research_vendor: YahooResearchVendor | None = None,
+        graph_config: ResearchGraphConfig | None = None,
+        profile_lookup: Callable[[str], dict] | None = None,
+        checkpointer_factory: Callable[[], Any] | None = None,
+    ):
+        self.store = store
+        self.settings = settings or LLMSettings.from_env()
+        self._llm_factory = llm_factory or (lambda: LLMPair.from_settings(self.settings))
+        self._llms: LLMPair | None = None
+        self.market_tools = MarketDataToolkit(store, ingestion or BarIngestionService(store))
+        self.research_vendor = research_vendor or YahooResearchVendor()
+        self.graph_config = graph_config or ResearchGraphConfig()
+        self.profile_lookup = profile_lookup or self.research_vendor.company_profile
+        self.checkpointer_factory = checkpointer_factory
+
+    @property
+    def llms(self) -> LLMPair:
+        if self._llms is None:
+            self._llms = self._llm_factory()
+        return self._llms
+
+    def tools(self) -> dict[str, tuple]:
+        return {
+            "market": self.market_tools.as_tools(),
+            "news": build_news_tools(self.research_vendor),
+            "fundamentals": build_fundamentals_tools(self.research_vendor),
+        }
+
+    def analyze(self, symbol: str, trade_date: str | None = None, analysts: list[str] | None = None,
+                agent_id: str | None = None, portfolio_context: str | None = None,
+                past_context: str = "") -> ResearchRun:
+        symbol = normalize_symbol(symbol)
+        if portfolio_context is None:
+            portfolio_context = render_portfolio_context(self.store, symbol)
+        trade_date = trade_date or datetime.now(UTC).strftime("%Y-%m-%d")
+        datetime.strptime(trade_date, "%Y-%m-%d")  # validate
+        config = self.graph_config
+        if analysts:
+            config = ResearchGraphConfig(**{**config.__dict__, "analysts": tuple(analysts)})
+
+        identity = resolve_instrument_identity(symbol, self.profile_lookup)
+        run = ResearchRun(
+            symbol=symbol, trade_date=trade_date, agent_id=agent_id, analysts=list(config.analysts),
+            provider=self.settings.provider, deep_model=self.settings.deep_model,
+            quick_model=self.settings.quick_model,
+            instrument_context=build_instrument_context(symbol, "stock", identity, trade_date),
+            portfolio_context=portfolio_context, past_context=past_context,
+        )
+        self.store.save_research_run(run)
+        self.store.audit("research_run_started", research_run_id=run.id, symbol=symbol, trade_date=trade_date,
+                         analysts=run.analysts, deep_model=run.deep_model, quick_model=run.quick_model)
+
+        started = time.monotonic()
+        try:
+            checkpointer = self.checkpointer_factory() if self.checkpointer_factory else None
+            graph = build_research_graph(self.llms, self.tools(), config, checkpointer=checkpointer)
+            invoke_config: dict[str, Any] = {"recursion_limit": config.recursion_limit}
+            if checkpointer is not None:
+                invoke_config["configurable"] = {"thread_id": f"{symbol}:{trade_date}:{run.id}"}
+            final = graph.invoke(initial_state(symbol, trade_date, instrument_context=run.instrument_context,
+                                               portfolio_context=portfolio_context, past_context=past_context),
+                                 invoke_config)
+        except Exception as exc:
+            run.status = ResearchRunStatus.FAILED
+            run.error = f"{type(exc).__name__}: {exc}"
+            run.completed_at = utc_now()
+            run.duration_seconds = round(time.monotonic() - started, 3)
+            self.store.save_research_run(run)
+            self.store.audit("research_run_failed", research_run_id=run.id, symbol=symbol, error=run.error)
+            raise
+
+        self._fill(run, final)
+        run.status = ResearchRunStatus.COMPLETED
+        run.completed_at = utc_now()
+        run.duration_seconds = round(time.monotonic() - started, 3)
+        self.store.save_research_run(run)
+        self.store.audit("research_run_completed", research_run_id=run.id, symbol=symbol, trade_date=trade_date,
+                         rating=run.rating, duration_seconds=run.duration_seconds)
+        return run
+
+    @staticmethod
+    def _fill(run: ResearchRun, final: dict[str, Any]) -> None:
+        run.reports = {key: final.get(key, "") or "" for key in
+                       ("market_report", "news_report", "fundamentals_report", "sentiment_report")
+                       if final.get(key)}
+        run.investment_debate = final.get("investment_debate_state", {}).get("history", "")
+        run.investment_plan = final.get("investment_plan", "") or ""
+        run.trader_plan = final.get("trader_investment_plan", "") or ""
+        run.trader_proposal = final.get("trader_proposal")
+        run.risk_debate = final.get("risk_debate_state", {}).get("history", "")
+        run.final_decision = final.get("final_trade_decision", "") or ""
+        run.portfolio_decision = final.get("portfolio_decision")
+        run.rating = run_rating(final)
+
+
+__all__ = ["ResearchService", "DEFAULT_ANALYSTS"]

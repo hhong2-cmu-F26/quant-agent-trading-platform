@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import asyncio
 from datetime import datetime, timedelta
@@ -20,6 +20,9 @@ from .parameter_governance import ParameterGovernanceService
 from .portfolio_sync import PortfolioSyncService
 from .scoring import StrategyScorer, StrategyScoringConfig
 from .store import Repository
+
+if TYPE_CHECKING:
+    from .research.service import ResearchService
 from .strategy import MomentumStrategy, MomentumStrategyConfig
 
 TaskHandler = Callable[[AgentTask], dict[str, Any]]
@@ -342,6 +345,25 @@ class DailyReviewTaskHandlers:
         return {"report": report.model_dump(mode="json")}
 
 
+class ResearchTaskHandlers:
+    def __init__(self, research: "ResearchService"):
+        self.research = research
+
+    def analyze(self, task: AgentTask) -> dict[str, Any]:
+        symbol = str(task.payload.get("symbol") or "").strip()
+        if not symbol:
+            raise ValueError("payload.symbol is required")
+        analysts = task.payload.get("analysts")
+        run = self.research.analyze(
+            symbol,
+            trade_date=task.payload.get("trade_date"),
+            analysts=list(analysts) if analysts else None,
+            agent_id=task.agent_id,
+        )
+        return {"research_run_id": run.id, "symbol": run.symbol, "trade_date": run.trade_date,
+                "rating": run.rating, "status": run.status.value}
+
+
 class ParameterGovernanceTaskHandlers:
     def __init__(self, store: Repository):
         self.service = ParameterGovernanceService(store)
@@ -376,6 +398,7 @@ def build_default_worker(
     store: Repository,
     workflow: OrderWorkflow,
     ingestion: BarIngestionService | None = None,
+    research: "ResearchService | None" = None,
 ) -> AgentTaskWorker:
     worker = AgentTaskWorker(store)
     quant_handlers = QuantTaskHandlers(workflow)
@@ -405,4 +428,9 @@ def build_default_worker(
     worker.register("daily_review.generate", daily_review_handlers.generate)
     worker.register("parameters.propose_change", parameter_handlers.propose)
     worker.register("parameters.approve_change", parameter_handlers.approve)
+    if research is None:
+        from .research.service import ResearchService
+
+        research = ResearchService(store, ingestion=market_data_handlers.ingestion)
+    worker.register("research.analyze", ResearchTaskHandlers(research).analyze)
     return worker
