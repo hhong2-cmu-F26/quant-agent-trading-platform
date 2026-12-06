@@ -1,7 +1,10 @@
 from __future__ import annotations
 
-from abc import ABC, abstractmethod
 import json
+import re
+from abc import ABC, abstractmethod
+from datetime import UTC
+from decimal import Decimal
 from itertools import count
 from typing import Any, Protocol
 
@@ -159,6 +162,10 @@ class MCPTransportError(RuntimeError):
     pass
 
 
+class MCPAuthError(MCPTransportError):
+    """The server answered 401: no credentials, or ones it no longer accepts."""
+
+
 class _SessionExpired(Exception):
     pass
 
@@ -295,6 +302,11 @@ class HTTPMCPTransport:
             response = self._client().post(self.endpoint, content=body, headers=self._headers())
         if response.status_code == 404 and self.session_id and message.get("method") != "initialize":
             raise _SessionExpired()
+        if response.status_code == 401:
+            hint = ("no access token is configured" if self._static_token is None and self.token_provider is None
+                    else "the server refused the access token")
+            raise MCPAuthError(f"MCP server needs authorization ({hint}). Sign in once with "
+                               "python -m trading_platform_api.mcp_login")
         if response.status_code >= 400:
             raise MCPTransportError(f"MCP HTTP {response.status_code} for {message.get('method')}")
         session_id = response.headers.get("mcp-session-id")
@@ -343,222 +355,211 @@ class HTTPMCPTransport:
 
 
 class RobinhoodMCPGateway(BrokerGateway):
-    """Robinhood Trading MCP adapter skeleton.
+    """Adapter for Robinhood's Trading MCP server.
 
-    This class owns Robinhood-specific tool names and payload shapes. It expects
-    a transport that can call MCP tools against Robinhood's Trading MCP server.
+    Shapes checked against the live server (robinhood-trading 1.21.1, 2026-12-06):
+    every reply is ``{"data": ..., "guide": ...}``; account-level tools need the
+    ``account_number`` of the one account open to agents (``agentic_allowed``);
+    ``review_equity_order`` reports broker alerts in ``order_checks``; and
+    ``place_equity_order`` may send the order to the customer to approve in the
+    Robinhood app (``customer_approval_required``) rather than placing it at once.
     """
 
     MCP_ENDPOINT = "https://agent.robinhood.com/mcp/trading"
     # Every tool this adapter calls; ``python -m trading_platform_api.mcp_check`` compares
     # it with the server's tools/list before the adapter is trusted with orders.
-    TOOL_NAMES = ("get_accounts", "get_portfolio", "get_equity_quotes", "get_equity_tradability",
-                  "review_equity_order", "place_equity_order", "cancel_equity_order", "get_order")
+    TOOL_NAMES = ("get_accounts", "get_portfolio", "get_equity_positions", "get_equity_quotes",
+                  "get_equity_tradability", "review_equity_order", "place_equity_order", "cancel_equity_order",
+                  "get_equity_orders")
+    _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
+    _ORDER_STATES = {
+        "new": BrokerOrderStatus.PENDING, "queued": BrokerOrderStatus.PENDING,
+        "unconfirmed": BrokerOrderStatus.PENDING, "pending_approval": BrokerOrderStatus.PENDING,
+        "confirmed": BrokerOrderStatus.SUBMITTED, "partially_filled": BrokerOrderStatus.PARTIALLY_FILLED,
+        "filled": BrokerOrderStatus.FILLED, "cancelled": BrokerOrderStatus.CANCELLED,
+        "canceled": BrokerOrderStatus.CANCELLED, "voided": BrokerOrderStatus.CANCELLED,
+        "partially_filled_rest_cancelled": BrokerOrderStatus.CANCELLED, "rejected": BrokerOrderStatus.REJECTED,
+        "failed": BrokerOrderStatus.FAILED, "locate_failed": BrokerOrderStatus.FAILED,
+    }
 
-    def __init__(self, transport: MCPTransport):
+    def __init__(self, transport: MCPTransport, account_number: str | None = None):
         self.transport = transport
+        self._account_number = account_number
+
+    # -- reads --------------------------------------------------------------------
+
+    async def account_number(self) -> str:
+        """The configured account, else the single account Robinhood opens to agents."""
+        if self._account_number:
+            return self._account_number
+        accounts = (await self._call("get_accounts", {})).get("accounts") or []
+        agentic = [a for a in accounts if isinstance(a, dict) and a.get("agentic_allowed")
+                   and not a.get("deactivated") and a.get("account_number")]
+        if len(agentic) != 1:
+            raise MCPTransportError(f"expected exactly one Robinhood account open to agents (agentic_allowed), "
+                                    f"found {len(agentic)}; set ROBINHOOD_MCP_ACCOUNT_NUMBER")
+        self._account_number = str(agentic[0]["account_number"])
+        return self._account_number
 
     async def get_account(self) -> AccountState:
-        raw = await self.transport.call_tool("get_accounts", {})
-        payload = self._first_payload(raw, "accounts")
-        return AccountState(
-            buying_power=self._float(payload, "buying_power", "buyingPower"),
-            cash=self._float(payload, "cash", "cash_balance", "cashBalance"),
-            equity=self._float(payload, "equity", "portfolio_value", "portfolioValue"),
-        )
+        data = await self._call("get_portfolio", {"account_number": await self.account_number()})
+        buying_power = data.get("buying_power")
+        if isinstance(buying_power, dict):
+            buying_power = buying_power.get("buying_power")
+        return AccountState(buying_power=self._num(buying_power) or 0.0, cash=self._num(data.get("cash")) or 0.0,
+                            equity=self._num(data.get("total_value")) or 0.0)
 
     async def get_positions(self) -> list[PortfolioPosition]:
-        raw = await self.transport.call_tool("get_portfolio", {})
-        items = raw.get("positions") or raw.get("results") or raw.get("portfolio") or []
-        if isinstance(items, dict):
-            items = items.get("positions") or items.get("results") or []
-        positions: list[PortfolioPosition] = []
-        for item in items:
-            if not isinstance(item, dict):
-                continue
-            symbol = str(item.get("symbol") or item.get("instrument_symbol") or item.get("ticker") or "").strip()
-            if not symbol:
-                continue
-            positions.append(
-                PortfolioPosition(
-                    symbol=symbol.upper(),
-                    quantity=self._float(item, "quantity", "shares", "qty"),
-                    average_price=self._float(item, "average_price", "average_buy_price", "avgPrice"),
-                )
-            )
+        account, cursor, positions = await self.account_number(), None, []
+        for _ in range(50):  # pages
+            args = {"account_number": account, **({"cursor": cursor} if cursor else {})}
+            data = await self._call("get_equity_positions", args)
+            for item in data.get("positions") or []:
+                symbol = str(item.get("symbol") or "").strip().upper() if isinstance(item, dict) else ""
+                quantity = self._num(item.get("quantity")) if symbol else None
+                if symbol and quantity:
+                    positions.append(PortfolioPosition(symbol=symbol, quantity=quantity,
+                                                       average_price=self._num(item.get("average_buy_price")) or 0.0))
+            cursor = data.get("next")
+            if not cursor:
+                break
         return positions
 
     async def get_equity_quotes(self, symbols: list[str]) -> list[EquityQuote]:
-        normalized = self._normalize_symbols(symbols)
-        raw = await self.transport.call_tool("get_equity_quotes", {"symbols": normalized})
-        items = raw.get("quotes") or raw.get("results") or raw.get("items") or []
-        if isinstance(items, dict):
-            items = [items]
-        quotes: list[EquityQuote] = []
-        for item in items:
-            if not isinstance(item, dict):
+        data = await self._call("get_equity_quotes", {"symbols": self._normalize_symbols(symbols)})
+        quotes = []
+        for result in data.get("results") or []:
+            if not isinstance(result, dict):
                 continue
-            symbol = str(item.get("symbol") or item.get("ticker") or "").strip().upper()
+            quote = result.get("quote") if isinstance(result.get("quote"), dict) else result
+            symbol = str(result.get("symbol") or quote.get("symbol") or "").strip().upper()
             if not symbol:
                 continue
-            quotes.append(
-                EquityQuote(
-                    symbol=symbol,
-                    bid_price=self._optional_float(item, "bid_price", "bid", "bidPrice"),
-                    ask_price=self._optional_float(item, "ask_price", "ask", "askPrice"),
-                    last_trade_price=self._optional_float(item, "last_trade_price", "last", "lastPrice", "mark_price"),
-                    previous_close=self._optional_float(item, "previous_close", "previousClose"),
-                    raw=item,
-                )
-            )
+            close = result.get("close") if isinstance(result.get("close"), dict) else {}
+            quotes.append(EquityQuote(
+                symbol=symbol, bid_price=self._num(quote.get("bid_price")), ask_price=self._num(quote.get("ask_price")),
+                last_trade_price=self._num(quote.get("last_trade_price")),
+                previous_close=self._num(quote.get("previous_close")) or self._num(close.get("price")), raw=result))
         return quotes
 
     async def get_equity_tradability(self, symbols: list[str]) -> list[EquityTradability]:
-        normalized = self._normalize_symbols(symbols)
-        raw = await self.transport.call_tool("get_equity_tradability", {"symbols": normalized})
-        items = raw.get("tradability") or raw.get("results") or raw.get("items") or []
-        if isinstance(items, dict):
-            items = [items]
-        results: list[EquityTradability] = []
-        for item in items:
-            if not isinstance(item, dict):
+        data = await self._call("get_equity_tradability", {"account_number": await self.account_number(),
+                                                           "symbols": self._normalize_symbols(symbols)})
+        results = []
+        for item in data.get("results") or []:
+            if not isinstance(item, dict) or not item.get("symbol"):
                 continue
-            symbol = str(item.get("symbol") or item.get("ticker") or "").strip().upper()
-            if not symbol:
-                continue
-            raw_state = str(item.get("state") or item.get("tradability") or item.get("status") or "").lower()
-            tradable = item.get("tradable")
-            state = self._tradability_state(raw_state, tradable)
-            results.append(
-                EquityTradability(
-                    symbol=symbol,
-                    state=state,
-                    reason=item.get("reason") or item.get("message"),
-                    raw=item,
-                )
-            )
+            tradeable = item.get("tradeable", item.get("tradable"))
+            state = (TradabilityState.UNKNOWN if not isinstance(tradeable, bool)
+                     else TradabilityState.TRADABLE if tradeable else TradabilityState.NOT_TRADABLE)
+            results.append(EquityTradability(
+                symbol=str(item["symbol"]).upper(), state=state,
+                reason=None if tradeable else str(item.get("reason") or item.get("state") or "not tradeable"),
+                raw=item))
         return results
 
+    # -- orders -------------------------------------------------------------------
+
     async def review_equity_order(self, proposal: OrderProposal) -> BrokerReview:
-        raw = await self.transport.call_tool("review_equity_order", self._equity_order_args(proposal))
-        return self._parse_review(raw)
+        data = await self._call("review_equity_order", await self._equity_order_args(proposal))
+        checks = data.get("order_checks") or {}
+        warnings = []
+        if checks:  # any broker alert blocks automatic submission
+            alerts = checks if isinstance(checks, list) else [checks]
+            warnings = [str(a.get("alertType") or a) if isinstance(a, dict) else str(a) for a in alerts]
+        quote = data.get("quote_data") if isinstance(data.get("quote_data"), dict) else {}
+        reference = proposal.limit_price or self._num(
+            quote.get("ask_price" if proposal.side.value == "buy" else "bid_price")) or self._num(
+            quote.get("last_trade_price"))
+        if data.get("customer_approval_required"):
+            reason = data.get("customer_approval_required_reason")
+            warnings.append("customer approval required in the Robinhood app" + (f": {reason}" if reason else ""))
+        return BrokerReview(approved=not checks, warnings=warnings,
+                            estimated_notional=round(reference * proposal.quantity, 2) if reference else None, raw=data)
 
     async def place_equity_order(self, proposal: OrderProposal) -> ExecutionReceipt:
-        raw = await self.transport.call_tool("place_equity_order", self._equity_order_args(proposal))
-        broker_order_id = str(
-            raw.get("order_id")
-            or raw.get("id")
-            or raw.get("broker_order_id")
-            or f"rh_pending_{proposal.id}"
-        )
-        return ExecutionReceipt(
-            broker_order_id=broker_order_id,
-            status=str(raw.get("status") or "submitted"),
-            raw=raw,
-        )
+        # ref_id makes a retried call idempotent: one proposal can never place twice.
+        data = await self._call("place_equity_order", {**await self._equity_order_args(proposal),
+                                                       "ref_id": proposal.id})
+        order = data.get("order") if isinstance(data.get("order"), dict) else data
+        broker_order_id = str(order.get("id") or order.get("order_id") or f"rh_ref_{proposal.id}")
+        status = order.get("state") or order.get("status") or (
+            "pending_approval" if data.get("customer_approval_required") else "submitted")
+        return ExecutionReceipt(broker_order_id=broker_order_id, status=str(status), raw=data)
 
     async def cancel_equity_order(self, broker_order_id: str) -> ExecutionReceipt:
-        raw = await self.transport.call_tool("cancel_equity_order", {"order_id": broker_order_id})
-        return ExecutionReceipt(
-            broker_order_id=str(raw.get("order_id") or raw.get("id") or raw.get("broker_order_id") or broker_order_id),
-            status=str(raw.get("status") or "cancelled"),
-            raw=raw,
-        )
+        data = await self._call("cancel_equity_order", {"account_number": await self.account_number(),
+                                                        "order_id": broker_order_id})
+        return ExecutionReceipt(broker_order_id=str(data.get("id") or data.get("order_id") or broker_order_id),
+                                status=str(data.get("state") or data.get("status") or "cancel_requested"), raw=data)
 
     async def get_equity_order(self, proposal: OrderProposal) -> BrokerOrderSnapshot:
         if not proposal.execution:
             raise ValueError("proposal has no broker order")
-        raw = await self.transport.call_tool("get_order", {"order_id": proposal.execution.broker_order_id})
-        status = self._broker_order_status(str(raw.get("status") or raw.get("state") or "submitted"))
+        account, broker_order_id = await self.account_number(), proposal.execution.broker_order_id
+        order = None
+        if self._UUID.match(broker_order_id):
+            orders = (await self._call("get_equity_orders", {"account_number": account,
+                                                             "order_id": broker_order_id})).get("orders") or []
+            order = orders[0] if orders else None
+        if order is None:
+            # An order sent for approval gets its id once the customer approves it: find it
+            # among this symbol's agent-initiated orders created since the proposal.
+            listed = (await self._call("get_equity_orders", {
+                "account_number": account, "symbol": proposal.symbol.upper(), "agent_initiated": True,
+                "created_at_gte": proposal.created_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            })).get("orders") or []
+            matches = [o for o in listed if isinstance(o, dict) and o.get("side") == proposal.side.value
+                       and self._num(o.get("quantity")) == float(proposal.quantity)]
+            order = matches[-1] if matches else None  # newest first: the last is the earliest
+        if order is None:
+            return BrokerOrderSnapshot(broker_order_id=broker_order_id, proposal_id=proposal.id,
+                                       symbol=proposal.symbol.upper(), side=proposal.side,
+                                       status=BrokerOrderStatus.PENDING, submitted_quantity=proposal.quantity,
+                                       raw={"note": "no matching Robinhood order yet (awaiting approval?)"})
         return BrokerOrderSnapshot(
-            broker_order_id=str(raw.get("order_id") or raw.get("id") or raw.get("broker_order_id") or proposal.execution.broker_order_id),
-            proposal_id=proposal.id,
-            symbol=str(raw.get("symbol") or proposal.symbol).upper(),
-            side=proposal.side,
-            status=status,
-            submitted_quantity=self._optional_float(raw, "submitted_quantity", "quantity", "qty") or proposal.quantity,
-            filled_quantity=self._optional_float(raw, "filled_quantity", "filled_qty", "cumulative_quantity") or 0.0,
-            average_fill_price=self._optional_float(raw, "average_fill_price", "avg_fill_price", "average_price"),
-            raw=raw,
-        )
+            broker_order_id=str(order.get("id") or broker_order_id), proposal_id=proposal.id,
+            symbol=str(order.get("symbol") or proposal.symbol).upper(), side=proposal.side,
+            status=self._ORDER_STATES.get(str(order.get("state") or "").lower(), BrokerOrderStatus.SUBMITTED),
+            submitted_quantity=self._num(order.get("quantity")) or proposal.quantity,
+            filled_quantity=self._num(order.get("cumulative_quantity")) or 0.0,
+            average_fill_price=self._num(order.get("average_price")), raw=order)
 
-    def _equity_order_args(self, proposal: OrderProposal) -> dict[str, Any]:
+    # -- helpers ------------------------------------------------------------------
+
+    async def _call(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        raw = await self.transport.call_tool(tool_name, arguments)
+        data = raw.get("data", raw) if isinstance(raw, dict) else raw
+        return data if isinstance(data, dict) else {}
+
+    async def _equity_order_args(self, proposal: OrderProposal) -> dict[str, Any]:
         if proposal.order_type == OrderType.LIMIT and proposal.limit_price is None:
             raise ValueError("limit orders require limit_price")
         args: dict[str, Any] = {
-            "symbol": proposal.symbol.upper(),
-            "side": proposal.side.value,
-            "quantity": proposal.quantity,
-            "order_type": proposal.order_type.value,
+            "account_number": await self.account_number(), "symbol": proposal.symbol.upper(),
+            "side": proposal.side.value, "type": proposal.order_type.value,
+            "quantity": self._decimal(proposal.quantity), "time_in_force": "gfd", "market_hours": "regular_hours",
         }
         if proposal.limit_price is not None:
-            args["limit_price"] = proposal.limit_price
+            args["limit_price"] = self._decimal(proposal.limit_price)
         return args
 
-    def _parse_review(self, raw: dict[str, Any]) -> BrokerReview:
-        warnings = raw.get("warnings") or raw.get("messages") or []
-        if isinstance(warnings, str):
-            warnings = [warnings]
-        estimated_notional = raw.get("estimated_notional") or raw.get("notional")
-        return BrokerReview(
-            approved=bool(raw.get("approved", raw.get("ok", True))),
-            warnings=[str(warning) for warning in warnings],
-            estimated_notional=float(estimated_notional) if estimated_notional is not None else None,
-            raw=raw,
-        )
+    @staticmethod
+    def _decimal(value: float) -> str:
+        return format(Decimal(str(value)).normalize(), "f")
 
-    def _first_payload(self, raw: dict[str, Any], list_key: str) -> dict[str, Any]:
-        items = raw.get(list_key)
-        if isinstance(items, list) and items:
-            first = items[0]
-            return first if isinstance(first, dict) else {}
-        return raw
+    @staticmethod
+    def _num(value: Any) -> float | None:
+        if value is None or value == "":
+            return None
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
 
-    def _float(self, payload: dict[str, Any], *keys: str) -> float:
-        for key in keys:
-            value = payload.get(key)
-            if value is not None:
-                return float(value)
-        return 0.0
-
-    def _optional_float(self, payload: dict[str, Any], *keys: str) -> float | None:
-        for key in keys:
-            value = payload.get(key)
-            if value is not None:
-                return float(value)
-        return None
-
-    def _normalize_symbols(self, symbols: list[str]) -> list[str]:
-        normalized = []
-        for symbol in symbols:
-            parsed = symbol.strip().upper()
-            if parsed:
-                normalized.append(parsed)
+    @staticmethod
+    def _normalize_symbols(symbols: list[str]) -> list[str]:
+        normalized = [s.strip().upper() for s in symbols if s.strip()]
         if not normalized:
             raise ValueError("at least one symbol is required")
         return normalized
-
-    def _tradability_state(self, raw_state: str, tradable: Any) -> TradabilityState:
-        if isinstance(tradable, bool):
-            return TradabilityState.TRADABLE if tradable else TradabilityState.NOT_TRADABLE
-        if raw_state in {"tradable", "tradeable", "active", "ok"}:
-            return TradabilityState.TRADABLE
-        if raw_state in {"not_tradable", "not_tradeable", "inactive", "halted", "blocked"}:
-            return TradabilityState.NOT_TRADABLE
-        return TradabilityState.UNKNOWN
-
-    def _broker_order_status(self, raw_status: str) -> BrokerOrderStatus:
-        normalized = raw_status.lower()
-        if normalized in {"filled", "executed"}:
-            return BrokerOrderStatus.FILLED
-        if normalized in {"partially_filled", "partial", "part_filled"}:
-            return BrokerOrderStatus.PARTIALLY_FILLED
-        if normalized in {"cancelled", "canceled"}:
-            return BrokerOrderStatus.CANCELLED
-        if normalized in {"rejected"}:
-            return BrokerOrderStatus.REJECTED
-        if normalized in {"failed", "error"}:
-            return BrokerOrderStatus.FAILED
-        if normalized in {"pending", "queued"}:
-            return BrokerOrderStatus.PENDING
-        return BrokerOrderStatus.SUBMITTED

@@ -7,13 +7,15 @@ Follows the MCP Streamable HTTP transport (protocol 2025-06-18): the client send
 ``text/event-stream`` whose events carry the JSON-RPC reply. A 404 on a request that
 carried a session id means the session expired, so the client starts a new one.
 
-OAuth here covers only the refresh-token grant: obtaining the first refresh token
-(authorization code with PKCE, in a browser) is a one-time manual step.
+OAuth here covers the refresh-token grant. The first refresh token comes from a one-time
+browser sign-in, ``python -m trading_platform_api.mcp_login``, which writes a credentials
+file (JSON: token_url, client_id, scope, resource, refresh_token) that this module reads.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 from pathlib import Path
@@ -24,8 +26,39 @@ import httpx
 PROTOCOL_VERSION = "2025-06-18"
 
 
+# Outside the repository on purpose: it holds a long-lived broker credential.
+DEFAULT_CREDENTIALS_PATH = Path.home() / ".quant-agent-trading-platform" / "robinhood_mcp.json"
+
+
 class MCPProtocolError(RuntimeError):
     pass
+
+
+def default_credentials_path() -> Path:
+    return Path(os.getenv("ROBINHOOD_MCP_REFRESH_TOKEN_PATH") or DEFAULT_CREDENTIALS_PATH)
+
+
+def read_credentials(path: str | Path) -> dict[str, Any]:
+    """A credentials file is JSON from ``mcp_login``, or a bare refresh token (older layout)."""
+    path = Path(path)
+    if not path.exists():
+        return {}
+    text = path.read_text(encoding="utf-8").strip()
+    if text.startswith("{"):
+        return json.loads(text)
+    return {"refresh_token": text} if text else {}
+
+
+def write_credentials(path: str | Path, credentials: dict[str, Any]) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps({k: v for k, v in credentials.items() if v is not None}, indent=2), encoding="utf-8")
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    os.replace(tmp, path)
 
 
 def parse_sse_messages(body: str) -> list[Any]:
@@ -63,14 +96,22 @@ class OAuthRefreshTokenProvider:
 
     def __init__(self, token_url: str, client_id: str, refresh_token: str, client_secret: str | None = None,
                  scope: str | None = None, refresh_token_path: str | Path | None = None,
-                 http_client: httpx.Client | None = None, clock=time.time, leeway_seconds: float = 60.0):
+                 http_client: httpx.Client | None = None, clock=time.time, leeway_seconds: float = 60.0,
+                 resource: str | None = None):
         self.token_url = token_url
         self.client_id = client_id
         self.client_secret = client_secret
         self.scope = scope
+        self.resource = resource
         self.refresh_token_path = Path(refresh_token_path) if refresh_token_path else None
+        self._stored: dict[str, Any] | None = None
         if self.refresh_token_path and self.refresh_token_path.exists():
-            refresh_token = self.refresh_token_path.read_text(encoding="utf-8").strip() or refresh_token
+            text = self.refresh_token_path.read_text(encoding="utf-8").strip()
+            if text.startswith("{"):
+                self._stored = json.loads(text)
+                refresh_token = self._stored.get("refresh_token") or refresh_token
+            else:
+                refresh_token = text or refresh_token
         self.refresh_token = refresh_token
         self._http = http_client or httpx.Client(timeout=30.0)
         self._clock = clock
@@ -95,9 +136,12 @@ class OAuthRefreshTokenProvider:
             form["client_secret"] = self.client_secret
         if self.scope:
             form["scope"] = self.scope
+        if self.resource:
+            form["resource"] = self.resource
         response = self._http.post(self.token_url, data=form, headers={"accept": "application/json"})
         if response.status_code != 200:
-            raise MCPProtocolError(f"OAuth token refresh failed with HTTP {response.status_code}")
+            raise MCPProtocolError(f"OAuth token refresh failed with HTTP {response.status_code}; the sign-in may "
+                                   "have expired: run python -m trading_platform_api.mcp_login")
         body = response.json()
         if not body.get("access_token"):
             raise MCPProtocolError("OAuth token response has no access_token")
@@ -106,6 +150,9 @@ class OAuthRefreshTokenProvider:
         rotated = body.get("refresh_token")
         if rotated and rotated != self.refresh_token:
             self.refresh_token = rotated
-            if self.refresh_token_path:
+            if self.refresh_token_path and self._stored is not None:
+                self._stored["refresh_token"] = rotated
+                write_credentials(self.refresh_token_path, self._stored)
+            elif self.refresh_token_path:
                 self.refresh_token_path.parent.mkdir(parents=True, exist_ok=True)
                 self.refresh_token_path.write_text(rotated, encoding="utf-8")
