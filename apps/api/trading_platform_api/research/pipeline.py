@@ -107,18 +107,20 @@ class PipelineService:
 
     def _symbol(self, symbol: str, agent_id: str, trade_date: str, analysts: list[str] | None) -> dict[str, Any]:
         result: dict[str, Any] = {"symbol": symbol}
+        step = "research"
         try:
             run = self.research.analyze(symbol, trade_date=trade_date, analysts=analysts, agent_id=agent_id)
-        except Exception as exc:  # noqa: BLE001 - one symbol must not stop the cycle
-            result["error"] = f"research failed: {type(exc).__name__}: {exc}"
-            return result
-        result.update(research_run_id=run.id, rating=run.rating)
+            result.update(research_run_id=run.id, rating=run.rating)
 
-        planned = self.bridge.propose(run.id, agent_id=agent_id)
-        result.update(action=planned["action"], bridge_reason=planned["reason"],
-                      proposal_id=planned.get("proposal_id"))
-        if planned.get("proposal_id") and planned["action"] != "existing":
-            result["gates"] = self._review(planned["proposal_id"])
+            step = "proposal planning"
+            planned = self.bridge.propose(run.id, agent_id=agent_id)
+            proposal_id = planned.get("proposal_id")
+            result.update(action=planned["action"], bridge_reason=planned["reason"], proposal_id=proposal_id)
+            if proposal_id and planned["action"] != "existing":
+                step = "proposal review"
+                result["gates"] = self._review(proposal_id)
+        except Exception as exc:  # noqa: BLE001 - one symbol must not stop the cycle
+            result["error"] = f"{step} failed: {type(exc).__name__}: {exc}"
         return result
 
     def _review(self, proposal_id: str) -> dict[str, Any]:
