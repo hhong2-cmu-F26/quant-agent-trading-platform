@@ -10,6 +10,12 @@ carried a session id means the session expired, so the client starts a new one.
 OAuth here covers the refresh-token grant. The first refresh token comes from a one-time
 browser sign-in, ``python -m trading_platform_api.mcp_login``, which writes a credentials
 file (JSON: token_url, client_id, scope, resource, refresh_token) that this module reads.
+
+With ``TRADING_PLATFORM_SECRET_STORE=keyring`` the refresh token goes to the OS
+keychain (Windows Credential Manager, macOS Keychain, Secret Service) through the
+``keyring`` package, and the file keeps only the non-secret fields plus a
+``refresh_token_store: keyring`` marker. Reads follow the marker, so a file
+written either way keeps working whatever the setting is now.
 """
 
 from __future__ import annotations
@@ -38,22 +44,56 @@ def default_credentials_path() -> Path:
     return Path(os.getenv("ROBINHOOD_MCP_REFRESH_TOKEN_PATH") or DEFAULT_CREDENTIALS_PATH)
 
 
+KEYRING_SERVICE = "quant-agent-trading-platform/robinhood-mcp"
+KEYRING_MARKER = "refresh_token_store"
+
+
+def secret_store() -> str:
+    store = os.getenv("TRADING_PLATFORM_SECRET_STORE", "file").strip().lower() or "file"
+    if store not in {"file", "keyring"}:
+        raise ValueError("TRADING_PLATFORM_SECRET_STORE must be 'file' or 'keyring'")
+    return store
+
+
+def _keyring():
+    try:
+        import keyring
+    except ImportError as exc:  # optional dependency
+        raise MCPProtocolError("TRADING_PLATFORM_SECRET_STORE=keyring needs the keyring package: "
+                               "pip install keyring") from exc
+    return keyring
+
+
 def read_credentials(path: str | Path) -> dict[str, Any]:
-    """A credentials file is JSON from ``mcp_login``, or a bare refresh token (older layout)."""
+    """A credentials file is JSON from ``mcp_login``, or a bare refresh token (older layout).
+
+    A refresh token kept in the OS keychain is read back into the result.
+    """
     path = Path(path)
     if not path.exists():
         return {}
     text = path.read_text(encoding="utf-8").strip()
-    if text.startswith("{"):
-        return json.loads(text)
-    return {"refresh_token": text} if text else {}
+    if not text.startswith("{"):
+        return {"refresh_token": text} if text else {}
+    credentials = json.loads(text)
+    if credentials.pop(KEYRING_MARKER, None) == "keyring":
+        token = _keyring().get_password(KEYRING_SERVICE, str(path.resolve()))
+        if not token:
+            raise MCPProtocolError(f"the refresh token for {path} is missing from the OS keychain; "
+                                   "sign in again with python -m trading_platform_api.mcp_login")
+        credentials["refresh_token"] = token
+    return credentials
 
 
 def write_credentials(path: str | Path, credentials: dict[str, Any]) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    on_disk = {k: v for k, v in credentials.items() if v is not None and k != KEYRING_MARKER}
+    if secret_store() == "keyring" and on_disk.get("refresh_token"):
+        _keyring().set_password(KEYRING_SERVICE, str(path.resolve()), on_disk.pop("refresh_token"))
+        on_disk[KEYRING_MARKER] = "keyring"
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps({k: v for k, v in credentials.items() if v is not None}, indent=2), encoding="utf-8")
+    tmp.write_text(json.dumps(on_disk, indent=2), encoding="utf-8")
     try:
         os.chmod(tmp, 0o600)
     except OSError:
@@ -106,12 +146,10 @@ class OAuthRefreshTokenProvider:
         self.refresh_token_path = Path(refresh_token_path) if refresh_token_path else None
         self._stored: dict[str, Any] | None = None
         if self.refresh_token_path and self.refresh_token_path.exists():
-            text = self.refresh_token_path.read_text(encoding="utf-8").strip()
-            if text.startswith("{"):
-                self._stored = json.loads(text)
-                refresh_token = refresh_token or self._stored.get("refresh_token") or ""
-            else:
-                refresh_token = refresh_token or text
+            is_json = self.refresh_token_path.read_text(encoding="utf-8").lstrip().startswith("{")
+            stored = read_credentials(self.refresh_token_path)
+            self._stored = stored if is_json else None
+            refresh_token = refresh_token or stored.get("refresh_token") or ""
         self.refresh_token = refresh_token
         self._http = http_client or httpx.Client(timeout=30.0)
         self._clock = clock
