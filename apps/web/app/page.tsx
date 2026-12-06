@@ -229,8 +229,8 @@ export default function DashboardPage() {
       </header>
 
       <section className="shell statusBand" aria-label="Platform status">
-        <Metric icon={<WalletCards />} label="Equity" value={money(summary?.account.equity)} detail={`Cash ${money(summary?.account.cash)}`} />
-        <Metric icon={<ShieldCheck />} label="Buying Power" value={money(summary?.account.buying_power)} detail={riskState} tone={riskState === "Constrained" ? "warn" : "ok"} />
+        <Metric icon={<WalletCards />} label="Equity" value={money(summary?.account?.equity)} detail={`Cash ${money(summary?.account?.cash)}`} />
+        <Metric icon={<ShieldCheck />} label="Buying Power" value={money(summary?.account?.buying_power)} detail={riskState} tone={riskState === "Constrained" ? "warn" : "ok"} />
         <Metric icon={<Bot />} label="Agents" value={summary?.agent_count ?? 0} detail={`${summary?.pending_task_count ?? 0} pending tasks`} />
         <Metric icon={<ListChecks />} label="Orders" value={summary?.proposal_count ?? 0} detail={`${summary?.open_position_count ?? 0} open positions`} />
         <Metric icon={<BarChart3 />} label="Backtests" value={summary?.backtest_count ?? 0} detail={`${data?.scores.length ?? 0} scored`} />
@@ -980,7 +980,7 @@ function ResearchDetail({ run }: { run: ResearchRun }) {
         {typeof decision.executive_summary === "string" ? ` - ${decision.executive_summary}` : ""}
       </p>
       <p className="hint">
-        Models {run.deep_model} / {run.quick_model}
+        {run.provider === "scripted" ? "Scripted model (no live LLM)" : `${run.provider}: ${run.deep_model} / ${run.quick_model}`}
         {run.duration_seconds != null ? ` | ${run.duration_seconds.toFixed(1)}s` : ""}
         {run.error ? ` | error: ${run.error}` : ""}
       </p>
@@ -1047,6 +1047,7 @@ function Badge({ value }: { value: string }) {
 
 function riskLabel(summary?: DashboardSummary) {
   if (!summary) return "Unknown";
+  if (!summary.account) return "Not synced";
   if (summary.account.buying_power <= 0) return "Constrained";
   if (summary.running_task_count > 5) return "Busy";
   return "Ready";

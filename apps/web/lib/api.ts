@@ -98,7 +98,7 @@ export type AuditEvent = {
 };
 
 export type DashboardSummary = {
-  account: AccountState;
+  account: AccountState | null;
   agent_count: number;
   pending_task_count: number;
   running_task_count: number;
@@ -234,6 +234,7 @@ export type ResearchRun = {
   status: "running" | "completed" | "failed";
   agent_id?: string | null;
   analysts: string[];
+  provider: string;
   deep_model: string;
   quick_model: string;
   reports: Record<string, string>;
