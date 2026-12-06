@@ -14,6 +14,7 @@ from .backtest import MomentumBacktestConfig, MomentumBacktestEngine, backtest_r
 from .broker_factory import build_broker_gateway_from_env
 from .broker_order_sync import BrokerOrderSyncService
 from .data.ingestion import BarIngestionService
+from .research.bridge_service import ResearchBridgeService
 from .research.service import ResearchService
 from .daily_review import DailyReviewService
 from .execution_policy import ExecutionPolicy, ExecutionPolicyConfig
@@ -66,6 +67,7 @@ broker_order_sync_service = BrokerOrderSyncService(repository, order_workflow.br
 daily_review_service = DailyReviewService(repository)
 parameter_governance_service = ParameterGovernanceService(repository)
 research_service = ResearchService(repository, ingestion=bar_ingestion)
+research_bridge = ResearchBridgeService(order_workflow)
 task_worker = build_default_worker(repository, order_workflow, bar_ingestion, research_service)
 
 
@@ -608,6 +610,20 @@ async def run_research(request: ResearchRequest):
 @app.get("/research/runs")
 async def list_research_runs(symbol: str | None = None, limit: int = 50):
     return {"runs": repository.list_research_runs(symbol=symbol, limit=limit)}
+
+
+class ResearchProposeRequest(BaseModel):
+    agent_id: str | None = None
+
+
+@app.post("/research/runs/{run_id}/propose")
+async def propose_from_research(run_id: str, request: ResearchProposeRequest | None = None):
+    try:
+        return await asyncio.to_thread(
+            research_bridge.propose, run_id, request.agent_id if request else None,
+        )
+    except ValueError as exc:
+        raise bad_request(exc) from exc
 
 
 @app.get("/research/runs/{run_id}")

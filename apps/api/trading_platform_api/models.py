@@ -347,3 +347,5 @@ class ResearchRun(BaseModel):
     created_at: datetime = Field(default_factory=utc_now)
     completed_at: datetime | None = None
     duration_seconds: float | None = None
+    proposal_id: str | None = None
+    bridge_outcome: str | None = None

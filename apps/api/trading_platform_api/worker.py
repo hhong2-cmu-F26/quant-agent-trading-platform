@@ -22,6 +22,7 @@ from .scoring import StrategyScorer, StrategyScoringConfig
 from .store import Repository
 
 if TYPE_CHECKING:
+    from .research.bridge_service import ResearchBridgeService
     from .research.service import ResearchService
 from .strategy import MomentumStrategy, MomentumStrategyConfig
 
@@ -346,8 +347,15 @@ class DailyReviewTaskHandlers:
 
 
 class ResearchTaskHandlers:
-    def __init__(self, research: "ResearchService"):
+    def __init__(self, research: "ResearchService", bridge: "ResearchBridgeService"):
         self.research = research
+        self.bridge = bridge
+
+    def propose(self, task: AgentTask) -> dict[str, Any]:
+        run_id = str(task.payload.get("research_run_id") or "").strip()
+        if not run_id:
+            raise ValueError("payload.research_run_id is required")
+        return self.bridge.propose(run_id, agent_id=task.payload.get("agent_id") or task.agent_id)
 
     def analyze(self, task: AgentTask) -> dict[str, Any]:
         symbol = str(task.payload.get("symbol") or "").strip()
@@ -432,5 +440,9 @@ def build_default_worker(
         from .research.service import ResearchService
 
         research = ResearchService(store, ingestion=market_data_handlers.ingestion)
-    worker.register("research.analyze", ResearchTaskHandlers(research).analyze)
+    from .research.bridge_service import ResearchBridgeService
+
+    research_handlers = ResearchTaskHandlers(research, ResearchBridgeService(workflow))
+    worker.register("research.analyze", research_handlers.analyze)
+    worker.register("research.propose", research_handlers.propose)
     return worker
