@@ -14,11 +14,13 @@ from trading_platform_api.models import (
     AgentRole,
     BrokerOrderSnapshot,
     BrokerOrderStatus,
+    ExecutionReceipt,
     OrderProposal,
     OrderProposalCreate,
     OrderSide,
     OrderType,
     ProtectionPlan,
+    ProtectiveOrder,
     ProtectiveOrderStatus,
     TradeApproval,
 )
@@ -118,6 +120,69 @@ def test_triggered_exit_is_recorded_by_the_sync():
     broker.protective[order.broker_order_id] = ProtectiveOrderUpdate(ProtectiveOrderStatus.STOP_LOSS_FILLED, 94.8)
     assert run(service.sync())["changed"] == [{"proposal_id": proposal.id, "symbol": "AAPL",
                                               "status": "stop_loss_filled", "fill_price": 94.8}]
+
+
+def test_sell_waits_for_broker_to_confirm_exit_cancellation():
+    class DeferredCancelBroker(MockRobinhoodGateway):
+        async def cancel_protective_order(self, broker_order_id):
+            self.protective[broker_order_id] = ProtectiveOrderUpdate(
+                ProtectiveOrderStatus.ACTIVE, raw={"state": "pending_cancelled"})
+            return ExecutionReceipt(broker_order_id=broker_order_id, status="pending_cancel")
+
+    broker = DeferredCancelBroker()
+    store, workflow, agent = filled_workflow(broker)
+    proposal = buy()
+    proposal.status = "filled"
+    store.add_proposal(proposal)
+    order = run(workflow.protective.protect(proposal))
+
+    with pytest.raises(ValueError, match="protective exit .* sell remains blocked"):
+        submit(workflow, agent, OrderSide.SELL, 3, 101.0)
+    assert broker.placed == []
+    assert order.status == ProtectiveOrderStatus.ACTIVE
+
+    broker.protective[order.broker_order_id] = ProtectiveOrderUpdate(ProtectiveOrderStatus.CANCELLED)
+    sell = next(p for p in store.list_proposals() if p.side == OrderSide.SELL)
+    run(workflow.submit(sell.id))
+    assert order.status == ProtectiveOrderStatus.CANCELLED
+    assert len(broker.placed) == 1
+
+
+@pytest.mark.parametrize("approval_id", [None, "exit-approval"])
+def test_sell_waits_for_pending_exit_approval_to_be_resolved(approval_id):
+    class PendingApprovalBroker(MockRobinhoodGateway):
+        state = "pending"
+        declined = None
+
+        async def trade_approval_state(self, approval_id):
+            return self.state
+
+        async def decline_trade_approval(self, approval_id):
+            self.declined = approval_id
+            return {}
+
+    broker = PendingApprovalBroker()
+    store, workflow, agent = filled_workflow(broker)
+    proposal = buy()
+    proposal.status = "filled"
+    proposal.protective_order = ProtectiveOrder(
+        broker_order_id=f"rh_ref_oco_{proposal.id}", symbol="AAPL", quantity=3,
+        stop_loss_price=95.0, take_profit_price=110.0, status=ProtectiveOrderStatus.PENDING_APPROVAL,
+        raw={"approval_id": approval_id})
+    store.add_proposal(proposal)
+
+    with pytest.raises(ValueError, match="exit approval is unresolved"):
+        submit(workflow, agent, OrderSide.SELL, 3, 101.0)
+    assert broker.placed == []
+    assert proposal.protective_order.status == ProtectiveOrderStatus.PENDING_APPROVAL
+    assert broker.declined == approval_id
+
+    if approval_id:
+        broker.state = "declined"
+        sell = next(p for p in store.list_proposals() if p.side == OrderSide.SELL)
+        run(workflow.submit(sell.id))
+        assert proposal.protective_order.status == ProtectiveOrderStatus.CANCELLED
+        assert len(broker.placed) == 1
 
 
 def test_disabled_auto_protect_places_nothing():

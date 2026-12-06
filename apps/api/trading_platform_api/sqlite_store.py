@@ -123,7 +123,7 @@ class SQLiteStore:
     def get_proposal(self, proposal_id: str) -> OrderProposal | None:
         return self._get("proposal", proposal_id, OrderProposal)
 
-    def list_proposals(self, status: str | None = None, limit: int = 50) -> list[OrderProposal]:
+    def list_proposals(self, status: str | None = None, limit: int | None = 50) -> list[OrderProposal]:
         proposals = self._list("proposal", OrderProposal)
         if status is not None:
             proposals = [proposal for proposal in proposals if proposal.status == status]

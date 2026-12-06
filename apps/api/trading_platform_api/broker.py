@@ -87,8 +87,11 @@ class BrokerGateway(ABC):
     async def get_protective_order(self, broker_order_id: str) -> ProtectiveOrderUpdate:
         raise NotImplementedError("this broker holds no protective orders")
 
-    async def find_protective_order(self, symbol: str, since: datetime) -> str | None:
-        """Id of an exit placed for ``symbol`` since ``since`` (for one that waited on approval)."""
+    async def find_protective_order(self, since: datetime, ref_ids: set[str]) -> str | None:
+        """Broker ID of an exit matching one of the submitted references."""
+        return None
+
+    async def trade_approval_state(self, approval_id: str) -> str | None:
         return None
 
     async def trade_approvals_required(self) -> bool | None:
@@ -651,7 +654,8 @@ class RobinhoodMCPGateway(BrokerGateway):
         data = await self._call("cancel_advanced_order", {"account_number": await self.account_number(),
                                                           "order_id": broker_order_id})
         return ExecutionReceipt(broker_order_id=broker_order_id,
-                                status=str(data.get("state") or "cancel_requested"), raw=data)
+                                status=str(data.get("request_status") or data.get("state") or "cancel_requested"),
+                                raw=data)
 
     async def get_protective_order(self, broker_order_id: str) -> ProtectiveOrderUpdate:
         if not self._UUID.match(broker_order_id):
@@ -659,13 +663,14 @@ class RobinhoodMCPGateway(BrokerGateway):
                                          raw={"note": "no Robinhood id yet (awaiting approval?)"})
         found = (await self._call("get_advanced_orders", {"account_number": await self.account_number(),
                                                           "order_id": broker_order_id})).get("advanced_orders") or []
-        if not found:
+        group = next((item for item in found if item and item.get("id") == broker_order_id), None)
+        if group is None:
             return ProtectiveOrderUpdate(ProtectiveOrderStatus.PENDING_APPROVAL, raw={"note": "not listed yet"})
-        group = found[0]
         legs = [link.get("order") if isinstance(link.get("order"), dict) else link
                 for link in group.get("advanced_order_links") or [] if isinstance(link, dict)]
         for leg in legs:
-            if str(leg.get("state", "")).lower() in {"filled", "partially_filled"}:
+            if (str(leg.get("state", "")).lower() in {"filled", "partially_filled", "partially_filled_rest_cancelled"}
+                    or (self._num(leg.get("cumulative_quantity")) or 0) > 0):
                 stop_leg = leg.get("trigger") == "stop" or leg.get("stop_price") not in (None, "") \
                     or leg.get("type") == "market"
                 return ProtectiveOrderUpdate(
@@ -677,16 +682,25 @@ class RobinhoodMCPGateway(BrokerGateway):
             return ProtectiveOrderUpdate(ProtectiveOrderStatus.CANCELLED, raw=group)
         return ProtectiveOrderUpdate(ProtectiveOrderStatus.ACTIVE, raw=group)
 
-    async def find_protective_order(self, symbol: str, since: datetime) -> str | None:
-        found = (await self._call("get_advanced_orders", {
-            "account_number": await self.account_number(), "contingency_type": "oco",
-            "created_at_gte": since.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")})).get("advanced_orders") or []
-        for group in reversed(found):  # newest first: take the earliest since ``since``
-            links = group.get("advanced_order_links") or []
-            symbols = {str((link.get("order") or link).get("symbol", "")).upper() for link in links
-                       if isinstance(link, dict)}
-            if symbol.upper() in symbols or str(group.get("symbol", "")).upper() == symbol.upper():
-                return str(group.get("id")) if group.get("id") else None
+    async def find_protective_order(self, since: datetime, ref_ids: set[str]) -> str | None:
+        args = {"account_number": await self.account_number(), "contingency_type": "oco",
+                "created_at_gte": since.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        for _ in range(20):
+            data = await self._call("get_advanced_orders", args)
+            for group in data.get("advanced_orders") or []:
+                if group and group.get("id") and group.get("ref_id") in ref_ids:
+                    return str(group["id"])
+            if not data.get("next"):
+                break
+            args["cursor"] = data["next"]
+        return None
+
+    async def trade_approval_state(self, approval_id: str) -> str | None:
+        data = await self._call("get_trade_approvals", {"account_number": await self.account_number(),
+                                                       "approval_ids": [approval_id]})
+        for item in data.get("approvals") or []:
+            if item and (item.get("approval_id") or item.get("id")) == approval_id:
+                return str(item.get("state") or "").lower() or None
         return None
 
     # -- approvals ----------------------------------------------------------------
