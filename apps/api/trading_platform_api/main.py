@@ -12,7 +12,11 @@ from pydantic import BaseModel, Field
 
 from .agent_os import AgentOS
 from .auth import ApiTokenMiddleware
-from .backtest import MomentumBacktestConfig, MomentumBacktestEngine, backtest_record_from_result
+from .backtest import (
+    MomentumBacktestConfig,
+    MomentumBacktestEngine,
+    backtest_record_from_result,
+)
 from .broker_factory import build_broker_gateway_from_env
 from .broker_order_sync import BrokerOrderSyncService
 from .data.ingestion import BarIngestionService
@@ -22,7 +26,19 @@ from .daily_review import DailyReviewService
 from .execution_policy import ExecutionPolicy, ExecutionPolicyConfig
 from .live_safety import LiveSafetyConfig, LiveSafetyService
 from .market_data import DataQualityChecker, FeatureEngine, PriceBar
-from .models import AccountState, Agent, AgentMessage, AgentTask, BrokerOrderSnapshot, DailyReviewReport, ObservationRecord, ObservationStatus, OrderProposalCreate, StrategyParameterChange, StrategyParameterSnapshot
+from .models import (
+    AccountState,
+    Agent,
+    AgentMessage,
+    AgentTask,
+    BrokerOrderSnapshot,
+    DailyReviewReport,
+    ObservationRecord,
+    ObservationStatus,
+    OrderProposalCreate,
+    StrategyParameterChange,
+    StrategyParameterSnapshot,
+)
 from .observations import ObservationService
 from .orders import OrderWorkflow
 from .paper import PaperTrade, PaperTradingEngine
@@ -43,7 +59,10 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=[
         origin.strip()
-        for origin in os.getenv("TRADING_PLATFORM_CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(",")
+        for origin in os.getenv(
+            "TRADING_PLATFORM_CORS_ORIGINS",
+            "http://localhost:3000,http://127.0.0.1:3000",
+        ).split(",")
         if origin.strip()
     ],
     allow_credentials=False,
@@ -72,7 +91,9 @@ daily_review_service = DailyReviewService(repository)
 parameter_governance_service = ParameterGovernanceService(repository)
 research_service = ResearchService(repository, ingestion=bar_ingestion)
 research_bridge = ResearchBridgeService(order_workflow)
-task_worker = build_default_worker(repository, order_workflow, bar_ingestion, research_service)
+task_worker = build_default_worker(
+    repository, order_workflow, bar_ingestion, research_service
+)
 
 
 class FeatureRequest(BaseModel):
@@ -264,17 +285,27 @@ async def get_agent(agent_id: str):
 
 
 @app.get("/agents/{agent_id}/tasks")
-async def list_agent_tasks(agent_id: str, status: str | None = None, limit: int = 50) -> dict:
+async def list_agent_tasks(
+    agent_id: str, status: str | None = None, limit: int = 50
+) -> dict:
     if not repository.get_agent(agent_id):
         raise HTTPException(status_code=404, detail="agent not found")
-    return {"tasks": repository.list_tasks_for_agent(agent_id, status=status, limit=limit)}
+    return {
+        "tasks": repository.list_tasks_for_agent(agent_id, status=status, limit=limit)
+    }
 
 
 @app.get("/agents/{agent_id}/messages")
-async def list_agent_messages(agent_id: str, unread_only: bool = False, limit: int = 50) -> dict:
+async def list_agent_messages(
+    agent_id: str, unread_only: bool = False, limit: int = 50
+) -> dict:
     if not repository.get_agent(agent_id):
         raise HTTPException(status_code=404, detail="agent not found")
-    return {"messages": repository.list_messages_for_agent(agent_id, unread_only=unread_only, limit=limit)}
+    return {
+        "messages": repository.list_messages_for_agent(
+            agent_id, unread_only=unread_only, limit=limit
+        )
+    }
 
 
 @app.post("/worker/run-once")
@@ -302,7 +333,9 @@ async def sync_broker_orders(limit: int = 50):
 def _oversight():
     from .broker_oversight import BrokerOversightService, OversightConfig
 
-    return BrokerOversightService(repository, order_workflow.broker, OversightConfig.from_env())
+    return BrokerOversightService(
+        repository, order_workflow.broker, OversightConfig.from_env()
+    )
 
 
 @app.get("/broker/approvals")
@@ -333,9 +366,17 @@ async def unknown_agent_orders():
 @app.get("/broker/exits")
 async def broker_exits(limit: int = 200):
     """Broker-held exits (OCO take-profit + stop-loss) recorded on filled proposals."""
-    return {"exits": [{"proposal_id": p.id, "strategy_id": p.strategy_id,
-                       **p.protective_order.model_dump(mode="json", exclude={"raw"})}
-                      for p in repository.list_proposals(limit=limit) if p.protective_order]}
+    return {
+        "exits": [
+            {
+                "proposal_id": p.id,
+                "strategy_id": p.strategy_id,
+                **p.protective_order.model_dump(mode="json", exclude={"raw"}),
+            }
+            for p in repository.list_proposals(limit=limit)
+            if p.protective_order
+        ]
+    }
 
 
 @app.post("/broker/exits/place")
@@ -354,12 +395,17 @@ async def protect_proposal(proposal_id: str):
     if not proposal:
         raise HTTPException(status_code=404, detail="proposal not found")
     if not order_workflow.protective.needs_exit(proposal):
-        raise HTTPException(status_code=400, detail="only a filled buy with a protection plan and no exit yet")
+        raise HTTPException(
+            status_code=400,
+            detail="only a filled buy with a protection plan and no exit yet",
+        )
     return await order_workflow.protective.protect(proposal)
 
 
 @app.get("/broker/realized-results")
-async def broker_realized_results(days: int = 90, span: str = "3month", refresh: bool = False):
+async def broker_realized_results(
+    days: int = 90, span: str = "3month", refresh: bool = False
+):
     """Realized profit and loss at the broker, by strategy. ``refresh`` asks the broker again."""
     from datetime import date, timedelta
 
@@ -464,7 +510,9 @@ async def audit_log() -> dict:
 
 
 @app.post("/strategy-parameters/snapshots", response_model=StrategyParameterSnapshot)
-async def create_parameter_snapshot(request: ParameterSnapshotRequest) -> StrategyParameterSnapshot:
+async def create_parameter_snapshot(
+    request: ParameterSnapshotRequest,
+) -> StrategyParameterSnapshot:
     try:
         return parameter_governance_service.create_snapshot(
             request.strategy_id,
@@ -477,20 +525,30 @@ async def create_parameter_snapshot(request: ParameterSnapshotRequest) -> Strate
 
 
 @app.get("/strategy-parameters/snapshots")
-async def list_parameter_snapshots(strategy_id: str | None = None, active_only: bool = False, limit: int = 50) -> dict:
-    return {"snapshots": parameter_governance_service.list_snapshots(strategy_id=strategy_id, active_only=active_only, limit=limit)}
+async def list_parameter_snapshots(
+    strategy_id: str | None = None, active_only: bool = False, limit: int = 50
+) -> dict:
+    return {
+        "snapshots": parameter_governance_service.list_snapshots(
+            strategy_id=strategy_id, active_only=active_only, limit=limit
+        )
+    }
 
 
 @app.get("/strategy-parameters/active/{strategy_id}")
 async def get_active_parameter_snapshot(strategy_id: str):
     snapshot = parameter_governance_service.active_snapshot(strategy_id)
     if not snapshot:
-        raise HTTPException(status_code=404, detail="active parameter snapshot not found")
+        raise HTTPException(
+            status_code=404, detail="active parameter snapshot not found"
+        )
     return snapshot
 
 
 @app.post("/strategy-parameters/changes", response_model=StrategyParameterChange)
-async def propose_parameter_change(request: ParameterChangeRequest) -> StrategyParameterChange:
+async def propose_parameter_change(
+    request: ParameterChangeRequest,
+) -> StrategyParameterChange:
     try:
         return parameter_governance_service.propose(
             request.strategy_id,
@@ -504,20 +562,38 @@ async def propose_parameter_change(request: ParameterChangeRequest) -> StrategyP
 
 
 @app.get("/strategy-parameters/changes")
-async def list_parameter_changes(strategy_id: str | None = None, status: str | None = None, limit: int = 50) -> dict:
-    return {"changes": parameter_governance_service.list_changes(strategy_id=strategy_id, status=status, limit=limit)}
+async def list_parameter_changes(
+    strategy_id: str | None = None, status: str | None = None, limit: int = 50
+) -> dict:
+    return {
+        "changes": parameter_governance_service.list_changes(
+            strategy_id=strategy_id, status=status, limit=limit
+        )
+    }
 
 
-@app.post("/strategy-parameters/changes/{change_id}/approve", response_model=StrategyParameterChange)
-async def approve_parameter_change(change_id: str, request: ParameterDecisionRequest | None = None) -> StrategyParameterChange:
+@app.post(
+    "/strategy-parameters/changes/{change_id}/approve",
+    response_model=StrategyParameterChange,
+)
+async def approve_parameter_change(
+    change_id: str, request: ParameterDecisionRequest | None = None
+) -> StrategyParameterChange:
     try:
-        return parameter_governance_service.approve(change_id, approved_by=request.approved_by if request else None)
+        return parameter_governance_service.approve(
+            change_id, approved_by=request.approved_by if request else None
+        )
     except ValueError as exc:
         raise bad_request(exc) from exc
 
 
-@app.post("/strategy-parameters/changes/{change_id}/reject", response_model=StrategyParameterChange)
-async def reject_parameter_change(change_id: str, request: ParameterDecisionRequest | None = None) -> StrategyParameterChange:
+@app.post(
+    "/strategy-parameters/changes/{change_id}/reject",
+    response_model=StrategyParameterChange,
+)
+async def reject_parameter_change(
+    change_id: str, request: ParameterDecisionRequest | None = None
+) -> StrategyParameterChange:
     try:
         return parameter_governance_service.reject(
             change_id,
@@ -529,14 +605,22 @@ async def reject_parameter_change(change_id: str, request: ParameterDecisionRequ
 
 
 @app.post("/reports/daily", response_model=DailyReviewReport)
-async def generate_daily_report(request: DailyReviewRequest | None = None) -> DailyReviewReport:
+async def generate_daily_report(
+    request: DailyReviewRequest | None = None,
+) -> DailyReviewReport:
     from datetime import date
 
     try:
-        report_date = date.fromisoformat(request.report_date) if request and request.report_date else None
+        report_date = (
+            date.fromisoformat(request.report_date)
+            if request and request.report_date
+            else None
+        )
     except ValueError as exc:
         raise bad_request(ValueError("report_date must use YYYY-MM-DD format")) from exc
-    return daily_review_service.generate(report_date=report_date, notes=request.notes if request else "")
+    return daily_review_service.generate(
+        report_date=report_date, notes=request.notes if request else ""
+    )
 
 
 @app.get("/reports/daily")
@@ -583,7 +667,9 @@ async def list_broker_orders(limit: int = 50) -> dict:
 @app.post("/broker/quotes")
 async def get_equity_quotes(request: SymbolsRequest):
     try:
-        return {"quotes": await order_workflow.broker.get_equity_quotes(request.symbols)}
+        return {
+            "quotes": await order_workflow.broker.get_equity_quotes(request.symbols)
+        }
     except ValueError as exc:
         raise bad_request(exc) from exc
 
@@ -591,7 +677,11 @@ async def get_equity_quotes(request: SymbolsRequest):
 @app.post("/broker/tradability")
 async def get_equity_tradability(request: SymbolsRequest):
     try:
-        return {"tradability": await order_workflow.broker.get_equity_tradability(request.symbols)}
+        return {
+            "tradability": await order_workflow.broker.get_equity_tradability(
+                request.symbols
+            )
+        }
     except ValueError as exc:
         raise bad_request(exc) from exc
 
@@ -610,7 +700,9 @@ async def dashboard_summary() -> dict:
         "proposal_count": len(proposals),
         "backtest_count": len(repository.list_backtests(limit=1_000)),
         "observation_count": len(repository.list_observations(limit=1_000)),
-        "open_position_count": len([position for position in positions if abs(position.quantity) > 1e-12]),
+        "open_position_count": len(
+            [position for position in positions if abs(position.quantity) > 1e-12]
+        ),
         "recent_proposals": proposals[:10],
         "positions": positions,
     }
@@ -622,8 +714,14 @@ async def record_observation(record: ObservationRecord) -> ObservationRecord:
 
 
 @app.get("/observations")
-async def list_observations(status: str | None = None, symbol: str | None = None, limit: int = 50) -> dict:
-    return {"observations": observation_service.list(status=status, symbol=symbol, limit=limit)}
+async def list_observations(
+    status: str | None = None, symbol: str | None = None, limit: int = 50
+) -> dict:
+    return {
+        "observations": observation_service.list(
+            status=status, symbol=symbol, limit=limit
+        )
+    }
 
 
 @app.get("/observations/{observation_id}")
@@ -635,9 +733,13 @@ async def get_observation(observation_id: str):
 
 
 @app.patch("/observations/{observation_id}", response_model=ObservationRecord)
-async def update_observation(observation_id: str, request: ObservationUpdateRequest) -> ObservationRecord:
+async def update_observation(
+    observation_id: str, request: ObservationUpdateRequest
+) -> ObservationRecord:
     try:
-        return observation_service.update_follow_up(observation_id, request.follow_up, status=request.status)
+        return observation_service.update_follow_up(
+            observation_id, request.follow_up, status=request.status
+        )
     except ValueError as exc:
         raise bad_request(exc) from exc
 
@@ -669,7 +771,11 @@ class IngestBarsRequest(BaseModel):
 async def ingest_price_bars(request: IngestBarsRequest):
     try:
         return await asyncio.to_thread(
-            bar_ingestion.ingest, request.symbols, request.start, request.end, request.lookback_days,
+            bar_ingestion.ingest,
+            request.symbols,
+            request.start,
+            request.end,
+            request.lookback_days,
         )
     except ValueError as exc:
         raise bad_request(exc) from exc
@@ -687,7 +793,10 @@ async def run_research(request: ResearchRequest):
     research.analyze worker task for scheduled use."""
     try:
         return await asyncio.to_thread(
-            research_service.analyze, request.symbol, request.trade_date, request.analysts,
+            research_service.analyze,
+            request.symbol,
+            request.trade_date,
+            request.analysts,
         )
     except ValueError as exc:
         raise bad_request(exc) from exc
@@ -695,7 +804,21 @@ async def run_research(request: ResearchRequest):
 
 @app.get("/research/runs")
 async def list_research_runs(symbol: str | None = None, limit: int = 50):
-    return {"runs": repository.list_research_runs(symbol=symbol, limit=limit)}
+    """Runs without their evidence text (it can be large); fetch one run for the full text."""
+    runs = repository.list_research_runs(symbol=symbol, limit=limit)
+    return {
+        "runs": [
+            run.model_copy(
+                update={
+                    "evidence": [
+                        {key: item.get(key) for key in ("id", "tool", "args")}
+                        for item in run.evidence
+                    ]
+                }
+            )
+            for run in runs
+        ]
+    }
 
 
 class ResearchProposeRequest(BaseModel):
@@ -703,10 +826,14 @@ class ResearchProposeRequest(BaseModel):
 
 
 @app.post("/research/runs/{run_id}/propose")
-async def propose_from_research(run_id: str, request: ResearchProposeRequest | None = None):
+async def propose_from_research(
+    run_id: str, request: ResearchProposeRequest | None = None
+):
     try:
         return await asyncio.to_thread(
-            research_bridge.propose, run_id, request.agent_id if request else None,
+            research_bridge.propose,
+            run_id,
+            request.agent_id if request else None,
         )
     except ValueError as exc:
         raise bad_request(exc) from exc
@@ -776,7 +903,9 @@ async def build_stored_features(request: StoredFeatureRequest):
 @app.post("/quant/momentum/proposal")
 async def build_momentum_proposal(request: MomentumProposalRequest):
     try:
-        features = feature_engine.build_snapshot(request.bars, lookback=request.lookback)
+        features = feature_engine.build_snapshot(
+            request.bars, lookback=request.lookback
+        )
     except ValueError as exc:
         raise bad_request(exc) from exc
 
@@ -828,7 +957,12 @@ async def run_momentum_backtest(request: MomentumBacktestRequest):
     except ValueError as exc:
         raise bad_request(exc) from exc
     record = repository.save_backtest(backtest_record_from_result(result, config))
-    repository.audit("backtest_recorded", backtest_id=record.id, symbol=record.symbol, strategy_id=record.strategy_id)
+    repository.audit(
+        "backtest_recorded",
+        backtest_id=record.id,
+        symbol=record.symbol,
+        strategy_id=record.strategy_id,
+    )
     return {"record": record, "result": result}
 
 
@@ -852,7 +986,12 @@ async def run_stored_momentum_backtest(request: StoredMomentumBacktestRequest):
     except ValueError as exc:
         raise bad_request(exc) from exc
     record = repository.save_backtest(backtest_record_from_result(result, config))
-    repository.audit("backtest_recorded", backtest_id=record.id, symbol=record.symbol, strategy_id=record.strategy_id)
+    repository.audit(
+        "backtest_recorded",
+        backtest_id=record.id,
+        symbol=record.symbol,
+        strategy_id=record.strategy_id,
+    )
     return {"record": record, "result": result}
 
 
@@ -860,7 +999,12 @@ async def run_stored_momentum_backtest(request: StoredMomentumBacktestRequest):
 async def list_backtests(symbol: str | None = None, limit: int = 50) -> dict:
     from .research.backtest import backtest_for_display
 
-    return {"backtests": [backtest_for_display(record) for record in repository.list_backtests(symbol=symbol, limit=limit)]}
+    return {
+        "backtests": [
+            backtest_for_display(record)
+            for record in repository.list_backtests(symbol=symbol, limit=limit)
+        ]
+    }
 
 
 @app.post("/backtests/scores")
@@ -879,7 +1023,9 @@ async def score_backtests(request: StrategyScoringRequest):
     from .broker_results import latest_realized
     from .scoring import attach_realized
 
-    return {"scores": attach_realized(scorer.score(records), latest_realized(repository))}
+    return {
+        "scores": attach_realized(scorer.score(records), latest_realized(repository))
+    }
 
 
 @app.get("/backtests/{backtest_id}")

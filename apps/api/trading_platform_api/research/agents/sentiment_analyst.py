@@ -27,6 +27,7 @@ from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from ..context import get_instrument_context_from_state, get_language_instruction
 from ..schemas import SentimentReport, render_sentiment_report
 from ..structured import (
+    CITE_EVIDENCE,
     NO_EXTERNAL_TOOLS,
     bind_structured,
     invoke_structured_or_freetext,
@@ -34,7 +35,9 @@ from ..structured import (
 
 
 def _seven_days_back(trade_date: str) -> str:
-    return (datetime.strptime(trade_date, "%Y-%m-%d") - timedelta(days=7)).strftime("%Y-%m-%d")
+    return (datetime.strptime(trade_date, "%Y-%m-%d") - timedelta(days=7)).strftime(
+        "%Y-%m-%d"
+    )
 
 
 def create_sentiment_analyst(llm, feeds):
@@ -58,7 +61,9 @@ def create_sentiment_analyst(llm, feeds):
         # always sees something — either real data or a clear placeholder.
         # ``feeds`` (research_tools.SentimentFeeds) trims every source to the
         # analysis window so a historical run does not see today's chatter (#1220).
-        news_block, stocktwits_block, reddit_block = feeds.collect(ticker, start_date, end_date)
+        news_block, stocktwits_block, reddit_block = feeds.collect(
+            ticker, start_date, end_date
+        )
 
         system_message = _build_system_message(
             ticker=ticker,
@@ -74,13 +79,14 @@ def create_sentiment_analyst(llm, feeds):
                 (
                     "system",
                     "You are a helpful AI assistant, collaborating with other assistants."
-                    " Report what your tools support; another agent decides the trade."
+                    " Report what your tools support; another agent decides the trade. "
+                    + CITE_EVIDENCE
+                    +
                     # No tool-calling here: the data is pre-fetched into the
                     # prompt, so tool-range wording would only invite a
                     # hallucinated tool call (#1130).
                     " Today's date is {current_date}; treat it as 'now' for all analysis. {instrument_context}"
-                    " " + NO_EXTERNAL_TOOLS +
-                    "\n{system_message}",
+                    " " + NO_EXTERNAL_TOOLS + "\n{system_message}",
                 ),
                 MessagesPlaceholder(variable_name="messages"),
             ]
