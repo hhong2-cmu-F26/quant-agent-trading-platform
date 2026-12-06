@@ -1,9 +1,13 @@
 """Queue the trading day's recurring tasks at fixed New York times.
 
 Each job runs at most once per trading day: before queueing, the scheduler
-looks for a task it already queued for that job and date. Weekends are skipped;
-exchange holidays are not modelled, so a holiday cycle will find stale data
-and the live safety check reports it.
+looks for a task it already queued for that job and date. Weekends and NYSE
+holidays are skipped (``data/market_calendar.py``).
+
+The worker can tick the scheduler on every poll (``--schedule``), or an outside
+scheduler such as cron or Windows Task Scheduler can run
+``python -m trading_platform_api.worker_service --tick`` every few minutes: it
+queues the due jobs and exits, and a separately running worker processes them.
 """
 
 from __future__ import annotations
@@ -14,6 +18,7 @@ from datetime import datetime, time
 from zoneinfo import ZoneInfo
 
 from .agent_os import AgentOS
+from .data.market_calendar import is_trading_day
 from .models import Agent, AgentRole, AgentTask
 from .store import Repository
 
@@ -78,7 +83,7 @@ class Scheduler:
     def tick(self, now: datetime | None = None) -> list[AgentTask]:
         """Queue every job whose time has passed today and that has not been queued today."""
         local = (now or datetime.now(NEW_YORK)).astimezone(NEW_YORK)
-        if local.weekday() >= 5:
+        if not is_trading_day(local.date()):
             return []
         day = local.date().isoformat()
         agent_id = self.agent_id()

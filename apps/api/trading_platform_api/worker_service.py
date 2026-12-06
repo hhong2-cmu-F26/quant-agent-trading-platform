@@ -87,6 +87,16 @@ def build_service_from_env(config: WorkerServiceConfig) -> WorkerService:
     return WorkerService(build_worker_from_repository(repository), config)
 
 
+def tick_from_env() -> int:
+    """Queue the due scheduled jobs once and exit; processing is left to the worker."""
+    repository = SQLiteStore(os.getenv("TRADING_PLATFORM_DB_PATH", str(default_db_path())))
+    queued = Scheduler(repository).tick()
+    for task in queued:
+        print(f"queued {task.payload['schedule_job']} ({task.kind}) {task.id}")
+    print(f"scheduler tick queued={len(queued)}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run the quant agent task worker.")
     parser.add_argument("--batch-size", type=int, default=10)
@@ -94,7 +104,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-iterations", type=int, default=None)
     parser.add_argument("--schedule", action="store_true",
                         help="queue the pre-open cycle and post-close jobs (TRADING_PLATFORM_WATCHLIST)")
+    parser.add_argument("--tick", action="store_true",
+                        help="queue the jobs that are due now and exit, for cron or Task Scheduler")
     args = parser.parse_args(argv)
+
+    if args.tick:
+        return tick_from_env()
 
     service = build_service_from_env(
         WorkerServiceConfig(
