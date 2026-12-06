@@ -67,6 +67,13 @@ the dashboard type-check and build, and the compose check.
 - **Secrets inside containers** stay in the mounted credentials file; the
   keychain option doesn't reach into containers.
 
+### Planned next
+
+- **Phase K** in the plan: an evidence gate that holds a research decision at
+  `REVIEW` when its claims don't match their sources, golden evals mined from
+  settled decisions to test research setting changes, and a triage agent that
+  diagnoses the platform's own failures. Not started.
+
 ### Left out on purpose
 
 - Options, crypto, extended-hours and dollar-amount orders: each needs its own

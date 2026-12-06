@@ -323,6 +323,79 @@ fundamentals and news are stored and read point-in-time, the daily review shows
 realized P&L and costs, `--tick` queues due jobs from an outside scheduler, the
 refresh token can live in the keychain, and CI runs on PRs.
 
+### Phase K: Trusting the agents' reasoning (after J)
+
+Phases C to J made the agents' orders safe: code sizes, gates and submits them.
+The reasoning behind a rating is still taken on trust. This phase applies the
+rule from section 2 to that reasoning, gives research changes a fixed test to
+pass, and points an agent at the platform's own failures. Agents stay
+read-only; nothing here places or changes an order.
+
+**K.1 Evidence gate.**
+
+- Every tool result a research run receives is stored as numbered evidence
+  (`[E1]`, `[E2]`, ...) with the tool name, arguments, the as-of date and the
+  full text. Today a run keeps only SHA-256 digests of prompts and responses.
+- The analyst reports, the trader proposal and the portfolio decision cite that
+  evidence. `PortfolioDecision` gains a list of claims, each with its text and
+  the evidence ids behind it.
+- Code checks the claims, not a model: every cited id exists in the run, and
+  every number in a claim (price, EPS, percentage, date) appears in the cited
+  evidence, within rounding.
+- A decision with fewer than a configured share of cited claims, or any claim
+  whose number isn't in its evidence, becomes `REVIEW`, so the bridge creates no
+  proposal. The audit log records which claims failed.
+- The dashboard shows each claim with its evidence, and a run's cited share as a
+  readability measure.
+
+**K.2 Golden evals from settled decisions.**
+
+- A miner builds a fixed evaluation set from decisions whose outcome is known:
+  settled research decisions (alpha against the benchmark) and broker-realized
+  trades from Phase I. Each case holds the symbol, the date, the stored bars,
+  news and fundamentals the agents could see (Phase J), and the outcome.
+- Cases are selected, not sampled: clear wins, clear losses and the cases where
+  the rating and the outcome disagreed most. An operator approves a case before
+  it joins the set, so a noisy outcome doesn't become ground truth.
+- `research.eval {set, parameters?}` replays the set with the active or a
+  proposed parameter snapshot and records hit rate, mean alpha per rating, the
+  evidence gate's pass rate, and tokens. Replays read only stored data, so the
+  same set gives the same inputs every time.
+- A research parameter change (Phase J) carries an eval result as its evidence.
+  The approval shows the result next to the active snapshot's.
+- An eval view compares two snapshots case by case.
+
+**K.3 Triage agent for the platform's own failures.**
+
+- Triggered by a failed task, a live-safety error, a reconciliation mismatch, a
+  broker rejection or an unknown agent order. It also runs on demand from the
+  dashboard.
+- Read-only tools: the audit log, task records and errors, proposals and broker
+  orders, stored bars and documents, the safety report and the worker's logs.
+- Output: a diagnosis whose claims cite evidence under the K.1 rules, a likely
+  cause, and a suggested next step (for example re-ingest bars, re-sign in to
+  Robinhood, cancel a stale order). It is stored with the incident and shown on
+  the dashboard. The operator acts on it; the agent doesn't.
+- Incidents with a confirmed cause become test cases for the triage agent the
+  same way K.2 builds research cases.
+
+**K.4 Later, once K.1 to K.3 exist.**
+
+- **Ask the desk.** A read-only chat on the dashboard that answers questions
+  such as "why did we buy NVDA on the 3rd?" from stored runs, proposals and the
+  audit log, citing evidence the same way.
+- **Dynamic specialists.** A primary agent chooses which analysts and tools each
+  symbol gets (for example a deeper fundamentals pass in earnings week), within
+  the approved analyst set and the token budget. Adopt it only if it beats the
+  fixed graph on the K.2 set.
+- **Entity graph.** Links between companies, sectors, suppliers, fund holdings
+  and politicians, built from stored documents, as a tool for the analysts.
+
+**Done when:** a research decision with an unsupported number is held at
+`REVIEW`, a research parameter change can't be approved without an eval result
+on the golden set, and a failed task or safety error gets a cited diagnosis on
+the dashboard without anyone asking.
+
 ## 6. Dashboard additions
 
 - Research runs: list with rating, cost and status. The detail view shows the
@@ -345,6 +418,7 @@ refresh token can live in the keychain, and CI runs on PRs.
 | G Live readiness | E | large |
 | I Robinhood MCP features | G | large |
 | J Closing the gaps | I | medium |
+| K Trusting the reasoning | J | large |
 
 A and B can run in parallel. D is the most important new code, because it is
 where an LLM's opinion becomes a bounded, reviewable order.
