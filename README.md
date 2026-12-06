@@ -117,7 +117,8 @@ expired session. In place of a static token it can refresh OAuth access tokens
 set ROBINHOOD_MCP_OAUTH_TOKEN_URL=https://...
 set ROBINHOOD_MCP_CLIENT_ID=...
 set ROBINHOOD_MCP_REFRESH_TOKEN=...
-set ROBINHOOD_MCP_REFRESH_TOKEN_PATH=C:\secureh_refresh_token
+set ROBINHOOD_MCP_REFRESH_TOKEN_PATH=C:\secure
+h_refresh_token
 ```
 
 Before trusting the adapter with orders, check that the server offers every
@@ -156,12 +157,47 @@ model that always answers Hold, for dry runs and tests. Other settings:
 `TRADING_PLATFORM_LLM_MAX_TOKENS`, `..._TEMPERATURE`, `..._MAX_RETRIES`,
 `..._TIMEOUT_SECONDS`, `..._EFFORT`, `..._BASE_URL`.
 
+Other providers use the clients adapted from TradingAgents: `google`, `azure`,
+`bedrock`, `openai`, and the OpenAI-compatible hosts (`xai`, `deepseek`, `qwen`,
+`glm`, `minimax`, `openrouter`, `mistral`, `kimi`, `groq`, `nvidia`, `ollama`,
+`openai_compatible`). Install their LangChain packages with
+`pip install -r requirements-providers.txt` and set the provider's key
+(for example `GOOGLE_API_KEY`). `..._EFFORT` maps to Google's thinking level and
+OpenAI's reasoning effort.
+
 Two guards bound what a run can spend. `TRADING_PLATFORM_LLM_DAILY_TOKEN_BUDGET`
 (unset by default) stops a run once the day's tokens, counted across all runs
 created that UTC day, reach it, and refuses new runs until the next day.
 `TRADING_PLATFORM_LLM_MAX_RUN_SECONDS` (default 1800) stops a run that is still
 calling the model after that long. Each run records its token totals and SHA-256
 digests of every prompt and response under `usage`.
+
+## Research from the command line
+
+```bash
+cd apps/api
+python -m trading_platform_api.cli analyze AAPL --date 2025-01-02 --out reports
+python -m trading_platform_api.cli backtest AAPL --start 2025-01-01 --end 2025-02-28 --every 5
+python -m trading_platform_api.cli runs
+python -m trading_platform_api.cli report <run_id>
+```
+
+Runs are stored like any other research run. `GET /research/runs/{id}/report`
+serves the same markdown report, and the dashboard links to it.
+
+Research data comes from Yahoo plus, where available, SEC EDGAR (statements as
+filed, so historical runs see the fundamentals known then), Alpha Vantage
+(`ALPHA_VANTAGE_API_KEY`: fallback bars, fundamentals and an archive of dated
+news), FRED (`FRED_API_KEY`: macro series), Polymarket (live event odds),
+StockTwits and Reddit (for the sentiment analyst; `TYPESAFE_API_KEY` screens
+off-topic posts). Switch any off with `TRADING_PLATFORM_DISABLED_VENDORS`, and
+reorder a data kind with e.g. `TRADING_PLATFORM_STATEMENT_VENDORS=sec_edgar,yfinance`.
+Set `SEC_EDGAR_USER_AGENT` to your own name and email, as SEC asks.
+
+`TRADING_PLATFORM_RESEARCH_CHECKPOINTS=1` makes runs resumable: a run that
+fails part way continues from its last finished step on the next attempt with
+the same symbol, date and settings. Decisions are scored against the index of
+their exchange (SPY for US tickers; override with `TRADING_PLATFORM_BENCHMARK`).
 
 ## Run Worker
 

@@ -28,6 +28,7 @@ import {
   fetchBrokerTradability,
   generateDailyReview,
   proposeFromResearch,
+  researchReportUrl,
   queueAgentTask,
   approveParameterChange,
   proposeParameterChange,
@@ -985,6 +986,9 @@ function ResearchDetail({ run }: { run: ResearchRun }) {
         {run.provider === "scripted" ? "Scripted model (no live LLM)" : `${run.provider}: ${run.deep_model} / ${run.quick_model}`}
         {run.duration_seconds != null ? ` | ${run.duration_seconds.toFixed(1)}s` : ""}
         {run.error ? ` | error: ${run.error}` : ""}
+        {run.resumed_from_step != null ? ` | resumed from step ${run.resumed_from_step}` : ""}
+        {" | "}
+        <a href={researchReportUrl(run.id)} target="_blank" rel="noreferrer">Full report</a>
       </p>
       {sections.filter(([, text]) => text).map(([title, text]) => (
         <details key={title}>

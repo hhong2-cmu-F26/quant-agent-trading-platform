@@ -235,6 +235,7 @@ export type ResearchRun = {
   status: "running" | "completed" | "failed";
   agent_id?: string | null;
   analysts: string[];
+  resumed_from_step?: number | null;
   provider: string;
   deep_model: string;
   quick_model: string;
@@ -276,6 +277,10 @@ export type BridgeResult = {
 };
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
+
+export function researchReportUrl(runId: string): string {
+  return `${API_BASE_URL}/research/runs/${encodeURIComponent(runId)}/report`;
+}
 
 async function getJson<T>(path: string): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, { cache: "no-store" });

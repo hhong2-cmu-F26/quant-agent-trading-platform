@@ -8,10 +8,12 @@ them, and feed the lessons known by a run's date back into that run."""
 from __future__ import annotations
 
 import logging
+import os
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
 
+from ..data.symbols import normalize_symbol
 from ..models import DecisionOutcome, ResearchRun, ResearchRunStatus
 from ..store import Repository
 from .market_tools import MarketDataToolkit
@@ -49,21 +51,60 @@ class Reflector:
         return str(self.llm.invoke(messages).content).strip()
 
 
+# Adapted from TradingAgents default_config benchmark_map / memory.settlement.resolve_benchmark:
+# a ticker's exchange suffix picks its regional index; no suffix means US (SPY).
+BENCHMARK_MAP = {
+    ".NS": "^NSEI", ".BO": "^BSESN", ".T": "^N225", ".TW": "^TWII", ".TWO": "^TWII", ".KS": "^KS11",
+    ".KQ": "^KQ11", ".HK": "^HSI", ".SI": "^STI", ".L": "^FTSE", ".DE": "^GDAXI", ".PA": "^FCHI",
+    ".AS": "^AEX", ".SW": "^SSMI", ".MI": "FTSEMIB.MI", ".TO": "^GSPTSE", ".AX": "^AXJO",
+    ".SS": "000001.SS", ".SZ": "399001.SZ", ".SA": "^BVSP", "": "SPY",
+}
+
+
+def resolve_benchmark(symbol: str, explicit: str | None = None, benchmark_map: dict[str, str] | None = None) -> str:
+    """The index a decision on ``symbol`` is scored against.
+
+    ``explicit`` (or ``TRADING_PLATFORM_BENCHMARK``) overrides everything; otherwise the
+    longest matching exchange suffix wins, and anything unmatched (including US tickers
+    with dots such as BRK.B) takes the no-suffix entry. Returns are compared as
+    percentages, each in its own currency.
+    """
+    explicit = explicit or os.getenv("TRADING_PLATFORM_BENCHMARK") or None
+    if explicit:
+        return normalize_symbol(explicit)
+    mapping = BENCHMARK_MAP if benchmark_map is None else benchmark_map
+    upper = normalize_symbol(symbol) if symbol.strip() else ""
+    for suffix in sorted((k for k in mapping if k), key=len, reverse=True):
+        if upper.endswith(suffix.upper()):
+            return mapping[suffix]
+    return mapping.get("", "SPY")
+
+
 class DecisionMemory:
     def __init__(self, store: Repository, toolkit: MarketDataToolkit, reflector_factory: Callable[[], Reflector],
-                 holding_days: int = 5, benchmark: str = "SPY"):
+                 holding_days: int = 5, benchmark: str | None = None,
+                 benchmark_map: dict[str, str] | None = None):
         self.store = store
         self.toolkit = toolkit
         self._reflector_factory = reflector_factory
         self._reflector: Reflector | None = None
         self.holding_days = holding_days
-        self.benchmark = benchmark
+        self.explicit_benchmark = benchmark
+        self.benchmark_map = benchmark_map
 
     @property
     def reflector(self) -> Reflector:
         if self._reflector is None:
             self._reflector = self._reflector_factory()
         return self._reflector
+
+    @property
+    def benchmark(self) -> str:
+        """The US benchmark (or the explicit override), as a label for reports."""
+        return resolve_benchmark("", self.explicit_benchmark, self.benchmark_map)
+
+    def benchmark_for(self, symbol: str) -> str:
+        return resolve_benchmark(symbol, self.explicit_benchmark, self.benchmark_map)
 
     # -- settle -------------------------------------------------------------------
 
@@ -75,7 +116,7 @@ class DecisionMemory:
         if len(stock) <= self.holding_days:
             return None  # the full holding window has not traded yet
         entry_date, exit_date = stock["Date"].iloc[0], stock["Date"].iloc[self.holding_days]
-        bench = self.toolkit.frame(self.benchmark, (start - timedelta(days=7)).strftime("%Y-%m-%d"), end)
+        bench = self.toolkit.frame(self.benchmark_for(symbol), (start - timedelta(days=7)).strftime("%Y-%m-%d"), end)
         if bench.empty or bench["Date"].iloc[0] > entry_date or bench["Date"].iloc[-1] < exit_date:
             return None
 
@@ -100,14 +141,15 @@ class DecisionMemory:
                     continue
                 raw, bench_ret, resolution_date = result
                 alpha = raw - bench_ret
-                reflection = self.reflector.reflect(run.final_decision, raw, alpha, self.benchmark,
+                benchmark = self.benchmark_for(run.symbol)
+                reflection = self.reflector.reflect(run.final_decision, raw, alpha, benchmark,
                                                     self.holding_days)
             except Exception as exc:  # noqa: BLE001 - stays pending, retried next time
                 logger.warning("could not settle %s %s: %s", run.symbol, run.trade_date, exc)
                 continue
             outcome = self.store.save_decision_outcome(DecisionOutcome(
                 research_run_id=run.id, symbol=run.symbol, trade_date=run.trade_date, rating=run.rating,
-                benchmark=self.benchmark, holding_days=self.holding_days, raw_return=raw,
+                benchmark=benchmark, holding_days=self.holding_days, raw_return=raw,
                 benchmark_return=bench_ret, alpha_return=alpha, resolution_date=resolution_date,
                 reflection=reflection))
             self.store.audit("research_decision_settled", research_run_id=run.id, symbol=run.symbol,

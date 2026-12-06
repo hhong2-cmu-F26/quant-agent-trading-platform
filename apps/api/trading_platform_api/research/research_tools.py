@@ -10,15 +10,94 @@ empty string would read as "nothing happened".
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
-from typing import Annotated
+from dataclasses import dataclass, field
+from typing import Annotated, Any
 
 from langchain_core.tools import tool
 from langgraph.prebuilt import InjectedState
 
-from ..data.date_window import as_of, as_of_window
+from ..data.date_window import as_of, as_of_window, is_historical
 from ..data.errors import NoMarketDataError, VendorError
+from ..data.fallback import first_available
 from ..data.vendors.yahoo_research import YahooResearchVendor
+
+EXTERNAL_VENDORS = ("sec_edgar", "alpha_vantage", "fred", "polymarket", "reddit", "stocktwits")
+
+
+@dataclass
+class DataSources:
+    """The research data vendors a run may use. ``None`` means that vendor is off.
+
+    ``from_env`` turns on every vendor that needs no key, plus those whose key is set,
+    minus any named in ``TRADING_PLATFORM_DISABLED_VENDORS``.
+    """
+
+    yahoo: YahooResearchVendor = field(default_factory=YahooResearchVendor)
+    sec_edgar: Any | None = None
+    fred: Any | None = None
+    polymarket: Any | None = None
+    alpha_vantage: Any | None = None
+    stocktwits: Any | None = None
+    reddit: Any | None = None
+    screen_factory: Callable[[str], Any] | None = None
+
+    @classmethod
+    def from_env(cls, yahoo: YahooResearchVendor | None = None) -> "DataSources":
+        disabled = {v.strip().lower() for v in os.getenv("TRADING_PLATFORM_DISABLED_VENDORS", "").split(",")}
+        sources = cls(yahoo=yahoo or YahooResearchVendor())
+        if "sec_edgar" not in disabled:
+            from ..data.vendors import sec_edgar
+
+            sources.sec_edgar = sec_edgar
+        if "fred" not in disabled and os.getenv("FRED_API_KEY"):
+            from ..data.vendors import fred
+
+            sources.fred = fred
+        if "alpha_vantage" not in disabled and os.getenv("ALPHA_VANTAGE_API_KEY"):
+            from ..data.vendors import alpha_vantage
+
+            sources.alpha_vantage = alpha_vantage
+        if "stocktwits" not in disabled:
+            from ..data.vendors import stocktwits
+
+            sources.stocktwits = stocktwits
+        if "reddit" not in disabled:
+            from ..data.vendors import reddit
+
+            sources.reddit = reddit
+        if os.getenv("TYPESAFE_API_KEY"):
+            from .post_screen import jev_screen
+
+            sources.screen_factory = jev_screen
+        if "polymarket" not in disabled:
+            from ..data.vendors import polymarket
+
+            sources.polymarket = polymarket
+        return sources
+
+    def statement_sources(self, ticker: str, kind: str, freq: str, as_of_date: str | None) -> dict[str, Callable[[], str]]:
+        sources: dict[str, Callable[[], str]] = {
+            "yfinance": lambda: self.yahoo.statement(ticker, kind, freq, as_of_date)}
+        if self.sec_edgar is not None:
+            sources["sec_edgar"] = lambda: getattr(self.sec_edgar, f"get_{kind}")(ticker, freq, as_of_date)
+        if self.alpha_vantage is not None:
+            sources["alpha_vantage"] = lambda: getattr(self.alpha_vantage, f"get_{kind}")(ticker, freq, as_of_date)
+        return sources
+
+    def news_order(self, kind: str, end_date: str | None) -> tuple[str, ...] | None:
+        """Yahoo serves only recent articles; a past window reads Alpha Vantage's archive first."""
+        if os.getenv(f"TRADING_PLATFORM_{kind.upper()}_VENDORS") or self.alpha_vantage is None:
+            return None
+        return ("alpha_vantage", "yfinance") if is_historical(end_date) else None
+
+    def call(self, kind: str, yahoo: Callable[[], str], alpha_vantage: Callable[[], str],
+             order: tuple[str, ...] | None = None) -> str:
+        sources = {"yfinance": yahoo}
+        if self.alpha_vantage is not None:
+            sources["alpha_vantage"] = alpha_vantage
+        return first_available(kind, sources, order)
 
 
 def guarded(name: str, call: Callable[[], str]) -> str:
@@ -30,7 +109,9 @@ def guarded(name: str, call: Callable[[], str]) -> str:
         return f"<{name}: data vendor unavailable ({exc}); do not infer anything from its absence>"
 
 
-def build_news_tools(vendor: YahooResearchVendor) -> tuple:
+def build_news_tools(vendor: YahooResearchVendor, sources: DataSources | None = None) -> tuple:
+    sources = sources or DataSources(yahoo=vendor)
+
     @tool
     def get_news(
         start_date: Annotated[str, "Start date in yyyy-mm-dd format"],
@@ -40,7 +121,9 @@ def build_news_tools(vendor: YahooResearchVendor) -> tuple:
     ) -> str:
         """Retrieve recent news articles about the instrument under analysis."""
         start, end = as_of_window(start_date, end_date, trade_date)
-        return guarded("get_news", lambda: vendor.news(ticker, start, end))
+        return guarded("get_news", lambda: sources.call(
+            "news", lambda: sources.yahoo.news(ticker, start, end),
+            lambda: sources.alpha_vantage.get_news(ticker, start, end), sources.news_order("news", end)))
 
     @tool
     def get_global_news(
@@ -51,12 +134,48 @@ def build_news_tools(vendor: YahooResearchVendor) -> tuple:
     ) -> str:
         """Retrieve global macroeconomic and market news."""
         date = as_of(curr_date, trade_date) or trade_date
-        return guarded("get_global_news", lambda: vendor.global_news(date, look_back_days, limit))
+        return guarded("get_global_news", lambda: sources.call(
+            "global_news", lambda: sources.yahoo.global_news(date, look_back_days, limit),
+            lambda: sources.alpha_vantage.get_global_news(date, look_back_days, limit),
+            sources.news_order("global_news", date)))
 
-    return (get_news, get_global_news)
+    @tool
+    def get_macro_indicators(
+        indicator: Annotated[str, "Macro indicator: a friendly alias such as 'cpi', 'core_pce', 'unemployment', "
+                                  "'fed_funds_rate', '10y_treasury', 'yield_curve', 'real_gdp', 'vix', or a raw "
+                                  "FRED series ID such as 'CPIAUCSL'."],
+        curr_date: Annotated[str, "Current date in yyyy-mm-dd format; the end of the window"],
+        look_back_days: Annotated[int | None, "Trailing window length in days; omit for a 1-year window"] = None,
+        trade_date: Annotated[str, InjectedState("trade_date")] = "",
+    ) -> str:
+        """Retrieve a macroeconomic time series from FRED (policy rates, Treasury yields, inflation, labor,
+        growth): title, units, frequency, latest value, change over the window and recent observations."""
+        date = as_of(curr_date, trade_date) or trade_date
+        return guarded("get_macro_indicators", lambda: sources.fred.get_macro_data(indicator, date, look_back_days))
+
+    @tool
+    def get_prediction_markets(
+        topic: Annotated[str, "Event topic/keyword, e.g. 'Fed rate cut', 'recession 2026', 'US election', "
+                              "or a sector/company event."],
+        limit: Annotated[int | None, "Max markets to return; omit for a default of 6"] = None,
+        trade_date: Annotated[str, InjectedState("trade_date")] = "",
+    ) -> str:
+        """Retrieve live, market-implied probabilities for forward-looking events from Polymarket: the most-traded
+        open markets matching the topic with implied probability, volume, resolution date and recent move."""
+        return guarded("get_prediction_markets",
+                       lambda: sources.polymarket.get_prediction_markets(topic, limit, trade_date or None))
+
+    tools = [get_news, get_global_news]
+    if sources.fred is not None:
+        tools.append(get_macro_indicators)
+    if sources.polymarket is not None:
+        tools.append(get_prediction_markets)
+    return tuple(tools)
 
 
-def build_fundamentals_tools(vendor: YahooResearchVendor) -> tuple:
+def build_fundamentals_tools(vendor: YahooResearchVendor, sources: DataSources | None = None) -> tuple:
+    sources = sources or DataSources(yahoo=vendor)
+
     @tool
     def get_fundamentals(
         curr_date: Annotated[str, "Current date you are trading at, yyyy-mm-dd"],
@@ -64,7 +183,10 @@ def build_fundamentals_tools(vendor: YahooResearchVendor) -> tuple:
         trade_date: Annotated[str, InjectedState("trade_date")] = "",
     ) -> str:
         """Retrieve a company fundamentals overview (valuation, margins, balance-sheet ratios)."""
-        return guarded("get_fundamentals", lambda: vendor.fundamentals(ticker, as_of(curr_date, trade_date)))
+        date = as_of(curr_date, trade_date)
+        return guarded("get_fundamentals", lambda: sources.call(
+            "fundamentals", lambda: sources.yahoo.fundamentals(ticker, date),
+            lambda: sources.alpha_vantage.get_fundamentals(ticker, date)))
 
     def _statement_tool(kind: str, doc: str):
         def run(
@@ -73,7 +195,9 @@ def build_fundamentals_tools(vendor: YahooResearchVendor) -> tuple:
             ticker: Annotated[str, InjectedState("company_of_interest")] = "",
             trade_date: Annotated[str, InjectedState("trade_date")] = "",
         ) -> str:
-            return guarded(f"get_{kind}", lambda: vendor.statement(ticker, kind, freq, as_of(curr_date, trade_date)))
+            date = as_of(curr_date, trade_date)
+            return guarded(f"get_{kind}", lambda: first_available(
+                "statement", sources.statement_sources(ticker, kind, freq or "quarterly", date)))
 
         run.__name__ = f"get_{kind}"
         run.__doc__ = doc
@@ -85,7 +209,9 @@ def build_fundamentals_tools(vendor: YahooResearchVendor) -> tuple:
         trade_date: Annotated[str, InjectedState("trade_date")] = "",
     ) -> str:
         """Retrieve insider transactions for the company under analysis."""
-        return guarded("get_insider_transactions", lambda: vendor.insider_transactions(ticker, trade_date or None))
+        return guarded("get_insider_transactions", lambda: sources.call(
+            "insider", lambda: sources.yahoo.insider_transactions(ticker, trade_date or None),
+            lambda: sources.alpha_vantage.get_insider_transactions(ticker, trade_date or None)))
 
     return (
         get_fundamentals,
@@ -94,3 +220,40 @@ def build_fundamentals_tools(vendor: YahooResearchVendor) -> tuple:
         _statement_tool("income_statement", "Retrieve income statement data for the company under analysis."),
         get_insider_transactions,
     )
+
+
+@dataclass
+class SentimentFeeds:
+    """The three blocks the sentiment analyst reads: news, StockTwits and Reddit.
+
+    Each source is trimmed to the analysis window; a source that is off or failing
+    becomes an explicit placeholder, never an empty block.
+    """
+
+    sources: DataSources
+
+    def news(self, ticker: str, start: str, end: str) -> str:
+        return guarded("get_news", lambda: self.sources.call(
+            "news", lambda: self.sources.yahoo.news(ticker, start, end),
+            lambda: self.sources.alpha_vantage.get_news(ticker, start, end), self.sources.news_order("news", end)))
+
+    def collect(self, ticker: str, start: str, end: str) -> tuple[str, str, str]:
+        screen = self.sources.screen_factory(ticker) if self.sources.screen_factory else None
+        if self.sources.stocktwits is None:
+            stocktwits = "<unavailable: StockTwits is switched off for this run>"
+        else:
+            stocktwits = _safe("StockTwits", lambda: self.sources.stocktwits.fetch_stocktwits_messages(
+                ticker, limit=30, start_date=start, end_date=end, screen=screen))
+        if self.sources.reddit is None:
+            reddit = "<unavailable: Reddit is switched off for this run>"
+        else:
+            reddit = _safe("Reddit", lambda: self.sources.reddit.fetch_reddit_posts(
+                ticker, start_date=start, end_date=end, screen=screen))
+        return self.news(ticker, start, end), stocktwits, reddit
+
+
+def _safe(name: str, call: Callable[[], str]) -> str:
+    try:
+        return call()
+    except Exception as exc:  # noqa: BLE001 - the vendors degrade to text; anything else must not end the run
+        return f"<unavailable: {name} could not be read ({type(exc).__name__}: {exc})>"

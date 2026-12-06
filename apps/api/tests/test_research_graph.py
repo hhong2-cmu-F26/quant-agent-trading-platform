@@ -14,8 +14,13 @@ def _tool(name):
     return t
 
 
+class FakeFeeds:
+    def collect(self, ticker, start, end):
+        return (f"news {start}..{end}", "StockTwits: 7 Bullish / 3 Bearish", "Reddit: r/stocks likes it")
+
+
 TOOLS = {"market": (_tool("get_stock_data"),), "news": (_tool("get_news"),),
-         "fundamentals": (_tool("get_fundamentals"),)}
+         "fundamentals": (_tool("get_fundamentals"),), "social": FakeFeeds()}
 
 
 def scripted_pair(always_call_tools=False):
@@ -39,6 +44,8 @@ def scripted_pair(always_call_tools=False):
             "TraderProposal": {"action": "Buy", "reasoning": "trend", "entry_price": 101.5, "stop_loss": 95.0,
                                "position_sizing": "5%"},
             "PortfolioDecision": {"rating": "Overweight", "executive_summary": "add", "investment_thesis": "trend"},
+            "SentimentReport": {"overall_band": "Mildly Bullish", "overall_score": 6.5, "confidence": "medium",
+                                "narrative": "Retail leans bullish."},
         }[schema.__name__]
 
     quick = ScriptedChatModel(responder=responder, structured_responder=structured)
@@ -79,6 +86,17 @@ def test_unknown_or_toolless_analyst_is_rejected():
     import pytest
 
     with pytest.raises(ValueError):
-        build_research_graph(scripted_pair(), TOOLS, ResearchGraphConfig(analysts=("social",)))
+        build_research_graph(scripted_pair(), TOOLS, ResearchGraphConfig(analysts=("crystal_ball",)))
+    with pytest.raises(ValueError, match="SentimentFeeds"):
+        build_research_graph(scripted_pair(), {}, ResearchGraphConfig(analysts=("social",)))
     with pytest.raises(ValueError):
         build_research_graph(scripted_pair(), {}, ResearchGraphConfig(analysts=("market",)))
+
+
+def test_sentiment_analyst_reads_prefetched_feeds_and_writes_structured_report():
+    llms = scripted_pair()
+    graph = build_research_graph(llms, TOOLS, ResearchGraphConfig(analysts=("social",)))
+    final = graph.invoke(initial_state("AAPL", "2025-01-08"), {"recursion_limit": 100})
+    assert "Mildly Bullish" in final["sentiment_report"]
+    prompt = next(c["prompt"] for c in llms.quick.calls if c.get("schema") == "SentimentReport")
+    assert "news 2025-01-01..2025-01-08" in prompt and "7 Bullish / 3 Bearish" in prompt

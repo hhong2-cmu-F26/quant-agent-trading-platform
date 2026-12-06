@@ -7,6 +7,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
 from .agent_os import AgentOS
@@ -636,6 +637,17 @@ async def propose_from_research(run_id: str, request: ResearchProposeRequest | N
 @app.get("/research/outcomes")
 async def list_decision_outcomes(symbol: str | None = None, limit: int = 100):
     return {"outcomes": repository.list_decision_outcomes(symbol=symbol, limit=limit)}
+
+
+@app.get("/research/runs/{run_id}/report", response_class=PlainTextResponse)
+async def research_run_report(run_id: str) -> str:
+    """The run as one markdown report (TradingAgents' complete_report.md)."""
+    from .research.reporting import render_report
+
+    run = repository.get_research_run(run_id)
+    if not run:
+        raise HTTPException(status_code=404, detail="research run not found")
+    return render_report(run)
 
 
 @app.get("/research/runs/{run_id}")

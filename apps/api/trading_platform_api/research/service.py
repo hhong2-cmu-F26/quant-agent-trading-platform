@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import logging
+import os
 import time
+from pathlib import Path
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any
@@ -14,6 +16,9 @@ from ..data.symbols import normalize_symbol
 from ..data.vendors.yahoo_research import YahooResearchVendor
 from ..models import ResearchRun, ResearchRunStatus, utc_now
 from ..store import Repository
+from ..data.config import cache_dir
+from .checkpointer import checkpoint_step, clear_checkpoint, get_checkpointer, run_signature
+from .checkpointer import thread_id as checkpoint_thread_id
 from .budget import BudgetExceeded, RunGuard, tokens_spent_today
 from .context import build_instrument_context, resolve_instrument_identity
 from .graph import DEFAULT_ANALYSTS, ResearchGraphConfig, build_research_graph, initial_state
@@ -22,7 +27,7 @@ from .market_tools import MarketDataToolkit
 from .memory import DecisionMemory, Reflector
 from .portfolio_context import render_portfolio_context
 from .rating import run_rating
-from .research_tools import build_fundamentals_tools, build_news_tools
+from .research_tools import DataSources, SentimentFeeds, build_fundamentals_tools, build_news_tools
 
 logger = logging.getLogger(__name__)
 
@@ -37,8 +42,9 @@ class ResearchService:
         research_vendor: YahooResearchVendor | None = None,
         graph_config: ResearchGraphConfig | None = None,
         profile_lookup: Callable[[str], dict] | None = None,
-        checkpointer_factory: Callable[[], Any] | None = None,
+        checkpoint_dir: str | Path | None = None,
         use_memory: bool = True,
+        data_sources: DataSources | None = None,
     ):
         self.store = store
         self.settings = settings or LLMSettings.from_env()
@@ -46,9 +52,16 @@ class ResearchService:
         self._llms: LLMPair | None = None
         self.market_tools = MarketDataToolkit(store, ingestion or BarIngestionService(store))
         self.research_vendor = research_vendor or YahooResearchVendor()
+        self.data_sources = data_sources or DataSources.from_env(self.research_vendor)
         self.graph_config = graph_config or ResearchGraphConfig()
         self.profile_lookup = profile_lookup or self.research_vendor.company_profile
-        self.checkpointer_factory = checkpointer_factory
+        # Resumable runs (upstream's checkpoint_enabled): a run that fails part way
+        # resumes from its last completed node on the next analyze of the same
+        # symbol, date and settings. Off unless TRADING_PLATFORM_RESEARCH_CHECKPOINTS is set.
+        if checkpoint_dir is None and os.getenv("TRADING_PLATFORM_RESEARCH_CHECKPOINTS", "").lower() in {
+                "1", "true", "yes", "on"}:
+            checkpoint_dir = cache_dir()
+        self.checkpoint_dir = Path(checkpoint_dir) if checkpoint_dir else None
         self.memory = DecisionMemory(store, self.market_tools, lambda: Reflector(self.llms.quick)) if use_memory else None
 
     @property
@@ -60,8 +73,9 @@ class ResearchService:
     def tools(self) -> dict[str, tuple]:
         return {
             "market": self.market_tools.as_tools(),
-            "news": build_news_tools(self.research_vendor),
-            "fundamentals": build_fundamentals_tools(self.research_vendor),
+            "news": build_news_tools(self.research_vendor, self.data_sources),
+            "fundamentals": build_fundamentals_tools(self.research_vendor, self.data_sources),
+            "social": SentimentFeeds(self.data_sources),
         }
 
     def analyze(self, symbol: str, trade_date: str | None = None, analysts: list[str] | None = None,
@@ -105,14 +119,13 @@ class ResearchService:
 
         started = time.monotonic()
         try:
-            checkpointer = self.checkpointer_factory() if self.checkpointer_factory else None
-            graph = build_research_graph(self.llms, self.tools(), config, checkpointer=checkpointer)
+            state = initial_state(symbol, trade_date, instrument_context=run.instrument_context,
+                                  portfolio_context=portfolio_context, past_context=past_context)
             invoke_config: dict[str, Any] = {"recursion_limit": config.recursion_limit, "callbacks": [guard]}
-            if checkpointer is not None:
-                invoke_config["configurable"] = {"thread_id": f"{symbol}:{trade_date}:{run.id}"}
-            final = graph.invoke(initial_state(symbol, trade_date, instrument_context=run.instrument_context,
-                                               portfolio_context=portfolio_context, past_context=past_context),
-                                 invoke_config)
+            if self.checkpoint_dir is None:
+                final = build_research_graph(self.llms, self.tools(), config).invoke(state, invoke_config)
+            else:
+                final = self._invoke_resumable(run, config, state, invoke_config)
         except Exception as exc:
             run.status = ResearchRunStatus.FAILED
             run.error = f"{type(exc).__name__}: {exc}"
@@ -134,6 +147,25 @@ class ResearchService:
                          rating=run.rating, duration_seconds=run.duration_seconds,
                          total_tokens=guard.total_tokens, call_count=len(guard.calls))
         return run
+
+    def _invoke_resumable(self, run: ResearchRun, config: ResearchGraphConfig, state: dict[str, Any],
+                          invoke_config: dict[str, Any]) -> dict[str, Any]:
+        signature = run_signature(",".join(config.analysts), config.max_debate_rounds, config.max_risk_rounds,
+                                  self.settings.provider, self.settings.deep_model, self.settings.quick_model,
+                                  run.instrument_context, run.portfolio_context, run.past_context)
+        thread = checkpoint_thread_id(run.symbol, run.trade_date, signature)
+        step = checkpoint_step(self.checkpoint_dir, run.symbol, run.trade_date, signature)
+        with get_checkpointer(self.checkpoint_dir, run.symbol) as saver:
+            graph = build_research_graph(self.llms, self.tools(), config, checkpointer=saver)
+            if step is not None:
+                run.resumed_from_step = step
+                self.store.audit("research_run_resumed", research_run_id=run.id, symbol=run.symbol,
+                                 trade_date=run.trade_date, step=step)
+            # LangGraph resumes an interrupted thread when invoked with None.
+            final = graph.invoke(None if step is not None else state,
+                                 {**invoke_config, "configurable": {"thread_id": thread}})
+        clear_checkpoint(self.checkpoint_dir, run.symbol, run.trade_date, signature)
+        return final
 
     @staticmethod
     def _fill(run: ResearchRun, final: dict[str, Any]) -> None:
