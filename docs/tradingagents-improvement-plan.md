@@ -331,22 +331,28 @@ rule from section 2 to that reasoning, gives research changes a fixed test to
 pass, and points an agent at the platform's own failures. Agents stay
 read-only; nothing here places or changes an order.
 
-**K.1 Evidence gate.**
+**K.1 Evidence gate.** (Built: `research/evidence.py`.)
 
-- Every tool result a research run receives is stored as numbered evidence
-  (`[E1]`, `[E2]`, ...) with the tool name, arguments, the as-of date and the
-  full text. Today a run keeps only SHA-256 digests of prompts and responses.
-- The analyst reports, the trader proposal and the portfolio decision cite that
-  evidence. `PortfolioDecision` gains a list of claims, each with its text and
-  the evidence ids behind it.
+- Every tool result a research run receives, including the sentiment analyst's
+  pre-fetched feeds, is stored as numbered evidence (`[E1]`, `[E2]`, ...) with the
+  tool name, its arguments and the full text, and is shown to the model with its
+  id. Resumable runs keep the evidence beside the checkpoint, so ids survive a
+  resume.
+- Analysts are told to cite the ids next to the figures they report. The
+  Portfolio Manager sees an index of the evidence, and `PortfolioDecision` gains
+  a list of claims, each with its text and the evidence ids behind it.
 - Code checks the claims, not a model: every cited id exists in the run, and
-  every number in a claim (price, EPS, percentage, date) appears in the cited
-  evidence, within rounding.
-- A decision with fewer than a configured share of cited claims, or any claim
-  whose number isn't in its evidence, becomes `REVIEW`, so the bridge creates no
-  proposal. The audit log records which claims failed.
-- The dashboard shows each claim with its evidence, and a run's cited share as a
-  readability measure.
+  every number in a claim appears in the cited evidence, allowing for rounding,
+  percent forms and K/M/B/T suffixes. Dates must appear as written. Whole numbers
+  from 0 to 10 are exempt, since they are usually counts.
+- A decision that makes no claims, has fewer than the minimum share of claims
+  citing valid evidence (default 80%, the research parameter
+  `evidence_min_cited_share`), or states a figure its evidence doesn't contain is
+  held: the bridge treats it as `REVIEW` and creates no proposal. The rating is
+  kept, so settlement still scores the decision. The audit log records the
+  check, and `TRADING_PLATFORM_EVIDENCE_GATE=false` records without holding.
+- The AI Desk shows each run's check and each claim with its evidence; the
+  markdown report adds the check and the full evidence.
 
 **K.2 Golden evals from settled decisions.**
 
