@@ -35,7 +35,7 @@ After it finishes:
 1. Open the AI Desk tab. Every watchlist symbol has a completed research run,
    or a failure you understand.
 2. For each proposal at `approved_for_execution`, read the research run behind
-   it and decide. Submit by hand from the Orders tab, or reject it.
+   it and decide. Submit it by hand from the Orders tab, or cancel it.
 3. After 16:30 the scheduler settles decisions and writes the daily review.
    Ingest the day's bars (`market_data.ingest_bars`) so paper orders fill, then
    run `broker.reconcile_submitted` and `portfolio.sync`.
