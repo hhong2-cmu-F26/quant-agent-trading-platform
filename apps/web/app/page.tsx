@@ -394,6 +394,9 @@ function Operations({ data }: { data: DashboardData }) {
               <th>Date</th>
               <th>Equity</th>
               <th>Trades</th>
+              <th>Realized</th>
+              <th>LLM tokens</th>
+              <th>LLM cost</th>
               <th>Anomalies</th>
               <th>Generated</th>
             </tr>
@@ -404,6 +407,9 @@ function Operations({ data }: { data: DashboardData }) {
                 <td>-</td>
                 <td>$0</td>
                 <td>0</td>
+                <td>-</td>
+                <td>-</td>
+                <td>-</td>
                 <td>0</td>
                 <td>-</td>
               </tr>
@@ -413,6 +419,9 @@ function Operations({ data }: { data: DashboardData }) {
                   <td>{report.report_date}</td>
                   <td>{money(toNumber(report.account_summary.equity))}</td>
                   <td>{metric(report.trade_summary.filled_order_count)}</td>
+                  <td>{dailyRealized(report.trade_summary.realized_pnl)}</td>
+                  <td>{dailyCost(report.trade_summary.costs, "llm_tokens")}</td>
+                  <td>{dailyCost(report.trade_summary.costs, "llm_cost_usd")}</td>
                   <td>{report.anomalies.length}</td>
                   <td>{time(report.generated_at)}</td>
                 </tr>
@@ -1282,6 +1291,21 @@ function money(value?: number | null) {
 function number(value?: number | null) {
   if (typeof value !== "number") return "0";
   return new Intl.NumberFormat("en-US", { maximumFractionDigits: 4 }).format(value);
+}
+
+function dailyRealized(value: unknown) {
+  if (!value || typeof value !== "object") return "-";
+  const realized = value as { realized_gain?: number; trade_count?: number };
+  if (typeof realized.realized_gain !== "number") return "-";
+  const sign = realized.realized_gain < 0 ? "-" : "";
+  return `${sign}$${Math.abs(realized.realized_gain).toFixed(2)} (${realized.trade_count ?? 0})`;
+}
+
+function dailyCost(value: unknown, key: "llm_tokens" | "llm_cost_usd") {
+  if (!value || typeof value !== "object") return "-";
+  const amount = (value as Record<string, unknown>)[key];
+  if (typeof amount !== "number") return "-";
+  return key === "llm_cost_usd" ? `$${amount.toFixed(2)}` : amount.toLocaleString("en-US");
 }
 
 function metric(value: unknown) {
