@@ -49,3 +49,41 @@ def test_disabled_vendors_are_left_out(monkeypatch):
     assert DataSources.from_env().sec_edgar is None  # conftest disables external vendors
     monkeypatch.setenv("TRADING_PLATFORM_DISABLED_VENDORS", "")
     assert DataSources.from_env().sec_edgar is not None
+
+
+def test_news_tools_offer_macro_and_prediction_markets_only_when_enabled(monkeypatch):
+    from trading_platform_api.research.research_tools import build_news_tools
+
+    class Fred:
+        @staticmethod
+        def get_macro_data(indicator, as_of_date, look_back_days):
+            return f"{indicator} to {as_of_date}"
+
+    yahoo = object()
+    assert [t.name for t in build_news_tools(yahoo, DataSources(yahoo=yahoo))] == ["get_news", "get_global_news"]
+    tools = {t.name: t for t in build_news_tools(yahoo, DataSources(yahoo=yahoo, fred=Fred(), polymarket=object()))}
+    assert set(tools) == {"get_news", "get_global_news", "get_macro_indicators", "get_prediction_markets"}
+    # the model cannot ask past the run's date
+    assert tools["get_macro_indicators"].func("cpi", "2030-01-01", trade_date="2024-05-01") == "cpi to 2024-05-01"
+
+    monkeypatch.setenv("TRADING_PLATFORM_DISABLED_VENDORS", "")
+    monkeypatch.delenv("FRED_API_KEY", raising=False)
+    sources = DataSources.from_env()
+    assert sources.fred is None and sources.polymarket is not None
+    monkeypatch.setenv("FRED_API_KEY", "k")
+    assert DataSources.from_env().fred is not None
+
+
+def test_news_prompt_names_only_offered_tools():
+    from langchain_core.messages import HumanMessage
+
+    from test_research_graph import scripted_pair
+    from trading_platform_api.research.agents.news_analyst import create_news_analyst
+    from trading_platform_api.research.research_tools import build_news_tools
+
+    llms = scripted_pair()
+    yahoo = object()
+    node = create_news_analyst(llms.quick, build_news_tools(yahoo, DataSources(yahoo=yahoo)))
+    node({"trade_date": "2025-01-02", "company_of_interest": "AAPL", "messages": [HumanMessage("AAPL")]})
+    prompt = llms.quick.calls[-1]["prompt"]
+    assert "get_global_news(curr_date" in prompt and "get_macro_indicators" not in prompt

@@ -62,7 +62,7 @@ class ResearchService:
     def tools(self) -> dict[str, tuple]:
         return {
             "market": self.market_tools.as_tools(),
-            "news": build_news_tools(self.research_vendor),
+            "news": build_news_tools(self.research_vendor, self.data_sources),
             "fundamentals": build_fundamentals_tools(self.research_vendor, self.data_sources),
         }
 

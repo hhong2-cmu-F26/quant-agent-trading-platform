@@ -36,6 +36,8 @@ class DataSources:
 
     yahoo: YahooResearchVendor = field(default_factory=YahooResearchVendor)
     sec_edgar: Any | None = None
+    fred: Any | None = None
+    polymarket: Any | None = None
 
     @classmethod
     def from_env(cls, yahoo: YahooResearchVendor | None = None) -> "DataSources":
@@ -45,6 +47,14 @@ class DataSources:
             from ..data.vendors import sec_edgar
 
             sources.sec_edgar = sec_edgar
+        if "fred" not in disabled and os.getenv("FRED_API_KEY"):
+            from ..data.vendors import fred
+
+            sources.fred = fred
+        if "polymarket" not in disabled:
+            from ..data.vendors import polymarket
+
+            sources.polymarket = polymarket
         return sources
 
     def statement_sources(self, ticker: str, kind: str, freq: str, as_of_date: str | None) -> dict[str, Callable[[], str]]:
@@ -64,7 +74,9 @@ def guarded(name: str, call: Callable[[], str]) -> str:
         return f"<{name}: data vendor unavailable ({exc}); do not infer anything from its absence>"
 
 
-def build_news_tools(vendor: YahooResearchVendor) -> tuple:
+def build_news_tools(vendor: YahooResearchVendor, sources: DataSources | None = None) -> tuple:
+    sources = sources or DataSources(yahoo=vendor)
+
     @tool
     def get_news(
         start_date: Annotated[str, "Start date in yyyy-mm-dd format"],
@@ -87,7 +99,38 @@ def build_news_tools(vendor: YahooResearchVendor) -> tuple:
         date = as_of(curr_date, trade_date) or trade_date
         return guarded("get_global_news", lambda: vendor.global_news(date, look_back_days, limit))
 
-    return (get_news, get_global_news)
+    @tool
+    def get_macro_indicators(
+        indicator: Annotated[str, "Macro indicator: a friendly alias such as 'cpi', 'core_pce', 'unemployment', "
+                                  "'fed_funds_rate', '10y_treasury', 'yield_curve', 'real_gdp', 'vix', or a raw "
+                                  "FRED series ID such as 'CPIAUCSL'."],
+        curr_date: Annotated[str, "Current date in yyyy-mm-dd format; the end of the window"],
+        look_back_days: Annotated[int | None, "Trailing window length in days; omit for a 1-year window"] = None,
+        trade_date: Annotated[str, InjectedState("trade_date")] = "",
+    ) -> str:
+        """Retrieve a macroeconomic time series from FRED (policy rates, Treasury yields, inflation, labor,
+        growth): title, units, frequency, latest value, change over the window and recent observations."""
+        date = as_of(curr_date, trade_date) or trade_date
+        return guarded("get_macro_indicators", lambda: sources.fred.get_macro_data(indicator, date, look_back_days))
+
+    @tool
+    def get_prediction_markets(
+        topic: Annotated[str, "Event topic/keyword, e.g. 'Fed rate cut', 'recession 2026', 'US election', "
+                              "or a sector/company event."],
+        limit: Annotated[int | None, "Max markets to return; omit for a default of 6"] = None,
+        trade_date: Annotated[str, InjectedState("trade_date")] = "",
+    ) -> str:
+        """Retrieve live, market-implied probabilities for forward-looking events from Polymarket: the most-traded
+        open markets matching the topic with implied probability, volume, resolution date and recent move."""
+        return guarded("get_prediction_markets",
+                       lambda: sources.polymarket.get_prediction_markets(topic, limit, trade_date or None))
+
+    tools = [get_news, get_global_news]
+    if sources.fred is not None:
+        tools.append(get_macro_indicators)
+    if sources.polymarket is not None:
+        tools.append(get_prediction_markets)
+    return tuple(tools)
 
 
 def build_fundamentals_tools(vendor: YahooResearchVendor, sources: DataSources | None = None) -> tuple:
