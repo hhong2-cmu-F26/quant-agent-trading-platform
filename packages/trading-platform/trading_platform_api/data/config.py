@@ -11,7 +11,9 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-DEFAULT_CACHE_DIR = Path(__file__).resolve().parents[3] / "data" / "cache"  # apps/data, beside the database
+from ..paths import default_data_dir
+
+DEFAULT_CACHE_DIR = default_data_dir() / "cache"
 
 # Vendor order per data kind, first that serves wins. Point-in-time sources come
 # first so a historical run sees what was known then.

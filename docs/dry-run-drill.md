@@ -6,8 +6,9 @@ at its default throughout; with a live broker it is off until you turn it on.
 
 ## Setup
 
+Install the [shared Python package](../packages/trading-platform/README.md) from the repository root.
+
 ```bash
-cd apps/api
 set TRADING_PLATFORM_DB_PATH=C:\drill\platform.db
 set TRADING_PLATFORM_BROKER_GATEWAY=paper
 set TRADING_PLATFORM_PAPER_STARTING_CASH=100000

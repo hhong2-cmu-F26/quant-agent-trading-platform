@@ -1,9 +1,0 @@
-.venv/
-venv/
-__pycache__/
-*.py[cod]
-.pytest_tmp/
-.pytest_cache/
-tests/
-data/
-.env

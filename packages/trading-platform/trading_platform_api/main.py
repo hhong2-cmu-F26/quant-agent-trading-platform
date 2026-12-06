@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import os
 from datetime import datetime
-from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -41,6 +40,7 @@ from .models import (
 )
 from .observations import ObservationService
 from .orders import OrderWorkflow
+from .paths import default_data_dir
 from .paper import PaperTrade, PaperTradingEngine
 from .parameter_governance import ParameterGovernanceService
 from .portfolio_sync import PortfolioSyncService
@@ -70,7 +70,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-DEFAULT_DB_PATH = Path(__file__).resolve().parents[2] / "data" / "trading_platform.db"
+DEFAULT_DB_PATH = default_data_dir() / "trading_platform.db"
 repository = SQLiteStore(os.getenv("TRADING_PLATFORM_DB_PATH", str(DEFAULT_DB_PATH)))
 agent_os = AgentOS(repository)
 order_workflow = OrderWorkflow(

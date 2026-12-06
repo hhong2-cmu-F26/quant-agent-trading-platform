@@ -43,12 +43,11 @@ LLM agents may research, propose, and explain. They do not get final direct auth
 
 ## Layout
 
-```text
-apps/api/                 FastAPI backend core
-apps/web/                 Next.js operator dashboard
-docs/                     architecture and execution plan
-agent_skills/             role-specific agent operating instructions
-```
+- [API](apps/api/README.md) serves the HTTP API and houses the backend tests.
+- [Worker](apps/worker/README.md) runs durable tasks and the scheduler.
+- [Dashboard](apps/web/README.md) is the Next.js operator interface.
+- [Trading platform package](packages/trading-platform/README.md) contains the shared Python implementation.
+- [Design and operations docs](docs/) and [agent instructions](agent_skills/) cover the platform as a whole.
 
 Prompt-derived design notes from the imported Chinese DOCX live in:
 
@@ -62,18 +61,17 @@ docs/step-by-step-implementation-plan.md
 Requires Python 3.11 or newer (the research layer uses `datetime.UTC` and `StrEnum`).
 
 ```bash
-cd apps/api
 py -3.13 -m venv .venv
 .venv\Scripts\activate
-pip install -r requirements.txt
-python -m pytest
-uvicorn trading_platform_api.main:app --reload
+python -m pip install -e "./packages/trading-platform[test]"
+python -m pytest apps/api
+python -m uvicorn trading_platform_api.main:app --reload
 ```
 
 By default the API stores durable state in:
 
 ```text
-apps/api/data/trading_platform.db
+apps/data/trading_platform.db
 ```
 
 Override it with:
@@ -113,7 +111,6 @@ keeps the `Mcp-Session-Id`, reads JSON or event-stream replies and renews an
 expired session. In place of a static token, sign in once in your browser:
 
 ```bash
-cd apps/api
 python -m trading_platform_api.mcp_login
 ```
 
@@ -225,7 +222,7 @@ Other providers use the clients adapted from TradingAgents: `google`, `azure`,
 `bedrock`, `openai`, and the OpenAI-compatible hosts (`xai`, `deepseek`, `qwen`,
 `glm`, `minimax`, `openrouter`, `mistral`, `kimi`, `groq`, `nvidia`, `ollama`,
 `openai_compatible`). Install their LangChain packages with
-`pip install -r requirements-providers.txt` and set the provider's key
+`python -m pip install -e "./packages/trading-platform[providers]"` and set the provider's key
 (for example `GOOGLE_API_KEY`). `..._EFFORT` maps to Google's thinking level and
 OpenAI's reasoning effort.
 
@@ -260,7 +257,6 @@ created directly. Each research run and bridge plan records the
 ## Research from the command line
 
 ```bash
-cd apps/api
 python -m trading_platform_api.cli analyze AAPL --date 2025-01-02 --out reports
 python -m trading_platform_api.cli backtest AAPL --start 2025-01-01 --end 2025-02-28 --every 5
 python -m trading_platform_api.cli runs
@@ -295,7 +291,6 @@ their exchange (SPY for US tickers; override with `TRADING_PLATFORM_BENCHMARK`).
 ## Run Worker
 
 ```bash
-cd apps/api
 python -m trading_platform_api.worker_service
 ```
 
@@ -377,9 +372,8 @@ strategy.score_backtests
 ## Run Frontend
 
 ```bash
-cd apps/web
-npm install
-npm run dev
+npm --prefix apps/web ci
+npm --prefix apps/web run dev
 ```
 
 The dashboard expects the API at:
@@ -425,7 +419,7 @@ GitHub Actions runs the `ci` workflow on pull requests and pushes to `main`.
 | `pylint` | Pylint errors across the API package |
 | `test` | Offline backend tests with the optional provider packages installed, plus a production dashboard build |
 | `types` | TypeScript checks across the dashboard |
-| `compose` | `docker-compose.yml` is valid |
+| `compose` | Validate Compose and build the API and worker images |
 
 To format an edited Python file before opening a PR, install `ruff==0.17.6` and
 run `python -m ruff format --target-version py311 <path-to-file>`.
