@@ -137,7 +137,68 @@ export type StrategyScore = {
   trade_count: number;
   rejected_trade_count: number;
   directional_hit_rate?: number | null;
+  broker_realized_gain?: number | null;
+  broker_trade_count?: number | null;
+  broker_win_rate?: number | null;
   reasons: string[];
+};
+
+export type BrokerExit = {
+  proposal_id: string;
+  strategy_id?: string | null;
+  broker_order_id?: string | null;
+  symbol: string;
+  quantity: number;
+  take_profit_price: number;
+  stop_loss_price: number;
+  status: string;
+  reasons: string[];
+  fill_price?: number | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type TradeApproval = {
+  approval_id: string;
+  state: string;
+  title: string;
+  summary_lines: string[];
+  symbol?: string | null;
+  created_at?: string | null;
+  expires_at?: string | null;
+  stale: boolean;
+};
+
+export type BrokerApprovals = {
+  approvals_required: boolean | null;
+  max_age_minutes: number;
+  approvals: TradeApproval[];
+};
+
+export type UnknownAgentOrder = {
+  id: string;
+  symbol?: string | null;
+  side?: string | null;
+  quantity?: string | null;
+  state?: string | null;
+  created_at?: string | null;
+};
+
+export type RealizedResults = {
+  supported: boolean;
+  start?: string;
+  end?: string;
+  trade_span?: string;
+  window?: { total: number; rate_pct?: number | null; trade_count: number } | null;
+  by_strategy?: Record<string, { realized_gain: number; trade_count: number; win_rate?: number | null }>;
+};
+
+export type BrokerData = {
+  exits: BrokerExit[];
+  approvals: BrokerApprovals | null;
+  unknownOrders: { supported: boolean; unknown: UnknownAgentOrder[] } | null;
+  realized: RealizedResults | null;
+  errors: string[];
 };
 
 export type EquityQuote = {
@@ -441,4 +502,47 @@ export async function rejectParameterChange(changeId: string, reason: string, ap
     approved_by: approvedBy ?? null,
     reason
   });
+}
+
+// Broker oversight reads ask the broker itself, so one failing must not blank the rest.
+export async function loadBrokerData(): Promise<BrokerData> {
+  const [exits, approvals, unknownOrders, realized] = await Promise.allSettled([
+    getJson<{ exits: BrokerExit[] }>("/broker/exits"),
+    getJson<BrokerApprovals>("/broker/approvals"),
+    getJson<{ supported: boolean; unknown: UnknownAgentOrder[] }>("/broker/agent-orders/unknown"),
+    getJson<RealizedResults>("/broker/realized-results")
+  ]);
+  const errors: string[] = [];
+  const value = <T,>(label: string, result: PromiseSettledResult<T>): T | null => {
+    if (result.status === "fulfilled") return result.value;
+    errors.push(`${label}: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`);
+    return null;
+  };
+  return {
+    exits: value("exits", exits)?.exits ?? [],
+    approvals: value("approvals", approvals),
+    unknownOrders: value("unknown orders", unknownOrders),
+    realized: value("realized results", realized),
+    errors
+  };
+}
+
+export async function placeBrokerExits() {
+  return postJson<{ enabled: boolean; placed: unknown[]; blocked: unknown[] }>("/broker/exits/place", {});
+}
+
+export async function syncBrokerExits() {
+  return postJson<{ changed: unknown[] }>("/broker/exits/sync", {});
+}
+
+export async function declineTradeApproval(approvalId: string) {
+  return postJson<{ approval_id: string; declined: boolean }>(`/broker/approvals/${encodeURIComponent(approvalId)}/decline`, {});
+}
+
+export async function declineStaleApprovals() {
+  return postJson<{ declined: string[] }>("/broker/approvals/decline-stale", {});
+}
+
+export async function refreshRealizedResults(days = 90) {
+  return getJson<RealizedResults>(`/broker/realized-results?refresh=true&days=${days}`);
 }

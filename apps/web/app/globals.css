@@ -350,6 +350,8 @@ code {
 }
 
 .badge.completed,
+.badge.active,
+.badge.take-profit-filled,
 .badge.filled,
 .badge.pass,
 .badge.info,
@@ -361,6 +363,9 @@ code {
 }
 
 .badge.failed,
+.badge.blocked,
+.badge.stop-loss-filled,
+.badge.unknown,
 .badge.error,
 .badge.risk-rejected,
 .badge.cancelled,
@@ -371,6 +376,8 @@ code {
 }
 
 .badge.running,
+.badge.pending-approval,
+.badge.stale,
 .badge.warning,
 .badge.pending,
 .badge.broker-reviewed,
@@ -443,4 +450,27 @@ pre.prose {
   max-height: 24rem;
   overflow: auto;
   font-size: 0.8rem;
+}
+
+.panelActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 16px 12px;
+}
+
+.panelNote {
+  margin: 12px 16px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+h3.panelNote {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.fullRow {
+  grid-column: 1 / -1;
 }
