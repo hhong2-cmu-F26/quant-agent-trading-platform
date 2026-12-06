@@ -2,10 +2,12 @@ from pathlib import Path
 
 
 def default_data_dir() -> Path:
-    # Keep editable installs on the shared checkout's existing data directory.
+    # In a checkout, state lives in data/ at the repository root. A checkout from
+    # before packages/ held every service keeps using its existing apps/data/.
     for parent in Path(__file__).resolve().parents:
         if (parent / "docker-compose.yml").is_file() and (
-            parent / "apps" / "api"
+            parent / "packages" / "api"
         ).is_dir():
-            return parent / "apps" / "data"
+            legacy = parent / "apps" / "data"
+            return legacy if legacy.is_dir() else parent / "data"
     return Path.cwd() / "data"

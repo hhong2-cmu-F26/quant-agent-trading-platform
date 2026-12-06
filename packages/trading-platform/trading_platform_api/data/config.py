@@ -1,7 +1,7 @@
 """Settings shared by the research data vendors, read from the environment.
 
 ``TRADING_PLATFORM_DATA_CACHE_DIR``   where vendors cache raw responses
-                                      (default: apps/data/cache)
+                                      (default: data/cache)
 ``TRADING_PLATFORM_<KIND>_VENDORS``   comma-separated vendor order per data kind,
                                       e.g. STATEMENT_VENDORS=sec_edgar,yfinance
 """

@@ -43,9 +43,12 @@ LLM agents may research, propose, and explain. They do not get final direct auth
 
 ## Layout
 
-- [API](apps/api/README.md) serves the HTTP API and houses the backend tests.
-- [Worker](apps/worker/README.md) runs durable tasks and the scheduler.
-- [Dashboard](apps/web/README.md) is the Next.js operator interface.
+Every deployable service and library lives under [packages/](packages/README.md),
+each with its own README:
+
+- [API](packages/api/README.md) serves the HTTP API and houses the backend tests.
+- [Worker](packages/worker/README.md) runs durable tasks and the scheduler.
+- [Dashboard](packages/web/README.md) is the Next.js operator interface.
 - [Trading platform package](packages/trading-platform/README.md) contains the shared Python implementation.
 - [Design and operations docs](docs/) and [agent instructions](agent_skills/) cover the platform as a whole.
 
@@ -64,14 +67,14 @@ Requires Python 3.11 or newer (the research layer uses `datetime.UTC` and `StrEn
 py -3.13 -m venv .venv
 .venv\Scripts\activate
 python -m pip install -e "./packages/trading-platform[test]"
-python -m pytest apps/api
+python -m pytest packages/api
 python -m uvicorn trading_platform_api.main:app --reload
 ```
 
 By default the API stores durable state in:
 
 ```text
-apps/data/trading_platform.db
+data/trading_platform.db
 ```
 
 Override it with:
@@ -372,8 +375,8 @@ strategy.score_backtests
 ## Run Frontend
 
 ```bash
-npm --prefix apps/web ci
-npm --prefix apps/web run dev
+npm --prefix packages/web ci
+npm --prefix packages/web run dev
 ```
 
 The dashboard expects the API at:
