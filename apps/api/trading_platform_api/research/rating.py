@@ -31,7 +31,7 @@ RATINGS_5_TIER: tuple[str, ...] = (
 # (e.g. ``PortfolioRating(signal)``) should guard with ``is_review`` first.
 RATING_REVIEW = "REVIEW"
 
-_RATING_SET = {r.lower() for r in RATINGS_5_TIER}
+_RATINGS_BY_LABEL = {rating.lower(): rating for rating in (*RATINGS_5_TIER, RATING_REVIEW)}
 
 # Matches "Rating: X" / "rating - X" / "Rating — **X**" — tolerates markdown
 # bold wrappers and any dash or colon a model writes as the separator. "rating"
@@ -52,7 +52,7 @@ _RATING_LINE_RE = re.compile(
 _RATING_SCALE_RE = re.compile(r"rating\s*(scale|options|legend)", re.IGNORECASE)
 
 def extract_rating(text: str) -> str | None:
-    """Extract a 5-tier rating from its label, or ``None`` if there is none.
+    """Extract a 5-tier rating or explicit ``REVIEW``, or ``None`` if neither appears.
 
     Reads an explicit "Rating: X" label (tolerant of markdown bold) in the
     NFKC-normalized text, so fullwidth punctuation like ``Rating：Overweight``
@@ -68,20 +68,20 @@ def extract_rating(text: str) -> str | None:
     # rating: Buy"). Without one, the last label anywhere wins: prose states its
     # rating after discussing the alternatives. Lines presenting the scale itself
     # are a legend the model echoed, not a call.
-    on_own_line = anywhere = None
+    anywhere = None
     for line in norm.splitlines():
         if _RATING_SCALE_RE.search(line):
             continue
         m = _RATING_LINE_RE.match(line)
-        if on_own_line is None and m and m.group(1).lower() in _RATING_SET:
-            on_own_line = m.group(1).capitalize()
+        if m and (rating := _RATINGS_BY_LABEL.get(m.group(1).lower())):
+            return rating
         m = _RATING_LABEL_RE.search(line)
-        if m and m.group(1).lower() in _RATING_SET:
-            anywhere = m.group(1).capitalize()
+        if m and (rating := _RATINGS_BY_LABEL.get(m.group(1).lower())):
+            anywhere = rating
     # Without a label there is no call to read: a rating word in the prose may be
     # one the text argues against ("not a Sell"), and reading it reports a
     # direction nobody decided.
-    return on_own_line or anywhere
+    return anywhere
 
 
 def parse_rating(text: str, default: str = RATING_REVIEW) -> str:
