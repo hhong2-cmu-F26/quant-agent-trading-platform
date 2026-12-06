@@ -54,20 +54,20 @@ def _observed(day: date) -> date:
 @lru_cache(maxsize=64)
 def nyse_holidays(year: int) -> frozenset[date]:
     days = {
-        _nth_weekday(year, 1, 0, 3),               # Martin Luther King Jr. Day
-        _nth_weekday(year, 2, 0, 3),               # Washington's Birthday
-        easter(year) - timedelta(days=2),          # Good Friday
-        _last_weekday(year, 5, 0),                 # Memorial Day
-        _observed(date(year, 7, 4)),               # Independence Day
-        _nth_weekday(year, 9, 0, 1),               # Labor Day
-        _nth_weekday(year, 11, 3, 4),              # Thanksgiving
-        _observed(date(year, 12, 25)),             # Christmas
+        _nth_weekday(year, 1, 0, 3),  # Martin Luther King Jr. Day
+        _nth_weekday(year, 2, 0, 3),  # Washington's Birthday
+        easter(year) - timedelta(days=2),  # Good Friday
+        _last_weekday(year, 5, 0),  # Memorial Day
+        _observed(date(year, 7, 4)),  # Independence Day
+        _nth_weekday(year, 9, 0, 1),  # Labor Day
+        _nth_weekday(year, 11, 3, 4),  # Thanksgiving
+        _observed(date(year, 12, 25)),  # Christmas
     }
     new_year = date(year, 1, 1)
     if new_year.weekday() != 5:  # a Saturday New Year's closes nothing
         days.add(_observed(new_year))
     if year >= 2022:
-        days.add(_observed(date(year, 6, 19)))     # Juneteenth
+        days.add(_observed(date(year, 6, 19)))  # Juneteenth
     return frozenset(days)
 
 
@@ -77,4 +77,8 @@ def extra_closures() -> set[date]:
 
 
 def is_trading_day(day: date) -> bool:
-    return day.weekday() < 5 and day not in nyse_holidays(day.year) and day not in extra_closures()
+    return (
+        day.weekday() < 5
+        and day not in nyse_holidays(day.year)
+        and day not in extra_closures()
+    )

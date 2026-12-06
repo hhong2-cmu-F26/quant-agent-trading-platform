@@ -20,7 +20,11 @@ from .bridge import STRATEGY_ID, BridgeConfig
 from .graph import DEFAULT_ANALYSTS, ResearchGraphConfig
 
 MODEL_KEYS = ("deep_model", "quick_model")
-ROUND_KEYS = {"max_debate_rounds": (1, 5), "max_risk_rounds": (1, 5), "max_tool_rounds": (1, 20)}
+ROUND_KEYS = {
+    "max_debate_rounds": (1, 5),
+    "max_risk_rounds": (1, 5),
+    "max_tool_rounds": (1, 20),
+}
 # Bridge settings: (low, high) bounds, inclusive.
 BRIDGE_KEYS = {
     "target_notional": (1.0, 1_000_000.0),
@@ -41,8 +45,10 @@ def is_research_strategy(strategy_id: str) -> bool:
 def validate_research_parameters(parameters: dict[str, Any]) -> dict[str, Any]:
     unknown = sorted(set(parameters) - ALLOWED_KEYS)
     if unknown:
-        raise ValueError(f"unknown research parameters: {', '.join(unknown)} "
-                         f"(allowed: {', '.join(sorted(ALLOWED_KEYS))})")
+        raise ValueError(
+            f"unknown research parameters: {', '.join(unknown)} "
+            f"(allowed: {', '.join(sorted(ALLOWED_KEYS))})"
+        )
     cleaned: dict[str, Any] = {}
     for key in MODEL_KEYS:
         if key in parameters:
@@ -57,7 +63,9 @@ def validate_research_parameters(parameters: dict[str, Any]) -> dict[str, Any]:
         analysts = [str(a).strip() for a in analysts or [] if str(a).strip()]
         bad = sorted(set(analysts) - set(DEFAULT_ANALYSTS))
         if not analysts or bad:
-            raise ValueError(f"analysts must be a non-empty subset of {', '.join(DEFAULT_ANALYSTS)}")
+            raise ValueError(
+                f"analysts must be a non-empty subset of {', '.join(DEFAULT_ANALYSTS)}"
+            )
         cleaned["analysts"] = list(dict.fromkeys(analysts))
     for key, (low, high) in ROUND_KEYS.items():
         if key in parameters:
@@ -74,21 +82,28 @@ def validate_research_parameters(parameters: dict[str, Any]) -> dict[str, Any]:
             if not low <= value <= high:
                 raise ValueError(f"{key} must be between {low:g} and {high:g}")
             cleaned[key] = value
-    if "default_max_loss_pct" in cleaned and "max_stop_distance_pct" in cleaned \
-            and cleaned["default_max_loss_pct"] > cleaned["max_stop_distance_pct"]:
+    if (
+        "default_max_loss_pct" in cleaned
+        and "max_stop_distance_pct" in cleaned
+        and cleaned["default_max_loss_pct"] > cleaned["max_stop_distance_pct"]
+    ):
         raise ValueError("default_max_loss_pct can't be above max_stop_distance_pct")
     return cleaned
 
 
 def active_research_parameters(store: Repository) -> tuple[dict[str, Any], str | None]:
     """The approved research parameters and the snapshot id, or ({}, None) when none is active."""
-    snapshots = store.list_parameter_snapshots(strategy_id=STRATEGY_ID, active_only=True, limit=1)
+    snapshots = store.list_parameter_snapshots(
+        strategy_id=STRATEGY_ID, active_only=True, limit=1
+    )
     if not snapshots:
         return {}, None
     return dict(snapshots[0].parameters), snapshots[0].id
 
 
-def apply_graph(config: ResearchGraphConfig, params: dict[str, Any]) -> ResearchGraphConfig:
+def apply_graph(
+    config: ResearchGraphConfig, params: dict[str, Any]
+) -> ResearchGraphConfig:
     changes: dict[str, Any] = {key: params[key] for key in ROUND_KEYS if key in params}
     if "analysts" in params:
         changes["analysts"] = tuple(params["analysts"])
@@ -98,4 +113,3 @@ def apply_graph(config: ResearchGraphConfig, params: dict[str, Any]) -> Research
 def apply_bridge(config: BridgeConfig, params: dict[str, Any]) -> BridgeConfig:
     changes = {key: params[key] for key in BRIDGE_KEYS if key in params}
     return replace(config, **changes) if changes else config
-

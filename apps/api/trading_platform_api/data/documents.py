@@ -24,13 +24,19 @@ from .symbols import normalize_symbol
 
 
 def end_of_day(day: str) -> datetime:
-    return datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=UTC) + timedelta(days=1, microseconds=-1)
+    return datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=UTC) + timedelta(
+        days=1, microseconds=-1
+    )
 
 
 class DocumentIngestionService:
-    def __init__(self, store: Repository, yahoo=None,
-                 statements: Callable[[str], dict[str, str]] | None = None,
-                 clock: Callable[[], datetime] = utc_now):
+    def __init__(
+        self,
+        store: Repository,
+        yahoo=None,
+        statements: Callable[[str], dict[str, str]] | None = None,
+        clock: Callable[[], datetime] = utc_now,
+    ):
         if yahoo is None:
             from .vendors.yahoo_research import YahooResearchVendor
 
@@ -48,15 +54,31 @@ class DocumentIngestionService:
             if article.get("pub_date") is None:
                 undated += 1
                 continue
-            key = article.get("link") or f"{article.get('title')}|{article['pub_date'].isoformat()}"
-            documents.append(ResearchDocument(
-                id=document_id("news", symbol, key), kind="news", symbol=symbol,
-                title=article.get("title") or "", body=article.get("summary") or "",
-                source=article.get("publisher") or "", url=article.get("link") or "",
-                published_at=article["pub_date"], fetched_at=fetched))
+            key = (
+                article.get("link")
+                or f"{article.get('title')}|{article['pub_date'].isoformat()}"
+            )
+            documents.append(
+                ResearchDocument(
+                    id=document_id("news", symbol, key),
+                    kind="news",
+                    symbol=symbol,
+                    title=article.get("title") or "",
+                    body=article.get("summary") or "",
+                    source=article.get("publisher") or "",
+                    url=article.get("link") or "",
+                    published_at=article["pub_date"],
+                    fetched_at=fetched,
+                )
+            )
         saved = self.store.save_research_documents(documents)
-        result = {"symbol": symbol, "fetched": len(documents) + undated, "saved": saved,
-                  "already_stored": len(documents) - saved, "skipped_undated": undated}
+        result = {
+            "symbol": symbol,
+            "fetched": len(documents) + undated,
+            "saved": saved,
+            "already_stored": len(documents) - saved,
+            "skipped_undated": undated,
+        }
         self.store.audit("research_documents_ingested", kind="news", **result)
         return result
 
@@ -73,26 +95,53 @@ class DocumentIngestionService:
                 sections.extend(self.statements(symbol).items())
             except Exception as exc:  # noqa: BLE001
                 errors.append(f"statements: {type(exc).__name__}: {exc}")
-        documents = [ResearchDocument(
-            id=document_id("fundamentals", symbol, f"{name}|{fetched.date().isoformat()}"), kind="fundamentals",
-            symbol=symbol, title=name, body=text, source="yfinance" if name == "overview" else "statements",
-            published_at=fetched, fetched_at=fetched) for name, text in sections if text]
+        documents = [
+            ResearchDocument(
+                id=document_id(
+                    "fundamentals", symbol, f"{name}|{fetched.date().isoformat()}"
+                ),
+                kind="fundamentals",
+                symbol=symbol,
+                title=name,
+                body=text,
+                source="yfinance" if name == "overview" else "statements",
+                published_at=fetched,
+                fetched_at=fetched,
+            )
+            for name, text in sections
+            if text
+        ]
         saved = self.store.save_research_documents(documents)
-        result = {"symbol": symbol, "sections": [d.title for d in documents], "saved": saved, "errors": errors}
+        result = {
+            "symbol": symbol,
+            "sections": [d.title for d in documents],
+            "saved": saved,
+            "errors": errors,
+        }
         self.store.audit("research_documents_ingested", kind="fundamentals", **result)
         return result
 
 
-def stored_news(store: Repository, symbol: str, start_date: str, end_date: str, limit: int = 30) -> str | None:
+def stored_news(
+    store: Repository, symbol: str, start_date: str, end_date: str, limit: int = 30
+) -> str | None:
     """Stored articles published in [start_date, end_date], rendered; None when there are none."""
     documents = store.list_research_documents(
-        normalize_symbol(symbol), "news", as_of=end_of_day(end_date),
-        since=datetime.strptime(start_date, "%Y-%m-%d").replace(tzinfo=UTC), limit=limit)
+        normalize_symbol(symbol),
+        "news",
+        as_of=end_of_day(end_date),
+        since=datetime.strptime(start_date, "%Y-%m-%d").replace(tzinfo=UTC),
+        limit=limit,
+    )
     if not documents:
         return None
-    lines = [f"## {normalize_symbol(symbol)} News (stored), from {start_date} to {end_date}:\n"]
+    lines = [
+        f"## {normalize_symbol(symbol)} News (stored), from {start_date} to {end_date}:\n"
+    ]
     for doc in documents:
-        lines.append(f"### {doc.title} (source: {doc.source}, published {doc.published_at.date().isoformat()})")
+        lines.append(
+            f"### {doc.title} (source: {doc.source}, published {doc.published_at.date().isoformat()})"
+        )
         if doc.body:
             lines.append(doc.body)
         if doc.url:
@@ -103,12 +152,17 @@ def stored_news(store: Repository, symbol: str, start_date: str, end_date: str, 
 
 def stored_fundamentals(store: Repository, symbol: str, as_of_date: str) -> str | None:
     """The newest stored fundamentals snapshot fetched on or before ``as_of_date``; None if none."""
-    documents = store.list_research_documents(normalize_symbol(symbol), "fundamentals",
-                                              as_of=end_of_day(as_of_date), limit=50)
+    documents = store.list_research_documents(
+        normalize_symbol(symbol), "fundamentals", as_of=end_of_day(as_of_date), limit=50
+    )
     if not documents:
         return None
     day = documents[0].fetched_at.date()
     sections = [d for d in documents if d.fetched_at.date() == day]
-    header = (f"# Stored fundamentals for {normalize_symbol(symbol)}, as fetched on {day.isoformat()} "
-              f"(the latest snapshot on or before {as_of_date})\n")
-    return header + "\n\n".join(f"## {d.title}\n{d.body}" for d in sorted(sections, key=lambda d: d.title))
+    header = (
+        f"# Stored fundamentals for {normalize_symbol(symbol)}, as fetched on {day.isoformat()} "
+        f"(the latest snapshot on or before {as_of_date})\n"
+    )
+    return header + "\n\n".join(
+        f"## {d.title}\n{d.body}" for d in sorted(sections, key=lambda d: d.title)
+    )

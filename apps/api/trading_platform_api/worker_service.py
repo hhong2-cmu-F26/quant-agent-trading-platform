@@ -37,12 +37,19 @@ class WorkerServiceStats:
 class WorkerService:
     """Polls durable agent tasks with a reusable worker instance."""
 
-    def __init__(self, worker: AgentTaskWorker, config: WorkerServiceConfig | None = None,
-                 scheduler: Scheduler | None = None):
+    def __init__(
+        self,
+        worker: AgentTaskWorker,
+        config: WorkerServiceConfig | None = None,
+        scheduler: Scheduler | None = None,
+    ):
         self.worker = worker
         self.config = config or WorkerServiceConfig()
-        self.scheduler = scheduler if scheduler is not None else (
-            Scheduler(worker.store) if self.config.schedule else None)
+        self.scheduler = (
+            scheduler
+            if scheduler is not None
+            else (Scheduler(worker.store) if self.config.schedule else None)
+        )
         self.stop_requested = False
 
     def stop(self) -> None:
@@ -60,9 +67,16 @@ class WorkerService:
             stats.failed += summary.failed
             stats.batches.append(summary)
 
-            if self.config.max_iterations is not None and stats.iterations >= self.config.max_iterations:
+            if (
+                self.config.max_iterations is not None
+                and stats.iterations >= self.config.max_iterations
+            ):
                 break
-            if summary.processed == 0 and self.config.idle_sleep and self.config.poll_interval_seconds > 0:
+            if (
+                summary.processed == 0
+                and self.config.idle_sleep
+                and self.config.poll_interval_seconds > 0
+            ):
                 time.sleep(self.config.poll_interval_seconds)
         return stats
 
@@ -89,7 +103,9 @@ def build_service_from_env(config: WorkerServiceConfig) -> WorkerService:
 
 def tick_from_env() -> int:
     """Queue the due scheduled jobs once and exit; processing is left to the worker."""
-    repository = SQLiteStore(os.getenv("TRADING_PLATFORM_DB_PATH", str(default_db_path())))
+    repository = SQLiteStore(
+        os.getenv("TRADING_PLATFORM_DB_PATH", str(default_db_path()))
+    )
     queued = Scheduler(repository).tick()
     for task in queued:
         print(f"queued {task.payload['schedule_job']} ({task.kind}) {task.id}")
@@ -102,10 +118,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--batch-size", type=int, default=10)
     parser.add_argument("--poll-interval", type=float, default=2.0)
     parser.add_argument("--max-iterations", type=int, default=None)
-    parser.add_argument("--schedule", action="store_true",
-                        help="queue the pre-open cycle and post-close jobs (TRADING_PLATFORM_WATCHLIST)")
-    parser.add_argument("--tick", action="store_true",
-                        help="queue the jobs that are due now and exit, for cron or Task Scheduler")
+    parser.add_argument(
+        "--schedule",
+        action="store_true",
+        help="queue the pre-open cycle and post-close jobs (TRADING_PLATFORM_WATCHLIST)",
+    )
+    parser.add_argument(
+        "--tick",
+        action="store_true",
+        help="queue the jobs that are due now and exit, for cron or Task Scheduler",
+    )
     args = parser.parse_args(argv)
 
     if args.tick:
@@ -116,7 +138,9 @@ def main(argv: list[str] | None = None) -> int:
             batch_size=args.batch_size,
             poll_interval_seconds=args.poll_interval,
             max_iterations=args.max_iterations,
-            schedule=args.schedule or os.getenv("TRADING_PLATFORM_SCHEDULE_ENABLED", "").lower() in ("1", "true"),
+            schedule=args.schedule
+            or os.getenv("TRADING_PLATFORM_SCHEDULE_ENABLED", "").lower()
+            in ("1", "true"),
         )
     )
     stats = service.run()

@@ -6,7 +6,23 @@ from threading import Lock
 from typing import Protocol
 
 from .market_data import PriceBar
-from .models import AccountState, Agent, AgentMessage, AgentTask, BacktestRecord, BrokerOrderSnapshot, DailyReviewReport, ObservationRecord, OrderProposal, PortfolioPosition, StrategyParameterChange, StrategyParameterSnapshot, ResearchRun, DecisionOutcome, ResearchDocument
+from .models import (
+    AccountState,
+    Agent,
+    AgentMessage,
+    AgentTask,
+    BacktestRecord,
+    BrokerOrderSnapshot,
+    DailyReviewReport,
+    ObservationRecord,
+    OrderProposal,
+    PortfolioPosition,
+    StrategyParameterChange,
+    StrategyParameterSnapshot,
+    ResearchRun,
+    DecisionOutcome,
+    ResearchDocument,
+)
 
 
 def _aware(value: datetime) -> datetime:
@@ -26,15 +42,22 @@ def bars_as_of(bars: list[PriceBar], as_of: datetime | None) -> list[PriceBar]:
     return [bar for bar in ordered if _aware(bar.timestamp) <= cutoff]
 
 
-def prepare_price_bar_batch(current: list[PriceBar], updates: list[PriceBar]) -> list[PriceBar]:
+def prepare_price_bar_batch(
+    current: list[PriceBar], updates: list[PriceBar]
+) -> list[PriceBar]:
     """Validate the resulting price basis and retain known splits when a source omits them."""
     merged = {(bar.symbol, bar.timestamp.isoformat()): bar for bar in current}
     prepared = []
     for bar in updates:
         key = (bar.symbol, bar.timestamp.isoformat())
         previous = merged.get(key)
-        if (bar.price_basis == "as_traded" and bar.split_ratio is None
-                and previous and previous.price_basis == bar.price_basis and previous.split_ratio is not None):
+        if (
+            bar.price_basis == "as_traded"
+            and bar.split_ratio is None
+            and previous
+            and previous.price_basis == bar.price_basis
+            and previous.split_ratio is not None
+        ):
             bar = bar.model_copy(update={"split_ratio": previous.split_ratio})
         prepared.append(bar)
         merged[key] = bar
@@ -43,7 +66,9 @@ def prepare_price_bar_batch(current: list[PriceBar], updates: list[PriceBar]) ->
         by_symbol.setdefault(bar.symbol, set()).add(bar.price_basis)
     for symbol, bases in by_symbol.items():
         if len(bases) > 1:
-            raise ValueError(f"{symbol} bar update would mix price bases; replace the entire legacy series")
+            raise ValueError(
+                f"{symbol} bar update would mix price bases; replace the entire legacy series"
+            )
     return prepared
 
 
@@ -53,19 +78,31 @@ class Repository(Protocol):
     def list_agents(self) -> list[Agent]: ...
     def add_task(self, task: AgentTask) -> AgentTask: ...
     def get_task(self, task_id: str) -> AgentTask | None: ...
-    def list_tasks(self, status: str | None = None, limit: int = 20) -> list[AgentTask]: ...
-    def list_tasks_for_agent(self, agent_id: str, status: str | None = None, limit: int = 20) -> list[AgentTask]: ...
+    def list_tasks(
+        self, status: str | None = None, limit: int = 20
+    ) -> list[AgentTask]: ...
+    def list_tasks_for_agent(
+        self, agent_id: str, status: str | None = None, limit: int = 20
+    ) -> list[AgentTask]: ...
     def save_task(self, task: AgentTask) -> AgentTask: ...
     def add_message(self, message: AgentMessage) -> AgentMessage: ...
     def get_message(self, message_id: str) -> AgentMessage | None: ...
-    def list_messages(self, unread_only: bool = False, limit: int = 20) -> list[AgentMessage]: ...
-    def list_messages_for_agent(self, agent_id: str, unread_only: bool = False, limit: int = 20) -> list[AgentMessage]: ...
+    def list_messages(
+        self, unread_only: bool = False, limit: int = 20
+    ) -> list[AgentMessage]: ...
+    def list_messages_for_agent(
+        self, agent_id: str, unread_only: bool = False, limit: int = 20
+    ) -> list[AgentMessage]: ...
     def save_message(self, message: AgentMessage) -> AgentMessage: ...
     def add_proposal(self, proposal: OrderProposal) -> OrderProposal: ...
     def get_proposal(self, proposal_id: str) -> OrderProposal | None: ...
-    def list_proposals(self, status: str | None = None, limit: int | None = 50) -> list[OrderProposal]: ...
+    def list_proposals(
+        self, status: str | None = None, limit: int | None = 50
+    ) -> list[OrderProposal]: ...
     def save_proposal(self, proposal: OrderProposal) -> OrderProposal: ...
-    def save_broker_order(self, snapshot: BrokerOrderSnapshot) -> BrokerOrderSnapshot: ...
+    def save_broker_order(
+        self, snapshot: BrokerOrderSnapshot
+    ) -> BrokerOrderSnapshot: ...
     def get_broker_order(self, broker_order_id: str) -> BrokerOrderSnapshot | None: ...
     def list_broker_orders(self, limit: int = 50) -> list[BrokerOrderSnapshot]: ...
     def save_position(self, position: PortfolioPosition) -> PortfolioPosition: ...
@@ -74,35 +111,64 @@ class Repository(Protocol):
     def save_account_state(self, account: AccountState) -> AccountState: ...
     def get_account_state(self) -> AccountState | None: ...
     def save_price_bars(self, bars: list[PriceBar]) -> list[PriceBar]: ...
-    def list_price_bars(self, symbol: str, limit: int | None = 200, as_of: datetime | None = None) -> list[PriceBar]: ...
+    def list_price_bars(
+        self, symbol: str, limit: int | None = 200, as_of: datetime | None = None
+    ) -> list[PriceBar]: ...
     def save_backtest(self, record: BacktestRecord) -> BacktestRecord: ...
     def get_backtest(self, backtest_id: str) -> BacktestRecord | None: ...
-    def list_backtests(self, symbol: str | None = None, limit: int = 50) -> list[BacktestRecord]: ...
+    def list_backtests(
+        self, symbol: str | None = None, limit: int = 50
+    ) -> list[BacktestRecord]: ...
     def save_observation(self, record: ObservationRecord) -> ObservationRecord: ...
     def get_observation(self, observation_id: str) -> ObservationRecord | None: ...
-    def list_observations(self, status: str | None = None, symbol: str | None = None, limit: int = 50) -> list[ObservationRecord]: ...
+    def list_observations(
+        self, status: str | None = None, symbol: str | None = None, limit: int = 50
+    ) -> list[ObservationRecord]: ...
     def save_daily_report(self, report: DailyReviewReport) -> DailyReviewReport: ...
     def get_daily_report(self, report_id: str) -> DailyReviewReport | None: ...
     def list_daily_reports(self, limit: int = 50) -> list[DailyReviewReport]: ...
-    def save_parameter_snapshot(self, snapshot: StrategyParameterSnapshot) -> StrategyParameterSnapshot: ...
-    def get_parameter_snapshot(self, snapshot_id: str) -> StrategyParameterSnapshot | None: ...
-    def list_parameter_snapshots(self, strategy_id: str | None = None, active_only: bool = False, limit: int = 50) -> list[StrategyParameterSnapshot]: ...
-    def save_parameter_change(self, change: StrategyParameterChange) -> StrategyParameterChange: ...
-    def get_parameter_change(self, change_id: str) -> StrategyParameterChange | None: ...
-    def list_parameter_changes(self, strategy_id: str | None = None, status: str | None = None, limit: int = 50) -> list[StrategyParameterChange]: ...
+    def save_parameter_snapshot(
+        self, snapshot: StrategyParameterSnapshot
+    ) -> StrategyParameterSnapshot: ...
+    def get_parameter_snapshot(
+        self, snapshot_id: str
+    ) -> StrategyParameterSnapshot | None: ...
+    def list_parameter_snapshots(
+        self, strategy_id: str | None = None, active_only: bool = False, limit: int = 50
+    ) -> list[StrategyParameterSnapshot]: ...
+    def save_parameter_change(
+        self, change: StrategyParameterChange
+    ) -> StrategyParameterChange: ...
+    def get_parameter_change(
+        self, change_id: str
+    ) -> StrategyParameterChange | None: ...
+    def list_parameter_changes(
+        self, strategy_id: str | None = None, status: str | None = None, limit: int = 50
+    ) -> list[StrategyParameterChange]: ...
     def save_research_run(self, run: ResearchRun) -> ResearchRun: ...
     def get_research_run(self, run_id: str) -> ResearchRun | None: ...
-    def record_research_plan(self, run_id: str, proposal: OrderProposal | None, outcome: str) -> tuple[str | None, bool]: ...
-    def list_research_runs(self, symbol: str | None = None, limit: int = 50) -> list[ResearchRun]: ...
+    def record_research_plan(
+        self, run_id: str, proposal: OrderProposal | None, outcome: str
+    ) -> tuple[str | None, bool]: ...
+    def list_research_runs(
+        self, symbol: str | None = None, limit: int = 50
+    ) -> list[ResearchRun]: ...
     def save_decision_outcome(self, outcome: DecisionOutcome) -> DecisionOutcome: ...
     def get_decision_outcome(self, research_run_id: str) -> DecisionOutcome | None: ...
-    def list_decision_outcomes(self, symbol: str | None = None, limit: int = 500) -> list[DecisionOutcome]: ...
+    def list_decision_outcomes(
+        self, symbol: str | None = None, limit: int = 500
+    ) -> list[DecisionOutcome]: ...
     def save_research_documents(self, documents: list[ResearchDocument]) -> int: ...
-    def list_research_documents(self, symbol: str, kind: str, as_of: datetime | None = None,
-                                since: datetime | None = None, limit: int = 50) -> list[ResearchDocument]: ...
+    def list_research_documents(
+        self,
+        symbol: str,
+        kind: str,
+        as_of: datetime | None = None,
+        since: datetime | None = None,
+        limit: int = 50,
+    ) -> list[ResearchDocument]: ...
     def audit(self, event_type: str, **payload) -> None: ...
     def list_audit_events(self) -> list[dict]: ...
-
 
 
 def document_id(kind: str, symbol: str, key: str) -> str:
@@ -112,18 +178,30 @@ def document_id(kind: str, symbol: str, key: str) -> str:
     return f"{kind}:{symbol.strip().upper()}:{hashlib.sha256(key.encode('utf-8')).hexdigest()[:20]}"
 
 
-def filter_documents(documents, symbol: str, kind: str, as_of: datetime | None, since: datetime | None,
-                     limit: int) -> list[ResearchDocument]:
+def filter_documents(
+    documents,
+    symbol: str,
+    kind: str,
+    as_of: datetime | None,
+    since: datetime | None,
+    limit: int,
+) -> list[ResearchDocument]:
     """Point-in-time read: documents of the symbol and kind published in [since, as_of], newest first."""
     symbol = symbol.strip().upper()
 
     def aware(value: datetime) -> datetime:
         return value if value.tzinfo else value.replace(tzinfo=UTC)
 
-    kept = [d for d in documents if d.symbol == symbol and d.kind == kind
-            and (as_of is None or aware(d.published_at) <= aware(as_of))
-            and (since is None or aware(d.published_at) >= aware(since))]
+    kept = [
+        d
+        for d in documents
+        if d.symbol == symbol
+        and d.kind == kind
+        and (as_of is None or aware(d.published_at) <= aware(as_of))
+        and (since is None or aware(d.published_at) >= aware(since))
+    ]
     return sorted(kept, key=lambda d: aware(d.published_at), reverse=True)[:limit]
+
 
 @dataclass
 class InMemoryStore:
@@ -138,14 +216,20 @@ class InMemoryStore:
     backtests: dict[str, BacktestRecord] = field(default_factory=dict)
     observations: dict[str, ObservationRecord] = field(default_factory=dict)
     daily_reports: dict[str, DailyReviewReport] = field(default_factory=dict)
-    parameter_snapshots: dict[str, StrategyParameterSnapshot] = field(default_factory=dict)
+    parameter_snapshots: dict[str, StrategyParameterSnapshot] = field(
+        default_factory=dict
+    )
     parameter_changes: dict[str, StrategyParameterChange] = field(default_factory=dict)
     research_runs: dict[str, ResearchRun] = field(default_factory=dict)
     decision_outcomes: dict[str, DecisionOutcome] = field(default_factory=dict)
     research_documents: dict[str, ResearchDocument] = field(default_factory=dict)
     audit_events: list[dict] = field(default_factory=list)
-    _research_plan_lock: Lock = field(default_factory=Lock, init=False, repr=False, compare=False)
-    _price_bar_lock: Lock = field(default_factory=Lock, init=False, repr=False, compare=False)
+    _research_plan_lock: Lock = field(
+        default_factory=Lock, init=False, repr=False, compare=False
+    )
+    _price_bar_lock: Lock = field(
+        default_factory=Lock, init=False, repr=False, compare=False
+    )
 
     def add_agent(self, agent: Agent) -> Agent:
         self.agents[agent.id] = agent
@@ -170,7 +254,9 @@ class InMemoryStore:
             tasks = [task for task in tasks if task.status == status]
         return sorted(tasks, key=lambda task: task.created_at)[:limit]
 
-    def list_tasks_for_agent(self, agent_id: str, status: str | None = None, limit: int = 20) -> list[AgentTask]:
+    def list_tasks_for_agent(
+        self, agent_id: str, status: str | None = None, limit: int = 20
+    ) -> list[AgentTask]:
         tasks = [task for task in self.tasks.values() if task.agent_id == agent_id]
         if status is not None:
             tasks = [task for task in tasks if task.status == status]
@@ -187,14 +273,22 @@ class InMemoryStore:
     def get_message(self, message_id: str) -> AgentMessage | None:
         return self.messages.get(message_id)
 
-    def list_messages(self, unread_only: bool = False, limit: int = 20) -> list[AgentMessage]:
+    def list_messages(
+        self, unread_only: bool = False, limit: int = 20
+    ) -> list[AgentMessage]:
         messages = list(self.messages.values())
         if unread_only:
             messages = [message for message in messages if not message.read]
         return sorted(messages, key=lambda message: message.created_at)[:limit]
 
-    def list_messages_for_agent(self, agent_id: str, unread_only: bool = False, limit: int = 20) -> list[AgentMessage]:
-        messages = [message for message in self.messages.values() if message.agent_id == agent_id]
+    def list_messages_for_agent(
+        self, agent_id: str, unread_only: bool = False, limit: int = 20
+    ) -> list[AgentMessage]:
+        messages = [
+            message
+            for message in self.messages.values()
+            if message.agent_id == agent_id
+        ]
         if unread_only:
             messages = [message for message in messages if not message.read]
         return sorted(messages, key=lambda message: message.created_at)[:limit]
@@ -210,11 +304,17 @@ class InMemoryStore:
     def get_proposal(self, proposal_id: str) -> OrderProposal | None:
         return self.proposals.get(proposal_id)
 
-    def list_proposals(self, status: str | None = None, limit: int | None = 50) -> list[OrderProposal]:
+    def list_proposals(
+        self, status: str | None = None, limit: int | None = 50
+    ) -> list[OrderProposal]:
         proposals = list(self.proposals.values())
         if status is not None:
-            proposals = [proposal for proposal in proposals if proposal.status == status]
-        return sorted(proposals, key=lambda proposal: proposal.created_at, reverse=True)[:limit]
+            proposals = [
+                proposal for proposal in proposals if proposal.status == status
+            ]
+        return sorted(
+            proposals, key=lambda proposal: proposal.created_at, reverse=True
+        )[:limit]
 
     def save_proposal(self, proposal: OrderProposal) -> OrderProposal:
         self.proposals[proposal.id] = proposal
@@ -228,7 +328,11 @@ class InMemoryStore:
         return self.broker_orders.get(broker_order_id)
 
     def list_broker_orders(self, limit: int = 50) -> list[BrokerOrderSnapshot]:
-        return sorted(self.broker_orders.values(), key=lambda snapshot: snapshot.observed_at, reverse=True)[:limit]
+        return sorted(
+            self.broker_orders.values(),
+            key=lambda snapshot: snapshot.observed_at,
+            reverse=True,
+        )[:limit]
 
     def save_position(self, position: PortfolioPosition) -> PortfolioPosition:
         self.positions[position.symbol.upper()] = position
@@ -248,19 +352,32 @@ class InMemoryStore:
         return self.account_state
 
     def save_price_bars(self, bars: list[PriceBar]) -> list[PriceBar]:
-        normalized = [bar.model_copy(update={"symbol": bar.symbol.strip().upper()}) for bar in bars]
+        normalized = [
+            bar.model_copy(update={"symbol": bar.symbol.strip().upper()})
+            for bar in bars
+        ]
         symbols = {bar.symbol for bar in normalized}
         with self._price_bar_lock:
-            current = [bar for (symbol, _), bar in self.price_bars.items() if symbol in symbols]
+            current = [
+                bar for (symbol, _), bar in self.price_bars.items() if symbol in symbols
+            ]
             prepared = prepare_price_bar_batch(current, normalized)
-            self.price_bars.update({(bar.symbol, bar.timestamp.isoformat()): bar for bar in prepared})
+            self.price_bars.update(
+                {(bar.symbol, bar.timestamp.isoformat()): bar for bar in prepared}
+            )
         return prepared
 
-    def list_price_bars(self, symbol: str, limit: int | None = 200, as_of: datetime | None = None) -> list[PriceBar]:
+    def list_price_bars(
+        self, symbol: str, limit: int | None = 200, as_of: datetime | None = None
+    ) -> list[PriceBar]:
         normalized_symbol = symbol.strip().upper()
         with self._price_bar_lock:
-            bars = [bar for (bar_symbol, _), bar in self.price_bars.items() if bar_symbol == normalized_symbol]
-        return bars_as_of(bars, as_of)[-limit if limit is not None else None:]
+            bars = [
+                bar
+                for (bar_symbol, _), bar in self.price_bars.items()
+                if bar_symbol == normalized_symbol
+            ]
+        return bars_as_of(bars, as_of)[-limit if limit is not None else None :]
 
     def save_backtest(self, record: BacktestRecord) -> BacktestRecord:
         self.backtests[record.id] = record
@@ -269,12 +386,20 @@ class InMemoryStore:
     def get_backtest(self, backtest_id: str) -> BacktestRecord | None:
         return self.backtests.get(backtest_id)
 
-    def list_backtests(self, symbol: str | None = None, limit: int = 50) -> list[BacktestRecord]:
+    def list_backtests(
+        self, symbol: str | None = None, limit: int = 50
+    ) -> list[BacktestRecord]:
         records = list(self.backtests.values())
         if symbol is not None:
             normalized_symbol = symbol.strip().upper()
-            records = [record for record in records if record.symbol.upper() == normalized_symbol]
-        return sorted(records, key=lambda record: record.created_at, reverse=True)[:limit]
+            records = [
+                record
+                for record in records
+                if record.symbol.upper() == normalized_symbol
+            ]
+        return sorted(records, key=lambda record: record.created_at, reverse=True)[
+            :limit
+        ]
 
     def save_observation(self, record: ObservationRecord) -> ObservationRecord:
         saved = record.model_copy(update={"symbol": record.symbol.strip().upper()})
@@ -284,14 +409,22 @@ class InMemoryStore:
     def get_observation(self, observation_id: str) -> ObservationRecord | None:
         return self.observations.get(observation_id)
 
-    def list_observations(self, status: str | None = None, symbol: str | None = None, limit: int = 50) -> list[ObservationRecord]:
+    def list_observations(
+        self, status: str | None = None, symbol: str | None = None, limit: int = 50
+    ) -> list[ObservationRecord]:
         records = list(self.observations.values())
         if status is not None:
             records = [record for record in records if record.status == status]
         if symbol is not None:
             normalized_symbol = symbol.strip().upper()
-            records = [record for record in records if record.symbol.upper() == normalized_symbol]
-        return sorted(records, key=lambda record: record.created_at, reverse=True)[:limit]
+            records = [
+                record
+                for record in records
+                if record.symbol.upper() == normalized_symbol
+            ]
+        return sorted(records, key=lambda record: record.created_at, reverse=True)[
+            :limit
+        ]
 
     def save_daily_report(self, report: DailyReviewReport) -> DailyReviewReport:
         self.daily_reports[report.id] = report
@@ -301,37 +434,61 @@ class InMemoryStore:
         return self.daily_reports.get(report_id)
 
     def list_daily_reports(self, limit: int = 50) -> list[DailyReviewReport]:
-        return sorted(self.daily_reports.values(), key=lambda report: report.generated_at, reverse=True)[:limit]
+        return sorted(
+            self.daily_reports.values(),
+            key=lambda report: report.generated_at,
+            reverse=True,
+        )[:limit]
 
-    def save_parameter_snapshot(self, snapshot: StrategyParameterSnapshot) -> StrategyParameterSnapshot:
+    def save_parameter_snapshot(
+        self, snapshot: StrategyParameterSnapshot
+    ) -> StrategyParameterSnapshot:
         self.parameter_snapshots[snapshot.id] = snapshot
         return snapshot
 
-    def get_parameter_snapshot(self, snapshot_id: str) -> StrategyParameterSnapshot | None:
+    def get_parameter_snapshot(
+        self, snapshot_id: str
+    ) -> StrategyParameterSnapshot | None:
         return self.parameter_snapshots.get(snapshot_id)
 
-    def list_parameter_snapshots(self, strategy_id: str | None = None, active_only: bool = False, limit: int = 50) -> list[StrategyParameterSnapshot]:
+    def list_parameter_snapshots(
+        self, strategy_id: str | None = None, active_only: bool = False, limit: int = 50
+    ) -> list[StrategyParameterSnapshot]:
         snapshots = list(self.parameter_snapshots.values())
         if strategy_id is not None:
-            snapshots = [snapshot for snapshot in snapshots if snapshot.strategy_id == strategy_id]
+            snapshots = [
+                snapshot
+                for snapshot in snapshots
+                if snapshot.strategy_id == strategy_id
+            ]
         if active_only:
             snapshots = [snapshot for snapshot in snapshots if snapshot.active]
-        return sorted(snapshots, key=lambda snapshot: snapshot.created_at, reverse=True)[:limit]
+        return sorted(
+            snapshots, key=lambda snapshot: snapshot.created_at, reverse=True
+        )[:limit]
 
-    def save_parameter_change(self, change: StrategyParameterChange) -> StrategyParameterChange:
+    def save_parameter_change(
+        self, change: StrategyParameterChange
+    ) -> StrategyParameterChange:
         self.parameter_changes[change.id] = change
         return change
 
     def get_parameter_change(self, change_id: str) -> StrategyParameterChange | None:
         return self.parameter_changes.get(change_id)
 
-    def list_parameter_changes(self, strategy_id: str | None = None, status: str | None = None, limit: int = 50) -> list[StrategyParameterChange]:
+    def list_parameter_changes(
+        self, strategy_id: str | None = None, status: str | None = None, limit: int = 50
+    ) -> list[StrategyParameterChange]:
         changes = list(self.parameter_changes.values())
         if strategy_id is not None:
-            changes = [change for change in changes if change.strategy_id == strategy_id]
+            changes = [
+                change for change in changes if change.strategy_id == strategy_id
+            ]
         if status is not None:
             changes = [change for change in changes if change.status == status]
-        return sorted(changes, key=lambda change: change.created_at, reverse=True)[:limit]
+        return sorted(changes, key=lambda change: change.created_at, reverse=True)[
+            :limit
+        ]
 
     def save_research_run(self, run: ResearchRun) -> ResearchRun:
         self.research_runs[run.id] = run
@@ -340,7 +497,9 @@ class InMemoryStore:
     def get_research_run(self, run_id: str) -> ResearchRun | None:
         return self.research_runs.get(run_id)
 
-    def record_research_plan(self, run_id: str, proposal: OrderProposal | None, outcome: str) -> tuple[str | None, bool]:
+    def record_research_plan(
+        self, run_id: str, proposal: OrderProposal | None, outcome: str
+    ) -> tuple[str | None, bool]:
         """Store a plan and its optional proposal together, preserving any existing proposal."""
         with self._research_plan_lock:
             run = self.research_runs.get(run_id)
@@ -351,10 +510,14 @@ class InMemoryStore:
             proposal_id = proposal.id if proposal else None
             if proposal:
                 self.proposals[proposal.id] = proposal
-            self.research_runs[run_id] = run.model_copy(update={"proposal_id": proposal_id, "bridge_outcome": outcome})
+            self.research_runs[run_id] = run.model_copy(
+                update={"proposal_id": proposal_id, "bridge_outcome": outcome}
+            )
             return proposal_id, True
 
-    def list_research_runs(self, symbol: str | None = None, limit: int = 50) -> list[ResearchRun]:
+    def list_research_runs(
+        self, symbol: str | None = None, limit: int = 50
+    ) -> list[ResearchRun]:
         runs = list(self.research_runs.values())
         if symbol is not None:
             runs = [run for run in runs if run.symbol == symbol.strip().upper()]
@@ -367,11 +530,15 @@ class InMemoryStore:
     def get_decision_outcome(self, research_run_id: str) -> DecisionOutcome | None:
         return self.decision_outcomes.get(research_run_id)
 
-    def list_decision_outcomes(self, symbol: str | None = None, limit: int = 500) -> list[DecisionOutcome]:
+    def list_decision_outcomes(
+        self, symbol: str | None = None, limit: int = 500
+    ) -> list[DecisionOutcome]:
         outcomes = list(self.decision_outcomes.values())
         if symbol is not None:
             outcomes = [o for o in outcomes if o.symbol == symbol.strip().upper()]
-        return sorted(outcomes, key=lambda o: (o.resolution_date, o.trade_date), reverse=True)[:limit]
+        return sorted(
+            outcomes, key=lambda o: (o.resolution_date, o.trade_date), reverse=True
+        )[:limit]
 
     def save_research_documents(self, documents: list[ResearchDocument]) -> int:
         new = [d for d in documents if d.id not in self.research_documents]
@@ -379,9 +546,17 @@ class InMemoryStore:
             self.research_documents[document.id] = document
         return len(new)
 
-    def list_research_documents(self, symbol: str, kind: str, as_of: datetime | None = None,
-                                since: datetime | None = None, limit: int = 50) -> list[ResearchDocument]:
-        return filter_documents(self.research_documents.values(), symbol, kind, as_of, since, limit)
+    def list_research_documents(
+        self,
+        symbol: str,
+        kind: str,
+        as_of: datetime | None = None,
+        since: datetime | None = None,
+        limit: int = 50,
+    ) -> list[ResearchDocument]:
+        return filter_documents(
+            self.research_documents.values(), symbol, kind, as_of, since, limit
+        )
 
     def audit(self, event_type: str, **payload) -> None:
         self.audit_events.append(

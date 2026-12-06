@@ -18,12 +18,22 @@ from ..data.vendors.yahoo_research import YahooResearchVendor
 from ..models import ResearchRun, ResearchRunStatus, utc_now
 from ..store import Repository
 from ..data.config import cache_dir
-from .checkpointer import checkpoint_step, clear_checkpoint, get_checkpointer, run_signature
+from .checkpointer import (
+    checkpoint_step,
+    clear_checkpoint,
+    get_checkpointer,
+    run_signature,
+)
 from .checkpointer import thread_id as checkpoint_thread_id
 from .budget import BudgetExceeded, RunGuard, tokens_spent_today
 from .context import build_instrument_context, resolve_instrument_identity
 from .parameters import MODEL_KEYS, active_research_parameters, apply_graph
-from .graph import DEFAULT_ANALYSTS, ResearchGraphConfig, build_research_graph, initial_state
+from .graph import (
+    DEFAULT_ANALYSTS,
+    ResearchGraphConfig,
+    build_research_graph,
+    initial_state,
+)
 from .llm import LLMPair, LLMSettings
 from .market_tools import MarketDataToolkit
 from .memory import DecisionMemory, Reflector
@@ -57,9 +67,13 @@ class ResearchService:
         self.store = store
         self.settings = settings or LLMSettings.from_env()
         self._models_before_governance: dict[str, str] | None = None
-        self._llm_factory = llm_factory or (lambda: LLMPair.from_settings(self.settings))
+        self._llm_factory = llm_factory or (
+            lambda: LLMPair.from_settings(self.settings)
+        )
         self._llms: LLMPair | None = None
-        self.market_tools = MarketDataToolkit(store, ingestion or BarIngestionService(store))
+        self.market_tools = MarketDataToolkit(
+            store, ingestion or BarIngestionService(store)
+        )
         self.research_vendor = research_vendor or YahooResearchVendor()
         self.data_sources = data_sources or DataSources.from_env(self.research_vendor)
         self.graph_config = graph_config or ResearchGraphConfig()
@@ -67,12 +81,21 @@ class ResearchService:
         # Resumable runs (upstream's checkpoint_enabled): a run that fails part way
         # resumes from its last completed node on the next analyze of the same
         # symbol, date and settings. Off unless TRADING_PLATFORM_RESEARCH_CHECKPOINTS is set.
-        if checkpoint_dir is None and os.getenv("TRADING_PLATFORM_RESEARCH_CHECKPOINTS", "").lower() in {
-                "1", "true", "yes", "on"}:
+        if checkpoint_dir is None and os.getenv(
+            "TRADING_PLATFORM_RESEARCH_CHECKPOINTS", ""
+        ).lower() in {"1", "true", "yes", "on"}:
             checkpoint_dir = cache_dir()
         self.checkpoint_dir = Path(checkpoint_dir) if checkpoint_dir else None
-        self.memory = DecisionMemory(store, self.market_tools, lambda: Reflector(self.llms.quick),
-                                     guard_factory=self._run_guard) if use_memory else None
+        self.memory = (
+            DecisionMemory(
+                store,
+                self.market_tools,
+                lambda: Reflector(self.llms.quick),
+                guard_factory=self._run_guard,
+            )
+            if use_memory
+            else None
+        )
 
     @property
     def llms(self) -> LLMPair:
@@ -82,47 +105,85 @@ class ResearchService:
 
     def tools(self) -> dict[str, tuple]:
         return {
-            "market": self.market_tools.as_tools() + build_robinhood_market_tools(self.data_sources),
-            "news": build_news_tools(self.research_vendor, self.data_sources, self.store),
-            "fundamentals": build_fundamentals_tools(self.research_vendor, self.data_sources, self.store),
+            "market": self.market_tools.as_tools()
+            + build_robinhood_market_tools(self.data_sources),
+            "news": build_news_tools(
+                self.research_vendor, self.data_sources, self.store
+            ),
+            "fundamentals": build_fundamentals_tools(
+                self.research_vendor, self.data_sources, self.store
+            ),
             "social": SentimentFeeds(self.data_sources),
         }
 
-    def analyze(self, symbol: str, trade_date: str | None = None, analysts: list[str] | None = None,
-                agent_id: str | None = None, portfolio_context: str | None = None,
-                past_context: str | None = None) -> ResearchRun:
+    def analyze(
+        self,
+        symbol: str,
+        trade_date: str | None = None,
+        analysts: list[str] | None = None,
+        agent_id: str | None = None,
+        portfolio_context: str | None = None,
+        past_context: str | None = None,
+    ) -> ResearchRun:
         symbol = normalize_symbol(symbol)
         today = market_today()
         trade_date = trade_date or today
         datetime.strptime(trade_date, "%Y-%m-%d")  # validate
         if portfolio_context is None:
-            portfolio_context = render_portfolio_context(self.store, symbol) if trade_date == today else ""
+            portfolio_context = (
+                render_portfolio_context(self.store, symbol)
+                if trade_date == today
+                else ""
+            )
         params, snapshot_id = active_research_parameters(self.store)
         self._use_models(params)
         config = apply_graph(self.graph_config, params)
         if analysts:
-            config = ResearchGraphConfig(**{**config.__dict__, "analysts": tuple(analysts)})
+            config = ResearchGraphConfig(
+                **{**config.__dict__, "analysts": tuple(analysts)}
+            )
 
         guard = self._run_guard()
         spent = guard.spent_before
         if guard.daily_token_budget is not None and spent >= guard.daily_token_budget:
-            self.store.audit("research_budget_exhausted", symbol=symbol, trade_date=trade_date,
-                             tokens_spent_today=spent, daily_token_budget=self.settings.daily_token_budget)
-            raise BudgetExceeded(f"daily LLM token budget of {self.settings.daily_token_budget} is spent "
-                                 f"({spent} tokens used today)")
+            self.store.audit(
+                "research_budget_exhausted",
+                symbol=symbol,
+                trade_date=trade_date,
+                tokens_spent_today=spent,
+                daily_token_budget=self.settings.daily_token_budget,
+            )
+            raise BudgetExceeded(
+                f"daily LLM token budget of {self.settings.daily_token_budget} is spent "
+                f"({spent} tokens used today)"
+            )
         identity = resolve_instrument_identity(symbol, self.profile_lookup)
         run = ResearchRun(
-            symbol=symbol, trade_date=trade_date, agent_id=agent_id, analysts=list(config.analysts),
-            provider=self.settings.provider, deep_model=self.settings.deep_model,
+            symbol=symbol,
+            trade_date=trade_date,
+            agent_id=agent_id,
+            analysts=list(config.analysts),
+            provider=self.settings.provider,
+            deep_model=self.settings.deep_model,
             quick_model=self.settings.quick_model,
-            instrument_context=build_instrument_context(symbol, "stock", identity, trade_date),
-            portfolio_context=portfolio_context, past_context=past_context or "",
+            instrument_context=build_instrument_context(
+                symbol, "stock", identity, trade_date
+            ),
+            portfolio_context=portfolio_context,
+            past_context=past_context or "",
             parameter_snapshot_id=snapshot_id,
         )
         self.store.save_research_run(run)
-        self.store.audit("research_run_started", research_run_id=run.id, symbol=symbol, trade_date=trade_date,
-                         analysts=run.analysts, deep_model=run.deep_model, quick_model=run.quick_model,
-                         parameter_snapshot_id=snapshot_id)
+        self.store.audit(
+            "research_run_started",
+            research_run_id=run.id,
+            symbol=symbol,
+            trade_date=trade_date,
+            analysts=run.analysts,
+            deep_model=run.deep_model,
+            quick_model=run.quick_model,
+            parameter_snapshot_id=snapshot_id,
+        )
 
         started = time.monotonic()
         try:
@@ -130,11 +191,21 @@ class ResearchService:
                 self.memory.settle_pending(symbol, guard=guard)
                 guard.check()
                 run.past_context = self.memory.past_context(symbol, as_of=trade_date)
-            state = initial_state(symbol, trade_date, instrument_context=run.instrument_context,
-                                  portfolio_context=portfolio_context, past_context=run.past_context)
-            invoke_config: dict[str, Any] = {"recursion_limit": config.recursion_limit, "callbacks": [guard]}
+            state = initial_state(
+                symbol,
+                trade_date,
+                instrument_context=run.instrument_context,
+                portfolio_context=portfolio_context,
+                past_context=run.past_context,
+            )
+            invoke_config: dict[str, Any] = {
+                "recursion_limit": config.recursion_limit,
+                "callbacks": [guard],
+            }
             if self.checkpoint_dir is None:
-                final = build_research_graph(self.llms, self.tools(), config).invoke(state, invoke_config)
+                final = build_research_graph(self.llms, self.tools(), config).invoke(
+                    state, invoke_config
+                )
             else:
                 final = self._invoke_resumable(run, config, state, invoke_config)
         except Exception as exc:
@@ -144,8 +215,13 @@ class ResearchService:
             run.duration_seconds = round(time.monotonic() - started, 3)
             run.usage = guard.usage()
             self.store.save_research_run(run)
-            self.store.audit("research_run_failed", research_run_id=run.id, symbol=symbol, error=run.error,
-                             total_tokens=guard.total_tokens)
+            self.store.audit(
+                "research_run_failed",
+                research_run_id=run.id,
+                symbol=symbol,
+                error=run.error,
+                total_tokens=guard.total_tokens,
+            )
             raise
 
         self._fill(run, final)
@@ -154,9 +230,16 @@ class ResearchService:
         run.duration_seconds = round(time.monotonic() - started, 3)
         run.usage = guard.usage()
         self.store.save_research_run(run)
-        self.store.audit("research_run_completed", research_run_id=run.id, symbol=symbol, trade_date=trade_date,
-                         rating=run.rating, duration_seconds=run.duration_seconds,
-                         total_tokens=guard.total_tokens, call_count=len(guard.calls))
+        self.store.audit(
+            "research_run_completed",
+            research_run_id=run.id,
+            symbol=symbol,
+            trade_date=trade_date,
+            rating=run.rating,
+            duration_seconds=run.duration_seconds,
+            total_tokens=guard.total_tokens,
+            call_count=len(guard.calls),
+        )
         return run
 
     def _use_models(self, params: dict[str, Any]) -> None:
@@ -179,31 +262,64 @@ class ResearchService:
         spent = tokens_spent_today(self.store) if budget is not None else 0
         return RunGuard(self.settings.max_run_seconds, budget, spent_before=spent)
 
-    def _invoke_resumable(self, run: ResearchRun, config: ResearchGraphConfig, state: dict[str, Any],
-                          invoke_config: dict[str, Any]) -> dict[str, Any]:
-        signature = run_signature(",".join(config.analysts), config.max_debate_rounds, config.max_risk_rounds,
-                                  self.settings.provider, self.settings.deep_model, self.settings.quick_model,
-                                  run.instrument_context, run.portfolio_context, run.past_context)
+    def _invoke_resumable(
+        self,
+        run: ResearchRun,
+        config: ResearchGraphConfig,
+        state: dict[str, Any],
+        invoke_config: dict[str, Any],
+    ) -> dict[str, Any]:
+        signature = run_signature(
+            ",".join(config.analysts),
+            config.max_debate_rounds,
+            config.max_risk_rounds,
+            self.settings.provider,
+            self.settings.deep_model,
+            self.settings.quick_model,
+            run.instrument_context,
+            run.portfolio_context,
+            run.past_context,
+        )
         thread = checkpoint_thread_id(run.symbol, run.trade_date, signature)
-        step = checkpoint_step(self.checkpoint_dir, run.symbol, run.trade_date, signature)
+        step = checkpoint_step(
+            self.checkpoint_dir, run.symbol, run.trade_date, signature
+        )
         with get_checkpointer(self.checkpoint_dir, run.symbol) as saver:
-            graph = build_research_graph(self.llms, self.tools(), config, checkpointer=saver)
+            graph = build_research_graph(
+                self.llms, self.tools(), config, checkpointer=saver
+            )
             if step is not None:
                 run.resumed_from_step = step
-                self.store.audit("research_run_resumed", research_run_id=run.id, symbol=run.symbol,
-                                 trade_date=run.trade_date, step=step)
+                self.store.audit(
+                    "research_run_resumed",
+                    research_run_id=run.id,
+                    symbol=run.symbol,
+                    trade_date=run.trade_date,
+                    step=step,
+                )
             # LangGraph resumes an interrupted thread when invoked with None.
-            final = graph.invoke(None if step is not None else state,
-                                 {**invoke_config, "configurable": {"thread_id": thread}})
+            final = graph.invoke(
+                None if step is not None else state,
+                {**invoke_config, "configurable": {"thread_id": thread}},
+            )
         clear_checkpoint(self.checkpoint_dir, run.symbol, run.trade_date, signature)
         return final
 
     @staticmethod
     def _fill(run: ResearchRun, final: dict[str, Any]) -> None:
-        run.reports = {key: final.get(key, "") or "" for key in
-                       ("market_report", "news_report", "fundamentals_report", "sentiment_report")
-                       if final.get(key)}
-        run.investment_debate = final.get("investment_debate_state", {}).get("history", "")
+        run.reports = {
+            key: final.get(key, "") or ""
+            for key in (
+                "market_report",
+                "news_report",
+                "fundamentals_report",
+                "sentiment_report",
+            )
+            if final.get(key)
+        }
+        run.investment_debate = final.get("investment_debate_state", {}).get(
+            "history", ""
+        )
         run.investment_plan = final.get("investment_plan", "") or ""
         run.trader_plan = final.get("trader_investment_plan", "") or ""
         run.trader_proposal = final.get("trader_proposal")

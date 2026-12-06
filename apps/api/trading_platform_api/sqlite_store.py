@@ -10,7 +10,24 @@ from pydantic import BaseModel
 
 from .market_data import PriceBar
 from .store import bars_as_of, filter_documents, prepare_price_bar_batch
-from .models import AccountState, Agent, AgentMessage, AgentTask, BacktestRecord, BrokerOrderSnapshot, DailyReviewReport, ObservationRecord, OrderProposal, PortfolioPosition, StrategyParameterChange, StrategyParameterSnapshot, ResearchRun, DecisionOutcome, ResearchDocument, utc_now
+from .models import (
+    AccountState,
+    Agent,
+    AgentMessage,
+    AgentTask,
+    BacktestRecord,
+    BrokerOrderSnapshot,
+    DailyReviewReport,
+    ObservationRecord,
+    OrderProposal,
+    PortfolioPosition,
+    StrategyParameterChange,
+    StrategyParameterSnapshot,
+    ResearchRun,
+    DecisionOutcome,
+    ResearchDocument,
+    utc_now,
+)
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
 
@@ -58,7 +75,9 @@ class SQLiteStore:
                 """
             )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_objects_kind ON objects(kind)")
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_events(created_at)")
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_events(created_at)"
+            )
 
     def add_agent(self, agent: Agent) -> Agent:
         self._put("agent", agent.id, agent)
@@ -83,8 +102,12 @@ class SQLiteStore:
             tasks = [task for task in tasks if task.status == status]
         return sorted(tasks, key=lambda task: task.created_at)[:limit]
 
-    def list_tasks_for_agent(self, agent_id: str, status: str | None = None, limit: int = 20) -> list[AgentTask]:
-        tasks = [task for task in self._list("task", AgentTask) if task.agent_id == agent_id]
+    def list_tasks_for_agent(
+        self, agent_id: str, status: str | None = None, limit: int = 20
+    ) -> list[AgentTask]:
+        tasks = [
+            task for task in self._list("task", AgentTask) if task.agent_id == agent_id
+        ]
         if status is not None:
             tasks = [task for task in tasks if task.status == status]
         return sorted(tasks, key=lambda task: task.created_at)[:limit]
@@ -100,14 +123,22 @@ class SQLiteStore:
     def get_message(self, message_id: str) -> AgentMessage | None:
         return self._get("message", message_id, AgentMessage)
 
-    def list_messages(self, unread_only: bool = False, limit: int = 20) -> list[AgentMessage]:
+    def list_messages(
+        self, unread_only: bool = False, limit: int = 20
+    ) -> list[AgentMessage]:
         messages = self._list("message", AgentMessage)
         if unread_only:
             messages = [message for message in messages if not message.read]
         return sorted(messages, key=lambda message: message.created_at)[:limit]
 
-    def list_messages_for_agent(self, agent_id: str, unread_only: bool = False, limit: int = 20) -> list[AgentMessage]:
-        messages = [message for message in self._list("message", AgentMessage) if message.agent_id == agent_id]
+    def list_messages_for_agent(
+        self, agent_id: str, unread_only: bool = False, limit: int = 20
+    ) -> list[AgentMessage]:
+        messages = [
+            message
+            for message in self._list("message", AgentMessage)
+            if message.agent_id == agent_id
+        ]
         if unread_only:
             messages = [message for message in messages if not message.read]
         return sorted(messages, key=lambda message: message.created_at)[:limit]
@@ -123,11 +154,17 @@ class SQLiteStore:
     def get_proposal(self, proposal_id: str) -> OrderProposal | None:
         return self._get("proposal", proposal_id, OrderProposal)
 
-    def list_proposals(self, status: str | None = None, limit: int | None = 50) -> list[OrderProposal]:
+    def list_proposals(
+        self, status: str | None = None, limit: int | None = 50
+    ) -> list[OrderProposal]:
         proposals = self._list("proposal", OrderProposal)
         if status is not None:
-            proposals = [proposal for proposal in proposals if proposal.status == status]
-        return sorted(proposals, key=lambda proposal: proposal.created_at, reverse=True)[:limit]
+            proposals = [
+                proposal for proposal in proposals if proposal.status == status
+            ]
+        return sorted(
+            proposals, key=lambda proposal: proposal.created_at, reverse=True
+        )[:limit]
 
     def save_proposal(self, proposal: OrderProposal) -> OrderProposal:
         self._put("proposal", proposal.id, proposal)
@@ -165,7 +202,10 @@ class SQLiteStore:
         return self._get("account_state", "default", AccountState)
 
     def save_price_bars(self, bars: list[PriceBar]) -> list[PriceBar]:
-        normalized = [bar.model_copy(update={"symbol": bar.symbol.strip().upper()}) for bar in bars]
+        normalized = [
+            bar.model_copy(update={"symbol": bar.symbol.strip().upper()})
+            for bar in bars
+        ]
         if not normalized:
             return normalized
         with self._connect() as conn:
@@ -177,21 +217,26 @@ class SQLiteStore:
                     (f"{symbol}:", f"{symbol};"),
                 )
                 # The range can also include a symbol containing a colon.
-                current.extend(bar for bar in (PriceBar.model_validate_json(row[0]) for row in rows)
-                               if bar.symbol == symbol)
+                current.extend(
+                    bar
+                    for bar in (PriceBar.model_validate_json(row[0]) for row in rows)
+                    if bar.symbol == symbol
+                )
             prepared = prepare_price_bar_batch(current, normalized)
             for bar in prepared:
                 self._write_object(conn, "price_bar", self._bar_id(bar), bar)
         return prepared
 
-    def list_price_bars(self, symbol: str, limit: int | None = 200, as_of: datetime | None = None) -> list[PriceBar]:
+    def list_price_bars(
+        self, symbol: str, limit: int | None = 200, as_of: datetime | None = None
+    ) -> list[PriceBar]:
         normalized_symbol = symbol.strip().upper()
         bars = [
             bar
             for bar in self._list("price_bar", PriceBar)
             if bar.symbol.upper() == normalized_symbol
         ]
-        return bars_as_of(bars, as_of)[-limit if limit is not None else None:]
+        return bars_as_of(bars, as_of)[-limit if limit is not None else None :]
 
     def save_backtest(self, record: BacktestRecord) -> BacktestRecord:
         self._put("backtest", record.id, record)
@@ -200,12 +245,20 @@ class SQLiteStore:
     def get_backtest(self, backtest_id: str) -> BacktestRecord | None:
         return self._get("backtest", backtest_id, BacktestRecord)
 
-    def list_backtests(self, symbol: str | None = None, limit: int = 50) -> list[BacktestRecord]:
+    def list_backtests(
+        self, symbol: str | None = None, limit: int = 50
+    ) -> list[BacktestRecord]:
         records = self._list("backtest", BacktestRecord)
         if symbol is not None:
             normalized_symbol = symbol.strip().upper()
-            records = [record for record in records if record.symbol.upper() == normalized_symbol]
-        return sorted(records, key=lambda record: record.created_at, reverse=True)[:limit]
+            records = [
+                record
+                for record in records
+                if record.symbol.upper() == normalized_symbol
+            ]
+        return sorted(records, key=lambda record: record.created_at, reverse=True)[
+            :limit
+        ]
 
     def save_observation(self, record: ObservationRecord) -> ObservationRecord:
         saved = record.model_copy(update={"symbol": record.symbol.strip().upper()})
@@ -215,14 +268,22 @@ class SQLiteStore:
     def get_observation(self, observation_id: str) -> ObservationRecord | None:
         return self._get("observation", observation_id, ObservationRecord)
 
-    def list_observations(self, status: str | None = None, symbol: str | None = None, limit: int = 50) -> list[ObservationRecord]:
+    def list_observations(
+        self, status: str | None = None, symbol: str | None = None, limit: int = 50
+    ) -> list[ObservationRecord]:
         records = self._list("observation", ObservationRecord)
         if status is not None:
             records = [record for record in records if record.status == status]
         if symbol is not None:
             normalized_symbol = symbol.strip().upper()
-            records = [record for record in records if record.symbol.upper() == normalized_symbol]
-        return sorted(records, key=lambda record: record.created_at, reverse=True)[:limit]
+            records = [
+                record
+                for record in records
+                if record.symbol.upper() == normalized_symbol
+            ]
+        return sorted(records, key=lambda record: record.created_at, reverse=True)[
+            :limit
+        ]
 
     def save_daily_report(self, report: DailyReviewReport) -> DailyReviewReport:
         self._put("daily_report", report.id, report)
@@ -238,35 +299,55 @@ class SQLiteStore:
             reverse=True,
         )[:limit]
 
-    def save_parameter_snapshot(self, snapshot: StrategyParameterSnapshot) -> StrategyParameterSnapshot:
+    def save_parameter_snapshot(
+        self, snapshot: StrategyParameterSnapshot
+    ) -> StrategyParameterSnapshot:
         self._put("parameter_snapshot", snapshot.id, snapshot)
         return snapshot
 
-    def get_parameter_snapshot(self, snapshot_id: str) -> StrategyParameterSnapshot | None:
+    def get_parameter_snapshot(
+        self, snapshot_id: str
+    ) -> StrategyParameterSnapshot | None:
         return self._get("parameter_snapshot", snapshot_id, StrategyParameterSnapshot)
 
-    def list_parameter_snapshots(self, strategy_id: str | None = None, active_only: bool = False, limit: int = 50) -> list[StrategyParameterSnapshot]:
+    def list_parameter_snapshots(
+        self, strategy_id: str | None = None, active_only: bool = False, limit: int = 50
+    ) -> list[StrategyParameterSnapshot]:
         snapshots = self._list("parameter_snapshot", StrategyParameterSnapshot)
         if strategy_id is not None:
-            snapshots = [snapshot for snapshot in snapshots if snapshot.strategy_id == strategy_id]
+            snapshots = [
+                snapshot
+                for snapshot in snapshots
+                if snapshot.strategy_id == strategy_id
+            ]
         if active_only:
             snapshots = [snapshot for snapshot in snapshots if snapshot.active]
-        return sorted(snapshots, key=lambda snapshot: snapshot.created_at, reverse=True)[:limit]
+        return sorted(
+            snapshots, key=lambda snapshot: snapshot.created_at, reverse=True
+        )[:limit]
 
-    def save_parameter_change(self, change: StrategyParameterChange) -> StrategyParameterChange:
+    def save_parameter_change(
+        self, change: StrategyParameterChange
+    ) -> StrategyParameterChange:
         self._put("parameter_change", change.id, change)
         return change
 
     def get_parameter_change(self, change_id: str) -> StrategyParameterChange | None:
         return self._get("parameter_change", change_id, StrategyParameterChange)
 
-    def list_parameter_changes(self, strategy_id: str | None = None, status: str | None = None, limit: int = 50) -> list[StrategyParameterChange]:
+    def list_parameter_changes(
+        self, strategy_id: str | None = None, status: str | None = None, limit: int = 50
+    ) -> list[StrategyParameterChange]:
         changes = self._list("parameter_change", StrategyParameterChange)
         if strategy_id is not None:
-            changes = [change for change in changes if change.strategy_id == strategy_id]
+            changes = [
+                change for change in changes if change.strategy_id == strategy_id
+            ]
         if status is not None:
             changes = [change for change in changes if change.status == status]
-        return sorted(changes, key=lambda change: change.created_at, reverse=True)[:limit]
+        return sorted(changes, key=lambda change: change.created_at, reverse=True)[
+            :limit
+        ]
 
     def save_research_run(self, run: ResearchRun) -> ResearchRun:
         self._put("research_run", run.id, run)
@@ -275,7 +356,9 @@ class SQLiteStore:
     def get_research_run(self, run_id: str) -> ResearchRun | None:
         return self._get("research_run", run_id, ResearchRun)
 
-    def record_research_plan(self, run_id: str, proposal: OrderProposal | None, outcome: str) -> tuple[str | None, bool]:
+    def record_research_plan(
+        self, run_id: str, proposal: OrderProposal | None, outcome: str
+    ) -> tuple[str | None, bool]:
         """Store a plan and its optional proposal together, preserving any existing proposal."""
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -291,7 +374,9 @@ class SQLiteStore:
             self._write_object(conn, "research_run", run_id, run)
             return run.proposal_id, True
 
-    def list_research_runs(self, symbol: str | None = None, limit: int = 50) -> list[ResearchRun]:
+    def list_research_runs(
+        self, symbol: str | None = None, limit: int = 50
+    ) -> list[ResearchRun]:
         runs = self._list("research_run", ResearchRun)
         if symbol is not None:
             runs = [run for run in runs if run.symbol == symbol.strip().upper()]
@@ -304,11 +389,15 @@ class SQLiteStore:
     def get_decision_outcome(self, research_run_id: str) -> DecisionOutcome | None:
         return self._get("decision_outcome", research_run_id, DecisionOutcome)
 
-    def list_decision_outcomes(self, symbol: str | None = None, limit: int = 500) -> list[DecisionOutcome]:
+    def list_decision_outcomes(
+        self, symbol: str | None = None, limit: int = 500
+    ) -> list[DecisionOutcome]:
         outcomes = self._list("decision_outcome", DecisionOutcome)
         if symbol is not None:
             outcomes = [o for o in outcomes if o.symbol == symbol.strip().upper()]
-        return sorted(outcomes, key=lambda o: (o.resolution_date, o.trade_date), reverse=True)[:limit]
+        return sorted(
+            outcomes, key=lambda o: (o.resolution_date, o.trade_date), reverse=True
+        )[:limit]
 
     def save_research_documents(self, documents: list[ResearchDocument]) -> int:
         saved = 0
@@ -316,16 +405,32 @@ class SQLiteStore:
             for document in documents:
                 cursor = conn.execute(
                     "INSERT OR IGNORE INTO objects (kind, id, payload_json, updated_at) VALUES (?, ?, ?, ?)",
-                    ("research_document", document.id, document.model_dump_json(), utc_now().isoformat()))
+                    (
+                        "research_document",
+                        document.id,
+                        document.model_dump_json(),
+                        utc_now().isoformat(),
+                    ),
+                )
                 saved += cursor.rowcount
         return saved
 
-    def list_research_documents(self, symbol: str, kind: str, as_of: datetime | None = None,
-                                since: datetime | None = None, limit: int = 50) -> list[ResearchDocument]:
+    def list_research_documents(
+        self,
+        symbol: str,
+        kind: str,
+        as_of: datetime | None = None,
+        since: datetime | None = None,
+        limit: int = 50,
+    ) -> list[ResearchDocument]:
         with self._connect() as conn:
-            rows = conn.execute("SELECT payload_json FROM objects WHERE kind = ? AND id LIKE ?",
-                                ("research_document", f"{kind}:{symbol.strip().upper()}:%")).fetchall()
-        documents = [ResearchDocument.model_validate_json(row["payload_json"]) for row in rows]
+            rows = conn.execute(
+                "SELECT payload_json FROM objects WHERE kind = ? AND id LIKE ?",
+                ("research_document", f"{kind}:{symbol.strip().upper()}:%"),
+            ).fetchall()
+        documents = [
+            ResearchDocument.model_validate_json(row["payload_json"]) for row in rows
+        ]
         return filter_documents(documents, symbol, kind, as_of, since, limit)
 
     def audit(self, event_type: str, **payload) -> None:
@@ -361,7 +466,9 @@ class SQLiteStore:
             self._write_object(conn, kind, object_id, model)
 
     @staticmethod
-    def _write_object(conn: sqlite3.Connection, kind: str, object_id: str, model: BaseModel) -> None:
+    def _write_object(
+        conn: sqlite3.Connection, kind: str, object_id: str, model: BaseModel
+    ) -> None:
         conn.execute(
             """
             INSERT INTO objects (kind, id, payload_json, updated_at)
@@ -373,12 +480,16 @@ class SQLiteStore:
             (kind, object_id, model.model_dump_json(), utc_now().isoformat()),
         )
 
-    def _get(self, kind: str, object_id: str, model_type: type[ModelT]) -> ModelT | None:
+    def _get(
+        self, kind: str, object_id: str, model_type: type[ModelT]
+    ) -> ModelT | None:
         with self._connect() as conn:
             return self._read_object(conn, kind, object_id, model_type)
 
     @staticmethod
-    def _read_object(conn: sqlite3.Connection, kind: str, object_id: str, model_type: type[ModelT]) -> ModelT | None:
+    def _read_object(
+        conn: sqlite3.Connection, kind: str, object_id: str, model_type: type[ModelT]
+    ) -> ModelT | None:
         row = conn.execute(
             "SELECT payload_json FROM objects WHERE kind = ? AND id = ?",
             (kind, object_id),

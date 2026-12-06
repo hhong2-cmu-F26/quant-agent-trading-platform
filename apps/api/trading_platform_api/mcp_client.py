@@ -33,7 +33,9 @@ PROTOCOL_VERSION = "2025-06-18"
 
 
 # Outside the repository on purpose: it holds a long-lived broker credential.
-DEFAULT_CREDENTIALS_PATH = Path.home() / ".quant-agent-trading-platform" / "robinhood_mcp.json"
+DEFAULT_CREDENTIALS_PATH = (
+    Path.home() / ".quant-agent-trading-platform" / "robinhood_mcp.json"
+)
 
 
 class MCPProtocolError(RuntimeError):
@@ -41,7 +43,9 @@ class MCPProtocolError(RuntimeError):
 
 
 def default_credentials_path() -> Path:
-    return Path(os.getenv("ROBINHOOD_MCP_REFRESH_TOKEN_PATH") or DEFAULT_CREDENTIALS_PATH)
+    return Path(
+        os.getenv("ROBINHOOD_MCP_REFRESH_TOKEN_PATH") or DEFAULT_CREDENTIALS_PATH
+    )
 
 
 KEYRING_SERVICE = "quant-agent-trading-platform/robinhood-mcp"
@@ -59,8 +63,10 @@ def _keyring():
     try:
         import keyring
     except ImportError as exc:  # optional dependency
-        raise MCPProtocolError("TRADING_PLATFORM_SECRET_STORE=keyring needs the keyring package: "
-                               "pip install keyring") from exc
+        raise MCPProtocolError(
+            "TRADING_PLATFORM_SECRET_STORE=keyring needs the keyring package: "
+            "pip install keyring"
+        ) from exc
     return keyring
 
 
@@ -79,8 +85,10 @@ def read_credentials(path: str | Path) -> dict[str, Any]:
     if credentials.pop(KEYRING_MARKER, None) == "keyring":
         token = _keyring().get_password(KEYRING_SERVICE, str(path.resolve()))
         if not token:
-            raise MCPProtocolError(f"the refresh token for {path} is missing from the OS keychain; "
-                                   "sign in again with python -m trading_platform_api.mcp_login")
+            raise MCPProtocolError(
+                f"the refresh token for {path} is missing from the OS keychain; "
+                "sign in again with python -m trading_platform_api.mcp_login"
+            )
         credentials["refresh_token"] = token
     return credentials
 
@@ -88,9 +96,13 @@ def read_credentials(path: str | Path) -> dict[str, Any]:
 def write_credentials(path: str | Path, credentials: dict[str, Any]) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    on_disk = {k: v for k, v in credentials.items() if v is not None and k != KEYRING_MARKER}
+    on_disk = {
+        k: v for k, v in credentials.items() if v is not None and k != KEYRING_MARKER
+    }
     if secret_store() == "keyring" and on_disk.get("refresh_token"):
-        _keyring().set_password(KEYRING_SERVICE, str(path.resolve()), on_disk.pop("refresh_token"))
+        _keyring().set_password(
+            KEYRING_SERVICE, str(path.resolve()), on_disk.pop("refresh_token")
+        )
         on_disk[KEYRING_MARKER] = "keyring"
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(on_disk, indent=2), encoding="utf-8")
@@ -122,7 +134,11 @@ def find_response(messages: list[Any], request_id: Any) -> dict[str, Any] | None
     for message in messages:
         batch = message if isinstance(message, list) else [message]
         for item in batch:
-            if isinstance(item, dict) and item.get("id") == request_id and ("result" in item or "error" in item):
+            if (
+                isinstance(item, dict)
+                and item.get("id") == request_id
+                and ("result" in item or "error" in item)
+            ):
                 return item
     return None
 
@@ -134,19 +150,34 @@ class OAuthRefreshTokenProvider:
     tokens are written to the configured path and read on restarts without an override.
     """
 
-    def __init__(self, token_url: str, client_id: str, refresh_token: str, client_secret: str | None = None,
-                 scope: str | None = None, refresh_token_path: str | Path | None = None,
-                 http_client: httpx.Client | None = None, clock=time.time, leeway_seconds: float = 60.0,
-                 resource: str | None = None):
+    def __init__(
+        self,
+        token_url: str,
+        client_id: str,
+        refresh_token: str,
+        client_secret: str | None = None,
+        scope: str | None = None,
+        refresh_token_path: str | Path | None = None,
+        http_client: httpx.Client | None = None,
+        clock=time.time,
+        leeway_seconds: float = 60.0,
+        resource: str | None = None,
+    ):
         self.token_url = token_url
         self.client_id = client_id
         self.client_secret = client_secret
         self.scope = scope
         self.resource = resource
-        self.refresh_token_path = Path(refresh_token_path) if refresh_token_path else None
+        self.refresh_token_path = (
+            Path(refresh_token_path) if refresh_token_path else None
+        )
         self._stored: dict[str, Any] | None = None
         if self.refresh_token_path and self.refresh_token_path.exists():
-            is_json = self.refresh_token_path.read_text(encoding="utf-8").lstrip().startswith("{")
+            is_json = (
+                self.refresh_token_path.read_text(encoding="utf-8")
+                .lstrip()
+                .startswith("{")
+            )
             stored = read_credentials(self.refresh_token_path)
             self._stored = stored if is_json else None
             refresh_token = refresh_token or stored.get("refresh_token") or ""
@@ -160,7 +191,10 @@ class OAuthRefreshTokenProvider:
 
     def token(self) -> str:
         with self._lock:
-            if self._access_token is None or self._clock() >= self._expires_at - self._leeway:
+            if (
+                self._access_token is None
+                or self._clock() >= self._expires_at - self._leeway
+            ):
                 self._refresh()
             return self._access_token  # type: ignore[return-value]
 
@@ -169,17 +203,25 @@ class OAuthRefreshTokenProvider:
             self._access_token = None
 
     def _refresh(self) -> None:
-        form = {"grant_type": "refresh_token", "refresh_token": self.refresh_token, "client_id": self.client_id}
+        form = {
+            "grant_type": "refresh_token",
+            "refresh_token": self.refresh_token,
+            "client_id": self.client_id,
+        }
         if self.client_secret:
             form["client_secret"] = self.client_secret
         if self.scope:
             form["scope"] = self.scope
         if self.resource:
             form["resource"] = self.resource
-        response = self._http.post(self.token_url, data=form, headers={"accept": "application/json"})
+        response = self._http.post(
+            self.token_url, data=form, headers={"accept": "application/json"}
+        )
         if response.status_code != 200:
-            raise MCPProtocolError(f"OAuth token refresh failed with HTTP {response.status_code}; the sign-in may "
-                                   "have expired: run python -m trading_platform_api.mcp_login")
+            raise MCPProtocolError(
+                f"OAuth token refresh failed with HTTP {response.status_code}; the sign-in may "
+                "have expired: run python -m trading_platform_api.mcp_login"
+            )
         body = response.json()
         if not body.get("access_token"):
             raise MCPProtocolError("OAuth token response has no access_token")

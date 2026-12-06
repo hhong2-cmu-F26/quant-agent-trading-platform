@@ -33,7 +33,14 @@ def _num(value: Any) -> float | None:
 
 
 def _when(trade: dict[str, Any]) -> datetime | None:
-    for key in ("executed_at", "closed_at", "date", "timestamp", "created_at", "trade_date"):
+    for key in (
+        "executed_at",
+        "closed_at",
+        "date",
+        "timestamp",
+        "created_at",
+        "trade_date",
+    ):
         raw = trade.get(key)
         if raw:
             try:
@@ -45,7 +52,14 @@ def _when(trade: dict[str, Any]) -> datetime | None:
 
 
 def realized_gain(trade: dict[str, Any]) -> float | None:
-    for key in ("realized_gain", "realized_pnl", "realized_profit", "gain", "pnl", "profit"):
+    for key in (
+        "realized_gain",
+        "realized_pnl",
+        "realized_profit",
+        "gain",
+        "pnl",
+        "profit",
+    ):
         if key in trade:
             return _num(trade[key])
     return None
@@ -62,23 +76,50 @@ class RealizedResultsService:
     def attribute(self, trade: dict[str, Any], proposals: list[OrderProposal]) -> str:
         symbol = str(trade.get("symbol") or "").upper()
         when = _when(trade) or datetime.now(UTC)
-        mine = [p for p in proposals if p.symbol == symbol and p.created_at.astimezone(UTC) <= when]
-        exits = [p for p in mine if p.side == OrderSide.SELL and p.status == ProposalStatus.FILLED]
-        exits += [p for p in mine if p.protective_order and p.protective_order.status in {
-            ProtectiveOrderStatus.STOP_LOSS_FILLED, ProtectiveOrderStatus.TAKE_PROFIT_FILLED}]
+        mine = [
+            p
+            for p in proposals
+            if p.symbol == symbol and p.created_at.astimezone(UTC) <= when
+        ]
+        exits = [
+            p
+            for p in mine
+            if p.side == OrderSide.SELL and p.status == ProposalStatus.FILLED
+        ]
+        exits += [
+            p
+            for p in mine
+            if p.protective_order
+            and p.protective_order.status
+            in {
+                ProtectiveOrderStatus.STOP_LOSS_FILLED,
+                ProtectiveOrderStatus.TAKE_PROFIT_FILLED,
+            }
+        ]
         if exits:
             return self._strategy(max(exits, key=lambda p: p.updated_at))
-        entries = [p for p in mine if p.side == OrderSide.BUY and p.status == ProposalStatus.FILLED]
-        return self._strategy(max(entries, key=lambda p: p.created_at)) if entries else UNATTRIBUTED
+        entries = [
+            p
+            for p in mine
+            if p.side == OrderSide.BUY and p.status == ProposalStatus.FILLED
+        ]
+        return (
+            self._strategy(max(entries, key=lambda p: p.created_at))
+            if entries
+            else UNATTRIBUTED
+        )
 
-    async def collect(self, start: date, end: date, span: str = "3month") -> dict[str, Any]:
+    async def collect(
+        self, start: date, end: date, span: str = "3month"
+    ) -> dict[str, Any]:
         window = await self.broker.realized_pnl(start, end)
         trades = await self.broker.pnl_trades(span)
         if window is None and trades is None:
             return {"supported": False}
         proposals = self.store.list_proposals(limit=10_000)
-        by_strategy: dict[str, dict[str, float]] = defaultdict(lambda: {"realized_gain": 0.0, "trade_count": 0,
-                                                                         "wins": 0})
+        by_strategy: dict[str, dict[str, float]] = defaultdict(
+            lambda: {"realized_gain": 0.0, "trade_count": 0, "wins": 0}
+        )
         recorded_trades = []
         for trade in trades or []:
             gain = realized_gain(trade)
@@ -86,20 +127,36 @@ class RealizedResultsService:
                 continue
             strategy = self.attribute(trade, proposals)
             when = _when(trade)
-            recorded_trades.append({"symbol": str(trade.get("symbol") or "").upper(), "strategy_id": strategy,
-                                    "date": when.date().isoformat() if when else None, "realized_gain": gain})
+            recorded_trades.append(
+                {
+                    "symbol": str(trade.get("symbol") or "").upper(),
+                    "strategy_id": strategy,
+                    "date": when.date().isoformat() if when else None,
+                    "realized_gain": gain,
+                }
+            )
             bucket = by_strategy[strategy]
             bucket["realized_gain"] += gain
             bucket["trade_count"] += 1
             bucket["wins"] += gain > 0
         strategies = {
-            strategy: {"realized_gain": round(b["realized_gain"], 2), "trade_count": int(b["trade_count"]),
-                       "win_rate": round(b["wins"] / b["trade_count"], 4) if b["trade_count"] else None}
+            strategy: {
+                "realized_gain": round(b["realized_gain"], 2),
+                "trade_count": int(b["trade_count"]),
+                "win_rate": round(b["wins"] / b["trade_count"], 4)
+                if b["trade_count"]
+                else None,
+            }
             for strategy, b in sorted(by_strategy.items())
         }
         result = {
-            "supported": True, "start": start.isoformat(), "end": end.isoformat(), "trade_span": span,
-            "window": None if window is None else {k: window[k] for k in ("total", "rate_pct", "trade_count")},
+            "supported": True,
+            "start": start.isoformat(),
+            "end": end.isoformat(),
+            "trade_span": span,
+            "window": None
+            if window is None
+            else {k: window[k] for k in ("total", "rate_pct", "trade_count")},
             "by_strategy": strategies,
             "trades": recorded_trades,
         }
@@ -122,9 +179,13 @@ def realized_on(store: Repository, day: date) -> dict[str, Any] | None:
     trades = [t for t in latest.get("trades") or [] if t.get("date") == day_iso]
     if not trades and not (latest.get("start", "") <= day_iso <= latest.get("end", "")):
         return None
-    return {"realized_gain": round(sum(float(t["realized_gain"]) for t in trades), 2),
-            "trade_count": len(trades), "wins": sum(1 for t in trades if float(t["realized_gain"]) > 0),
-            "source": "broker", "recorded_end": latest.get("end")}
+    return {
+        "realized_gain": round(sum(float(t["realized_gain"]) for t in trades), 2),
+        "trade_count": len(trades),
+        "wins": sum(1 for t in trades if float(t["realized_gain"]) > 0),
+        "source": "broker",
+        "recorded_end": latest.get("end"),
+    }
 
 
 def latest_realized(store: Repository) -> dict[str, Any] | None:
