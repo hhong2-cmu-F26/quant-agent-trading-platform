@@ -136,6 +136,13 @@ For a one-shot batch useful in local checks:
 python -m trading_platform_api.worker_service --max-iterations 1 --poll-interval 0
 ```
 
+`research.backtest` replays the research graph on past dates (payload:
+`symbols`, `start_date`, `end_date`, `every_n_days`, optional `analysts`;
+at most 200 runs), settles each decision against SPY over five trading days,
+and stores a `llm_multi_agent_v1` backtest with per-rating hit rate and alpha.
+`strategy.score_backtests` then ranks it beside momentum. Each cell costs one
+full set of model calls, so start with a small grid.
+
 The durable worker understands these task kinds:
 
 ```text
@@ -152,6 +159,7 @@ market_data.ingest_bars
 research.analyze
 research.propose
 research.settle_decisions
+research.backtest
 pipeline.run_cycle
 market_data.quote_snapshot
 market_data.tradability_check

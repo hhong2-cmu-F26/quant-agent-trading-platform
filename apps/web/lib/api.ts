@@ -136,6 +136,7 @@ export type StrategyScore = {
   out_of_sample_return_pct?: number | null;
   trade_count: number;
   rejected_trade_count: number;
+  directional_hit_rate?: number | null;
   reasons: string[];
 };
 
