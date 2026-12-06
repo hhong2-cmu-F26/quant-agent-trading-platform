@@ -24,7 +24,9 @@ class ParameterGovernanceService:
         approved_change_id: str | None = None,
     ) -> StrategyParameterSnapshot:
         strategy_id = self._strategy_id(strategy_id)
-        cleaned = self._validate_parameters(parameters)
+        cleaned = self._validate_parameters(parameters, strategy_id)
+        if active and self._requires_approval(strategy_id):
+            raise ValueError(f"{strategy_id} parameters become active only through an approved change")
         if active:
             self._deactivate_strategy(strategy_id)
         snapshot = self.store.save_parameter_snapshot(
@@ -49,7 +51,7 @@ class ParameterGovernanceService:
         proposed_by: str | None = None,
     ) -> StrategyParameterChange:
         strategy_id = self._strategy_id(strategy_id)
-        cleaned = self._validate_parameters(proposed_parameters)
+        cleaned = self._validate_parameters(proposed_parameters, strategy_id)
         change = self.store.save_parameter_change(
             StrategyParameterChange(
                 strategy_id=strategy_id,
@@ -123,9 +125,19 @@ class ParameterGovernanceService:
             raise ValueError("strategy_id is required")
         return normalized
 
-    def _validate_parameters(self, parameters: dict[str, Any]) -> dict[str, Any]:
+    @staticmethod
+    def _requires_approval(strategy_id: str) -> bool:
+        from .research.parameters import is_research_strategy
+
+        return is_research_strategy(strategy_id)
+
+    def _validate_parameters(self, parameters: dict[str, Any], strategy_id: str = "") -> dict[str, Any]:
         if not parameters:
             raise ValueError("parameters are required")
+        if self._requires_approval(strategy_id):
+            from .research.parameters import validate_research_parameters
+
+            return validate_research_parameters(parameters)
         cleaned = dict(parameters)
         for field in self.REQUIRED_NUMERIC_FIELDS.intersection(cleaned):
             value = float(cleaned[field])

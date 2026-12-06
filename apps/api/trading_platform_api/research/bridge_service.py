@@ -9,6 +9,7 @@ from typing import Any
 from ..data.date_window import is_historical
 from ..orders import OrderWorkflow
 from .bridge import BridgeConfig, BridgePlan, plan_order
+from .parameters import active_research_parameters, apply_bridge
 
 
 class ResearchBridgeService:
@@ -49,10 +50,12 @@ class ResearchBridgeService:
         price, price_source = self.reference_price(run.symbol, run.trade_date)
         position = self.store.get_position(run.symbol)
         account = self.store.get_account_state()
+        params, snapshot_id = active_research_parameters(self.store)
         plan: BridgePlan = plan_order(
             run, agent_id=agent_id, reference_price=price,
             position_quantity=position.quantity if position else 0.0,
-            buying_power=account.buying_power if account else None, config=self.config,
+            buying_power=account.buying_power if account else None,
+            config=apply_bridge(self.config, params),
         )
         proposal_id, recorded = self.workflow.record_research_plan(run.id, plan.request, plan.reason)
         if not recorded:
@@ -60,7 +63,8 @@ class ResearchBridgeService:
                     "reason": "proposal already created for this run"}
         self.store.audit("research_bridge_planned", research_run_id=run.id, symbol=run.symbol, rating=plan.rating,
                          action=plan.action.value, reason=plan.reason, proposal_id=proposal_id,
-                         reference_price=price, price_source=price_source, notes=plan.notes)
+                         reference_price=price, price_source=price_source, notes=plan.notes,
+                         parameter_snapshot_id=snapshot_id)
         return {"research_run_id": run.id, "proposal_id": proposal_id, "action": plan.action.value,
                 "reason": plan.reason, "rating": plan.rating, "reference_price": price,
-                "price_source": price_source, "notes": plan.notes}
+                "price_source": price_source, "notes": plan.notes, "parameter_snapshot_id": snapshot_id}

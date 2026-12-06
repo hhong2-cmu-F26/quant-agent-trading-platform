@@ -395,6 +395,8 @@ class ResearchRun(BaseModel):
     duration_seconds: float | None = None
     proposal_id: str | None = None
     bridge_outcome: str | None = None
+    # The approved research parameter snapshot the run used (None: env defaults only).
+    parameter_snapshot_id: str | None = None
 
 
 class DecisionOutcome(BaseModel):

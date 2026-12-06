@@ -21,6 +21,7 @@ from .checkpointer import checkpoint_step, clear_checkpoint, get_checkpointer, r
 from .checkpointer import thread_id as checkpoint_thread_id
 from .budget import BudgetExceeded, RunGuard, tokens_spent_today
 from .context import build_instrument_context, resolve_instrument_identity
+from .parameters import active_research_parameters, apply_graph, apply_models
 from .graph import DEFAULT_ANALYSTS, ResearchGraphConfig, build_research_graph, initial_state
 from .llm import LLMPair, LLMSettings
 from .market_tools import MarketDataToolkit
@@ -54,6 +55,7 @@ class ResearchService:
     ):
         self.store = store
         self.settings = settings or LLMSettings.from_env()
+        self._base_settings = self.settings
         self._llm_factory = llm_factory or (lambda: LLMPair.from_settings(self.settings))
         self._llms: LLMPair | None = None
         self.market_tools = MarketDataToolkit(store, ingestion or BarIngestionService(store))
@@ -94,7 +96,9 @@ class ResearchService:
         datetime.strptime(trade_date, "%Y-%m-%d")  # validate
         if portfolio_context is None:
             portfolio_context = render_portfolio_context(self.store, symbol) if trade_date == today else ""
-        config = self.graph_config
+        params, snapshot_id = active_research_parameters(self.store)
+        self._use_models(params)
+        config = apply_graph(self.graph_config, params)
         if analysts:
             config = ResearchGraphConfig(**{**config.__dict__, "analysts": tuple(analysts)})
 
@@ -112,10 +116,12 @@ class ResearchService:
             quick_model=self.settings.quick_model,
             instrument_context=build_instrument_context(symbol, "stock", identity, trade_date),
             portfolio_context=portfolio_context, past_context=past_context or "",
+            parameter_snapshot_id=snapshot_id,
         )
         self.store.save_research_run(run)
         self.store.audit("research_run_started", research_run_id=run.id, symbol=symbol, trade_date=trade_date,
-                         analysts=run.analysts, deep_model=run.deep_model, quick_model=run.quick_model)
+                         analysts=run.analysts, deep_model=run.deep_model, quick_model=run.quick_model,
+                         parameter_snapshot_id=snapshot_id)
 
         started = time.monotonic()
         try:
@@ -151,6 +157,13 @@ class ResearchService:
                          rating=run.rating, duration_seconds=run.duration_seconds,
                          total_tokens=guard.total_tokens, call_count=len(guard.calls))
         return run
+
+    def _use_models(self, params: dict[str, Any]) -> None:
+        """Switch to the approved models; the chat clients are rebuilt only when they change."""
+        settings = apply_models(self._base_settings, params)
+        if settings != self.settings:
+            self.settings = settings
+            self._llms = None
 
     def _run_guard(self) -> RunGuard:
         budget = self.settings.daily_token_budget
