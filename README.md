@@ -277,6 +277,32 @@ they are left out of `GET /research/runs` unless `include_evals=true`. Their
 tokens count against the daily token budget like any run, so run a large eval
 after the day's cycle. An eval counts for an approval only if every case ran.
 
+## Triage of the platform's own failures
+
+A failed worker task, a live-safety error (a position mismatch and unknown agent
+orders get their own kinds), or a broker rejection (an order rejected or failed,
+a declined broker review, a failed submit) opens an incident. The worker scans
+for these after every batch, and every safety check records its errors. Repeats
+of the same problem share an incident while it is open. Each new incident
+queues `triage.diagnose`, unless `TRADING_PLATFORM_TRIAGE_AUTO=false`.
+
+The triage agent reads the audit log, task records, proposals, broker orders,
+stored bars and documents, the safety report, and the worker log
+(`TRADING_PLATFORM_WORKER_LOG`, which the worker also writes to). It names a
+likely cause from a fixed set of categories and one next step, such as
+re-ingesting bars, signing in to Robinhood again or cancelling a stale order.
+Its claims cite numbered evidence and are checked like the Portfolio
+Manager's. It changes nothing; the operator acts. Diagnoses use the deep
+model and count against the daily token budget.
+
+The dashboard's Triage tab lists incidents with their diagnosis and evidence.
+From there you can ask about something that looks wrong (`POST /incidents`),
+diagnose an incident again, and resolve it with the confirmed cause
+(`POST /incidents/{id}/resolve`). A resolved incident that was diagnosed becomes
+a candidate triage case. Approved cases are replayed by `triage.eval` (or
+`POST /triage/evals`) on the tool results the agent saw, scoring whether it
+names the confirmed cause.
+
 ## Research from the command line
 
 ```bash
@@ -385,6 +411,9 @@ research.settle_decisions
 research.backtest
 research.mine_golden_cases
 research.eval
+triage.scan
+triage.diagnose
+triage.eval
 pipeline.run_cycle
 market_data.quote_snapshot
 market_data.tradability_check
