@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from .agent_os import AgentOS
+from .auth import ApiTokenMiddleware
 from .backtest import MomentumBacktestConfig, MomentumBacktestEngine, backtest_record_from_result
 from .broker_factory import build_broker_gateway_from_env
 from .broker_order_sync import BrokerOrderSyncService
@@ -35,6 +36,8 @@ from .worker import build_default_worker
 
 
 app = FastAPI(title="Quant Agent Trading Platform API")
+# Added before CORS so CORS stays outermost and preflight requests never need a token.
+app.add_middleware(ApiTokenMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -53,8 +56,8 @@ agent_os = AgentOS(repository)
 order_workflow = OrderWorkflow(
     repository,
     PortfolioRiskEngine(repository),
-    build_broker_gateway_from_env(),
-    ExecutionPolicy(ExecutionPolicyConfig(allow_auto_submit=True)),
+    build_broker_gateway_from_env(repository),
+    ExecutionPolicy(ExecutionPolicyConfig.from_env()),
 )
 feature_engine = FeatureEngine()
 quality_checker = DataQualityChecker()

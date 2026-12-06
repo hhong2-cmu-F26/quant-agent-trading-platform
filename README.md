@@ -88,6 +88,18 @@ Allowed browser origins default to `http://localhost:3000` and `http://127.0.0.1
 set TRADING_PLATFORM_CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
 ```
 
+State-changing requests (anything but GET/HEAD/OPTIONS) need a bearer token once
+one is set; with a live broker configured and no token, the API refuses them:
+
+```bash
+set TRADING_PLATFORM_API_TOKEN=a_long_random_string
+```
+
+The dashboard sends the token stored in the browser under
+`localStorage.tradingPlatformApiToken` (or `NEXT_PUBLIC_API_TOKEN` in local
+development). Reads stay open, so bind the API to localhost or put it behind a
+proxy that authenticates if positions and orders are sensitive.
+
 The broker adapter defaults to the local mock gateway. To route API and worker broker calls through Robinhood MCP:
 
 ```bash
@@ -95,6 +107,39 @@ set TRADING_PLATFORM_BROKER_GATEWAY=robinhood_mcp
 set ROBINHOOD_MCP_ENDPOINT=https://agent.robinhood.com/mcp/trading
 set ROBINHOOD_MCP_TOKEN=your_token_here
 ```
+
+The transport speaks MCP Streamable HTTP: it runs the `initialize` handshake,
+keeps the `Mcp-Session-Id`, reads JSON or event-stream replies and renews an
+expired session. In place of a static token it can refresh OAuth access tokens
+(the first refresh token comes from a one-time browser sign-in):
+
+```bash
+set ROBINHOOD_MCP_OAUTH_TOKEN_URL=https://...
+set ROBINHOOD_MCP_CLIENT_ID=...
+set ROBINHOOD_MCP_REFRESH_TOKEN=...
+set ROBINHOOD_MCP_REFRESH_TOKEN_PATH=C:\secureh_refresh_token
+```
+
+Before trusting the adapter with orders, check that the server offers every
+tool it calls (this lists tools and calls none):
+
+```bash
+python -m trading_platform_api.mcp_check
+```
+
+For a dry-run drill, the paper gateway fills orders against stored daily bars
+(ingest them with `market_data.ingest_bars`) and keeps its book in a JSON file
+next to the database:
+
+```bash
+set TRADING_PLATFORM_BROKER_GATEWAY=paper
+set TRADING_PLATFORM_PAPER_STARTING_CASH=100000
+```
+
+A buy limit fills on the first bar dated on or after the order day whose low
+reaches the limit, at the lower of the open and the limit (sells mirror this);
+an order that does not fill on that bar expires. Fills ignore volume and queue
+position, so treat paper results as optimistic.
 
 ## Research LLM
 
@@ -110,6 +155,13 @@ set TRADING_PLATFORM_LLM_QUICK_MODEL=claude-sonnet-5-5
 model that always answers Hold, for dry runs and tests. Other settings:
 `TRADING_PLATFORM_LLM_MAX_TOKENS`, `..._TEMPERATURE`, `..._MAX_RETRIES`,
 `..._TIMEOUT_SECONDS`, `..._EFFORT`, `..._BASE_URL`.
+
+Two guards bound what a run can spend. `TRADING_PLATFORM_LLM_DAILY_TOKEN_BUDGET`
+(unset by default) stops a run once the day's tokens, counted across all runs
+created that UTC day, reach it, and refuses new runs until the next day.
+`TRADING_PLATFORM_LLM_MAX_RUN_SECONDS` (default 1800) stops a run that is still
+calling the model after that long. Each run records its token totals and SHA-256
+digests of every prompt and response under `usage`.
 
 ## Run Worker
 
@@ -128,7 +180,10 @@ python -m trading_platform_api.worker_service --schedule
 ```
 
 A cycle never submits orders; policy-approved proposals stop at
-`approved_for_execution`.
+`approved_for_execution`. The execution policy approves a reviewed proposal only
+when `TRADING_PLATFORM_ALLOW_AUTO_SUBMIT` allows it: unset, it is on for the mock
+and paper brokers and off for a live broker. `TRADING_PLATFORM_MAX_REVIEWED_NOTIONAL`
+(default 1000) caps the notional it approves.
 
 For a one-shot batch useful in local checks:
 

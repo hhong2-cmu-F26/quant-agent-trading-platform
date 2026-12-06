@@ -1,0 +1,238 @@
+"""A paper broker that fills orders against stored daily bars.
+
+It keeps cash, positions and orders in a small JSON file so the API process and the
+worker see the same book. Orders fill on the first stored bar dated on or after the
+day they were placed:
+
+* buy limit: fills when the bar's low reaches the limit, at ``min(open, limit)``
+* sell limit: fills when the bar's high reaches the limit, at ``max(open, limit)``
+* market: fills at the bar's open
+
+That is optimistic about queue position and ignores intraday ordering and volume,
+which is acceptable for a dry-run drill and not for estimating slippage. Unfilled
+day orders expire after ``expire_after_days`` bars.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from .broker import BrokerGateway
+from .data.date_window import market_today
+from .models import (
+    AccountState,
+    BrokerOrderSnapshot,
+    BrokerOrderStatus,
+    BrokerReview,
+    EquityQuote,
+    EquityTradability,
+    ExecutionReceipt,
+    OrderProposal,
+    OrderSide,
+    OrderType,
+    PortfolioPosition,
+    TradabilityState,
+)
+from .store import Repository
+
+_LOCK = threading.Lock()
+OPEN = {BrokerOrderStatus.SUBMITTED.value, BrokerOrderStatus.PARTIALLY_FILLED.value}
+
+
+class PaperGateway(BrokerGateway):
+    def __init__(self, store: Repository, state_path: str | Path, starting_cash: float = 100_000.0,
+                 expire_after_days: int = 1, spread_bps: float = 5.0, today=market_today):
+        self.store = store
+        self.state_path = Path(state_path)
+        self.starting_cash = float(starting_cash)
+        self.expire_after_days = expire_after_days
+        self.spread_bps = spread_bps
+        self._today = today
+
+    # -- state ----------------------------------------------------------------
+
+    def _load(self) -> dict[str, Any]:
+        if self.state_path.exists():
+            return json.loads(self.state_path.read_text(encoding="utf-8"))
+        return {"cash": self.starting_cash, "positions": {}, "orders": {}}
+
+    def _save(self, state: dict[str, Any]) -> None:
+        self.state_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.state_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(state, indent=2, sort_keys=True), encoding="utf-8")
+        tmp.replace(self.state_path)
+
+    def _settled(self) -> dict[str, Any]:
+        """Load the book and fill or expire every open order the stored bars now decide."""
+        with _LOCK:
+            state = self._load()
+            changed = False
+            for order in state["orders"].values():
+                if order["status"] in OPEN:
+                    changed |= self._try_fill(state, order)
+            if changed:
+                self._save(state)
+            return state
+
+    def _bars_from(self, symbol: str, day: str):
+        return [b for b in self.store.list_price_bars(symbol, limit=400)
+                if b.timestamp.strftime("%Y-%m-%d") >= day]
+
+    def _try_fill(self, state: dict[str, Any], order: dict[str, Any]) -> bool:
+        bars = self._bars_from(order["symbol"], order["placed_date"])
+        for index, bar in enumerate(bars):
+            if index >= self.expire_after_days:
+                order["status"] = BrokerOrderStatus.CANCELLED.value
+                order["note"] = f"expired unfilled after {self.expire_after_days} bar(s)"
+                return True
+            price = self._fill_price(order, bar)
+            if price is None:
+                continue
+            self._apply_fill(state, order, price, bar.timestamp.strftime("%Y-%m-%d"))
+            return True
+        return False
+
+    @staticmethod
+    def _fill_price(order: dict[str, Any], bar) -> float | None:
+        limit = order.get("limit_price")
+        if order["order_type"] == OrderType.MARKET.value or limit is None:
+            return bar.open
+        if order["side"] == OrderSide.BUY.value:
+            return min(bar.open, limit) if bar.low <= limit else None
+        return max(bar.open, limit) if bar.high >= limit else None
+
+    @staticmethod
+    def _apply_fill(state: dict[str, Any], order: dict[str, Any], price: float, day: str) -> None:
+        qty = order["quantity"]
+        position = state["positions"].setdefault(order["symbol"], {"quantity": 0.0, "average_price": 0.0})
+        if order["side"] == OrderSide.BUY.value:
+            cost = position["quantity"] * position["average_price"] + qty * price
+            position["quantity"] += qty
+            position["average_price"] = cost / position["quantity"]
+            state["cash"] -= qty * price
+        else:
+            position["quantity"] -= qty
+            state["cash"] += qty * price
+            if position["quantity"] <= 1e-9:
+                del state["positions"][order["symbol"]]
+        order.update(status=BrokerOrderStatus.FILLED.value, filled_quantity=qty,
+                     average_fill_price=price, filled_date=day)
+
+    def _last_close(self, symbol: str) -> float | None:
+        bars = self.store.list_price_bars(symbol, limit=1)
+        return bars[-1].close if bars else None
+
+    def _reserved_cash(self, state: dict[str, Any]) -> float:
+        return sum(o["quantity"] * (o.get("limit_price") or self._last_close(o["symbol"]) or 0)
+                   for o in state["orders"].values()
+                   if o["status"] in OPEN and o["side"] == OrderSide.BUY.value)
+
+    # -- BrokerGateway ----------------------------------------------------------
+
+    async def get_account(self) -> AccountState:
+        state = self._settled()
+        holdings = sum(p["quantity"] * (self._last_close(s) or p["average_price"])
+                       for s, p in state["positions"].items())
+        return AccountState(cash=state["cash"], equity=state["cash"] + holdings,
+                            buying_power=state["cash"] - self._reserved_cash(state))
+
+    async def get_positions(self) -> list[PortfolioPosition]:
+        state = self._settled()
+        return [PortfolioPosition(symbol=s, quantity=p["quantity"], average_price=p["average_price"])
+                for s, p in sorted(state["positions"].items())]
+
+    async def get_equity_quotes(self, symbols: list[str]) -> list[EquityQuote]:
+        quotes = []
+        for symbol in _normalize(symbols):
+            bars = self.store.list_price_bars(symbol, limit=2)
+            if not bars:
+                continue
+            last, half = bars[-1].close, bars[-1].close * self.spread_bps / 20_000
+            quotes.append(EquityQuote(
+                symbol=symbol, bid_price=round(last - half, 4), ask_price=round(last + half, 4),
+                last_trade_price=last, previous_close=bars[-2].close if len(bars) > 1 else None,
+                updated_at=bars[-1].timestamp, raw={"adapter": "paper", "bar_date": bars[-1].timestamp.date().isoformat()},
+            ))
+        return quotes
+
+    async def get_equity_tradability(self, symbols: list[str]) -> list[EquityTradability]:
+        return [EquityTradability(
+            symbol=s,
+            state=TradabilityState.TRADABLE if self._last_close(s) is not None else TradabilityState.UNKNOWN,
+            reason=None if self._last_close(s) is not None else "no stored bars to fill against",
+            raw={"adapter": "paper"},
+        ) for s in _normalize(symbols)]
+
+    async def review_equity_order(self, proposal: OrderProposal) -> BrokerReview:
+        state = self._settled()
+        price = proposal.limit_price or self._last_close(proposal.symbol)
+        warnings: list[str] = []
+        if price is None:
+            return BrokerReview(approved=False, warnings=["no stored bars to price or fill this order"],
+                                raw={"adapter": "paper"})
+        notional = price * proposal.quantity
+        approved = True
+        if proposal.side == OrderSide.BUY:
+            available = state["cash"] - self._reserved_cash(state)
+            if notional > available:
+                approved = False
+                warnings.append(f"insufficient paper buying power: need {notional:.2f}, have {available:.2f}")
+        else:
+            held = state["positions"].get(proposal.symbol.upper(), {}).get("quantity", 0.0)
+            pending = sum(o["quantity"] for o in state["orders"].values()
+                          if o["status"] in OPEN and o["side"] == OrderSide.SELL.value
+                          and o["symbol"] == proposal.symbol.upper())
+            if proposal.quantity > held - pending:
+                approved = False
+                warnings.append(f"paper account holds {held - pending:g} sellable shares")
+        return BrokerReview(approved=approved, warnings=warnings, estimated_notional=notional,
+                            raw={"adapter": "paper"})
+
+    async def place_equity_order(self, proposal: OrderProposal) -> ExecutionReceipt:
+        broker_order_id = f"paper_{proposal.id}"
+        with _LOCK:
+            state = self._load()
+            if broker_order_id not in state["orders"]:
+                state["orders"][broker_order_id] = {
+                    "proposal_id": proposal.id, "symbol": proposal.symbol.upper(), "side": proposal.side.value,
+                    "quantity": proposal.quantity, "order_type": proposal.order_type.value,
+                    "limit_price": proposal.limit_price, "placed_date": self._today(),
+                    "placed_at": datetime.now(UTC).isoformat(), "status": BrokerOrderStatus.SUBMITTED.value,
+                    "filled_quantity": 0.0, "average_fill_price": None,
+                }
+                self._save(state)
+        return ExecutionReceipt(broker_order_id=broker_order_id, status="submitted", raw={"adapter": "paper"})
+
+    async def cancel_equity_order(self, broker_order_id: str) -> ExecutionReceipt:
+        self._settled()  # a fill the bars already decided wins over the cancel
+        with _LOCK:
+            state = self._load()
+            order = state["orders"].get(broker_order_id)
+            if order is None:
+                raise ValueError(f"unknown paper order: {broker_order_id}")
+            if order["status"] in OPEN:
+                order["status"] = BrokerOrderStatus.CANCELLED.value
+                self._save(state)
+            return ExecutionReceipt(broker_order_id=broker_order_id, status=order["status"],
+                                    raw={"adapter": "paper"})
+
+    async def get_equity_order(self, proposal: OrderProposal) -> BrokerOrderSnapshot:
+        if not proposal.execution:
+            raise ValueError("proposal has no broker order")
+        order = self._settled()["orders"].get(proposal.execution.broker_order_id)
+        if order is None:
+            raise ValueError(f"unknown paper order: {proposal.execution.broker_order_id}")
+        return BrokerOrderSnapshot(
+            broker_order_id=proposal.execution.broker_order_id, proposal_id=proposal.id,
+            symbol=order["symbol"], side=proposal.side, status=BrokerOrderStatus(order["status"]),
+            submitted_quantity=order["quantity"], filled_quantity=order["filled_quantity"],
+            average_fill_price=order["average_fill_price"], raw={"adapter": "paper", **order},
+        )
+
+
+def _normalize(symbols: list[str]) -> list[str]:
+    return [s.strip().upper() for s in symbols if s and s.strip()]

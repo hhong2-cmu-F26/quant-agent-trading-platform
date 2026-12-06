@@ -65,6 +65,9 @@ class LLMSettings:
     timeout_seconds: float | None = 120.0
     effort: str | None = None
     base_url: str | None = None
+    # Run guards (see research/budget.py): None disables each limit.
+    daily_token_budget: int | None = None
+    max_run_seconds: float | None = 1_800.0
     extra: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
@@ -80,6 +83,8 @@ class LLMSettings:
             timeout_seconds=_env_float(prefix + "TIMEOUT_SECONDS", 120.0),
             effort=os.getenv(prefix + "EFFORT") or None,
             base_url=os.getenv(prefix + "BASE_URL") or None,
+            daily_token_budget=_env_int(prefix + "DAILY_TOKEN_BUDGET", None),
+            max_run_seconds=_env_float(prefix + "MAX_RUN_SECONDS", 1_800.0),
         )
 
 
