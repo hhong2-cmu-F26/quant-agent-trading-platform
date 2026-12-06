@@ -207,14 +207,6 @@ async def list_agents() -> dict:
     return {"agents": repository.list_agents()}
 
 
-@app.get("/agents/{agent_id}")
-async def get_agent(agent_id: str):
-    agent = repository.get_agent(agent_id)
-    if not agent:
-        raise HTTPException(status_code=404, detail="agent not found")
-    return agent
-
-
 @app.post("/agents/tasks", response_model=AgentTask)
 async def create_task(task: AgentTask) -> AgentTask:
     try:
@@ -255,6 +247,16 @@ async def heartbeat(agent_id: str) -> dict:
         return agent_os.heartbeat(agent_id)
     except ValueError as exc:
         raise bad_request(exc) from exc
+
+
+# Declared after the literal /agents/tasks and /agents/messages routes, which it would
+# otherwise capture as agent ids.
+@app.get("/agents/{agent_id}")
+async def get_agent(agent_id: str):
+    agent = repository.get_agent(agent_id)
+    if not agent:
+        raise HTTPException(status_code=404, detail="agent not found")
+    return agent
 
 
 @app.get("/agents/{agent_id}/tasks")
