@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "quant-agent-trading-platform"
+version = "0.1.0"
+description = "Shared Python runtime for the trading platform API and worker"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.109.0",
+    "uvicorn[standard]>=0.27.0",
+    "pydantic>=2.5.3",
+    "httpx>=0.27.0",
+    "langchain-core>=1.6.5",
+    "langchain-anthropic>=1.7.4",
+    "langgraph>=1.2.12",
+    "langgraph-checkpoint-sqlite>=3.1.1",
+    "pandas>=2.2.0",
+    "yfinance>=1.7.0",
+    "stockstats>=0.6.5",
+    "requests>=2.32.4",
+    "python-dotenv>=1.0.0",
+    "tzdata>=2024.1",
+]
+
+[project.optional-dependencies]
+providers = [
+    "langchain-openai>=1.6.6",
+    "langchain-google-genai>=4.4.0",
+    "langchain-aws>=1.7.9",
+]
+test = ["pytest>=8.0.0"]
+keyring = ["keyring>=25"]
+
+[tool.setuptools.packages.find]
+include = ["trading_platform_api*"]

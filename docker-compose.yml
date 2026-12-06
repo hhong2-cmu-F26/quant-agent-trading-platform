@@ -9,7 +9,6 @@
 name: quant-agent-trading-platform
 
 x-platform: &platform
-  build: ./apps/api
   env_file:
     - path: .env
       required: false
@@ -26,6 +25,10 @@ x-platform: &platform
 services:
   api:
     <<: *platform
+    build: &python-build
+      context: .
+      dockerfile: apps/api/Dockerfile
+      target: api
     ports:
       - "8000:8000"
     healthcheck:
@@ -36,7 +39,9 @@ services:
 
   worker:
     <<: *platform
-    command: ["python", "-m", "trading_platform_api.worker_service", "--schedule"]
+    build:
+      <<: *python-build
+      target: worker
     depends_on:
       api:
         condition: service_started

@@ -9,6 +9,7 @@ from pathlib import Path
 from .broker_factory import build_broker_gateway_from_env
 from .execution_policy import ExecutionPolicy, ExecutionPolicyConfig
 from .orders import OrderWorkflow
+from .paths import default_data_dir
 from .risk import PortfolioRiskEngine
 from .scheduler import Scheduler
 from .sqlite_store import SQLiteStore
@@ -92,7 +93,7 @@ def build_worker_from_repository(repository: Repository) -> AgentTaskWorker:
 
 
 def default_db_path() -> Path:
-    return Path(__file__).resolve().parents[2] / "data" / "trading_platform.db"
+    return default_data_dir() / "trading_platform.db"
 
 
 def build_service_from_env(config: WorkerServiceConfig) -> WorkerService:

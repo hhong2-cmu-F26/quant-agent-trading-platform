@@ -31,8 +31,11 @@ def normalize_content(response):
     content = getattr(response, "content", None)
     if isinstance(content, list):
         texts = [
-            item.get("text", "") if isinstance(item, dict) and item.get("type") == "text"
-            else item if isinstance(item, str) else ""
+            item.get("text", "")
+            if isinstance(item, dict) and item.get("type") == "text"
+            else item
+            if isinstance(item, str)
+            else ""
             for item in content
         ]
         response.content = "\n".join(t for t in texts if t)
@@ -93,8 +96,12 @@ def create_chat_model(settings: LLMSettings, model: str) -> Any:
     kwargs: dict[str, Any] = {"model": model}
     if settings.base_url:
         kwargs["base_url"] = settings.base_url
-    for key, value in (("max_tokens", settings.max_tokens), ("temperature", settings.temperature),
-                       ("max_retries", settings.max_retries), ("timeout", settings.timeout_seconds)):
+    for key, value in (
+        ("max_tokens", settings.max_tokens),
+        ("temperature", settings.temperature),
+        ("max_retries", settings.max_retries),
+        ("timeout", settings.timeout_seconds),
+    ):
         if value is not None:
             kwargs[key] = value
     kwargs.update(settings.extra)
@@ -122,10 +129,14 @@ def create_chat_model(settings: LLMSettings, model: str) -> Any:
 
     client_kwargs = provider_kwargs(settings)
     try:
-        return create_llm_client(settings.provider, model, settings.base_url, **client_kwargs).get_llm()
+        return create_llm_client(
+            settings.provider, model, settings.base_url, **client_kwargs
+        ).get_llm()
     except ImportError as exc:
-        raise ValueError(f"provider {settings.provider!r} needs its LangChain package: {exc}. "
-                         "See requirements-providers.txt.") from exc
+        raise ValueError(
+            f"provider {settings.provider!r} needs its LangChain package: {exc}. "
+            "Install the shared package with its providers extra."
+        ) from exc
 
 
 def provider_kwargs(settings: LLMSettings) -> dict[str, Any]:
@@ -139,7 +150,9 @@ def provider_kwargs(settings: LLMSettings) -> dict[str, Any]:
     if settings.timeout_seconds is not None:
         kwargs["timeout"] = settings.timeout_seconds
     if settings.max_tokens is not None:
-        kwargs["max_output_tokens" if provider == "google" else "max_tokens"] = settings.max_tokens
+        kwargs["max_output_tokens" if provider == "google" else "max_tokens"] = (
+            settings.max_tokens
+        )
     if settings.effort:
         # One knob, each provider's own name for it.
         if provider == "google":
@@ -160,5 +173,7 @@ class LLMPair:
     @classmethod
     def from_settings(cls, settings: LLMSettings | None = None) -> "LLMPair":
         settings = settings or LLMSettings.from_env()
-        return cls(deep=create_chat_model(settings, settings.deep_model),
-                   quick=create_chat_model(settings, settings.quick_model))
+        return cls(
+            deep=create_chat_model(settings, settings.deep_model),
+            quick=create_chat_model(settings, settings.quick_model),
+        )
