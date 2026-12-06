@@ -275,7 +275,9 @@ async def list_agent_messages(agent_id: str, unread_only: bool = False, limit: i
 
 @app.post("/worker/run-once")
 async def run_worker_once(limit: int = 10):
-    summary = task_worker.run_once(limit=limit)
+    # Handlers call asyncio.run() for broker I/O, which cannot run on the API's
+    # event loop; a worker thread gets its own.
+    summary = await asyncio.to_thread(task_worker.run_once, limit)
     return {
         "processed": summary.processed,
         "succeeded": summary.succeeded,
