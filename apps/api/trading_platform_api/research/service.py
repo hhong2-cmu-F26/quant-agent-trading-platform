@@ -17,6 +17,7 @@ from .context import build_instrument_context, resolve_instrument_identity
 from .graph import DEFAULT_ANALYSTS, ResearchGraphConfig, build_research_graph, initial_state
 from .llm import LLMPair, LLMSettings
 from .market_tools import MarketDataToolkit
+from .memory import DecisionMemory, Reflector
 from .portfolio_context import render_portfolio_context
 from .rating import run_rating
 from .research_tools import build_fundamentals_tools, build_news_tools
@@ -35,6 +36,7 @@ class ResearchService:
         graph_config: ResearchGraphConfig | None = None,
         profile_lookup: Callable[[str], dict] | None = None,
         checkpointer_factory: Callable[[], Any] | None = None,
+        use_memory: bool = True,
     ):
         self.store = store
         self.settings = settings or LLMSettings.from_env()
@@ -45,6 +47,7 @@ class ResearchService:
         self.graph_config = graph_config or ResearchGraphConfig()
         self.profile_lookup = profile_lookup or self.research_vendor.company_profile
         self.checkpointer_factory = checkpointer_factory
+        self.memory = DecisionMemory(store, self.market_tools, lambda: Reflector(self.llms.quick)) if use_memory else None
 
     @property
     def llms(self) -> LLMPair:
@@ -61,12 +64,19 @@ class ResearchService:
 
     def analyze(self, symbol: str, trade_date: str | None = None, analysts: list[str] | None = None,
                 agent_id: str | None = None, portfolio_context: str | None = None,
-                past_context: str = "") -> ResearchRun:
+                past_context: str | None = None) -> ResearchRun:
         symbol = normalize_symbol(symbol)
-        if portfolio_context is None:
-            portfolio_context = render_portfolio_context(self.store, symbol)
         trade_date = trade_date or datetime.now(UTC).strftime("%Y-%m-%d")
         datetime.strptime(trade_date, "%Y-%m-%d")  # validate
+        if portfolio_context is None:
+            portfolio_context = render_portfolio_context(self.store, symbol)
+        if past_context is None:
+            past_context = ""
+            if self.memory is not None:
+                # Settle this symbol's earlier decisions on the way in, then recall
+                # only lessons whose outcome was known by the trade date.
+                self.memory.settle_pending(symbol)
+                past_context = self.memory.past_context(symbol, as_of=trade_date)
         config = self.graph_config
         if analysts:
             config = ResearchGraphConfig(**{**config.__dict__, "analysts": tuple(analysts)})

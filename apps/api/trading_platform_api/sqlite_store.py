@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from .market_data import PriceBar
 from .store import bars_as_of
-from .models import AccountState, Agent, AgentMessage, AgentTask, BacktestRecord, BrokerOrderSnapshot, DailyReviewReport, ObservationRecord, OrderProposal, PortfolioPosition, StrategyParameterChange, StrategyParameterSnapshot, ResearchRun, utc_now
+from .models import AccountState, Agent, AgentMessage, AgentTask, BacktestRecord, BrokerOrderSnapshot, DailyReviewReport, ObservationRecord, OrderProposal, PortfolioPosition, StrategyParameterChange, StrategyParameterSnapshot, ResearchRun, DecisionOutcome, utc_now
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
 
@@ -268,6 +268,19 @@ class SQLiteStore:
         if symbol is not None:
             runs = [run for run in runs if run.symbol == symbol.strip().upper()]
         return sorted(runs, key=lambda run: run.created_at, reverse=True)[:limit]
+
+    def save_decision_outcome(self, outcome: DecisionOutcome) -> DecisionOutcome:
+        self._put("decision_outcome", outcome.research_run_id, outcome)
+        return outcome
+
+    def get_decision_outcome(self, research_run_id: str) -> DecisionOutcome | None:
+        return self._get("decision_outcome", research_run_id, DecisionOutcome)
+
+    def list_decision_outcomes(self, symbol: str | None = None, limit: int = 500) -> list[DecisionOutcome]:
+        outcomes = self._list("decision_outcome", DecisionOutcome)
+        if symbol is not None:
+            outcomes = [o for o in outcomes if o.symbol == symbol.strip().upper()]
+        return sorted(outcomes, key=lambda o: (o.resolution_date, o.trade_date), reverse=True)[:limit]
 
     def audit(self, event_type: str, **payload) -> None:
         with self._connect() as conn:

@@ -351,6 +351,13 @@ class ResearchTaskHandlers:
         self.research = research
         self.bridge = bridge
 
+    def settle_decisions(self, task: AgentTask) -> dict[str, Any]:
+        if self.research.memory is None:
+            raise ValueError("decision memory is disabled")
+        settled = self.research.memory.settle_pending(task.payload.get("symbol"))
+        return {"settled": len(settled),
+                "outcomes": [o.model_dump(mode="json", exclude={"reflection"}) for o in settled]}
+
     def propose(self, task: AgentTask) -> dict[str, Any]:
         run_id = str(task.payload.get("research_run_id") or "").strip()
         if not run_id:
@@ -445,4 +452,5 @@ def build_default_worker(
     research_handlers = ResearchTaskHandlers(research, ResearchBridgeService(workflow))
     worker.register("research.analyze", research_handlers.analyze)
     worker.register("research.propose", research_handlers.propose)
+    worker.register("research.settle_decisions", research_handlers.settle_decisions)
     return worker

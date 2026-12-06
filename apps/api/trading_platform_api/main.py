@@ -626,6 +626,11 @@ async def propose_from_research(run_id: str, request: ResearchProposeRequest | N
         raise bad_request(exc) from exc
 
 
+@app.get("/research/outcomes")
+async def list_decision_outcomes(symbol: str | None = None, limit: int = 100):
+    return {"outcomes": repository.list_decision_outcomes(symbol=symbol, limit=limit)}
+
+
 @app.get("/research/runs/{run_id}")
 async def get_research_run(run_id: str):
     run = repository.get_research_run(run_id)

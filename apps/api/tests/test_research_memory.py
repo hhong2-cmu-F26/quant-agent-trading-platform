@@ -1,0 +1,92 @@
+from datetime import UTC, datetime, timedelta
+
+from test_research_graph import scripted_pair
+from trading_platform_api.data.ingestion import BarIngestionService
+from trading_platform_api.data.router import OHLCVRouter
+from trading_platform_api.market_data import PriceBar
+from trading_platform_api.models import ResearchRun
+from trading_platform_api.research.market_tools import MarketDataToolkit
+from trading_platform_api.research.memory import DecisionMemory, Reflector
+from trading_platform_api.research.scripted import ScriptedChatModel
+from trading_platform_api.store import InMemoryStore
+
+
+class NoVendor:
+    name = "none"
+
+    def fetch_bars(self, symbol, start, end):
+        from trading_platform_api.data.errors import NoMarketDataError
+        raise NoMarketDataError(symbol)
+
+
+def seed(store, symbol, start, closes):
+    store.save_price_bars([PriceBar(symbol=symbol, timestamp=start + timedelta(days=i), open=c, high=c, low=c,
+                                    close=c) for i, c in enumerate(closes)])
+
+
+def make_memory(store):
+    toolkit = MarketDataToolkit(store, BarIngestionService(store, OHLCVRouter([NoVendor()])))
+    reflector = Reflector(ScriptedChatModel(responder=lambda m, t: "Lesson: momentum held."))
+    return DecisionMemory(store, toolkit, lambda: reflector, holding_days=5)
+
+
+def completed_run(store, symbol="AAPL", trade_date="2025-01-02", rating="Buy"):
+    return store.save_research_run(ResearchRun(symbol=symbol, trade_date=trade_date, status="completed",
+                                               rating=rating, final_decision=f"Rating: {rating}"))
+
+
+def test_settles_once_window_has_traded_and_computes_alpha():
+    store = InMemoryStore()
+    start = datetime(2025, 1, 2, tzinfo=UTC)
+    seed(store, "AAPL", start, [100, 101, 102, 103, 104, 110, 111])
+    seed(store, "SPY", start - timedelta(days=3), [500, 500, 500, 500, 505, 505, 505, 505, 505, 510])
+    run = completed_run(store)
+    memory = make_memory(store)
+
+    outcomes = memory.settle_pending()
+    assert len(outcomes) == 1
+    o = outcomes[0]
+    assert round(o.raw_return, 4) == 0.10 and round(o.benchmark_return, 4) == 0.01
+    assert o.resolution_date == "2025-01-07" and o.reflection == "Lesson: momentum held."
+    assert memory.settle_pending() == []
+    assert store.get_decision_outcome(run.id).alpha_return == o.alpha_return
+
+
+def test_unsettled_window_and_review_runs_stay_pending():
+    store = InMemoryStore()
+    seed(store, "AAPL", datetime(2025, 1, 2, tzinfo=UTC), [100, 101, 102])
+    completed_run(store)
+    completed_run(store, symbol="MSFT", rating="REVIEW")
+    memory = make_memory(store)
+    assert memory.settle_pending() == []
+    assert [r.symbol for r in memory.pending_runs()] == ["AAPL"]
+
+
+def test_past_context_is_point_in_time():
+    store = InMemoryStore()
+    start = datetime(2025, 1, 2, tzinfo=UTC)
+    seed(store, "AAPL", start, [100, 101, 102, 103, 104, 110])
+    seed(store, "SPY", start - timedelta(days=3), [500] * 12)
+    completed_run(store)
+    memory = make_memory(store)
+    memory.settle_pending()
+    assert memory.past_context("AAPL", as_of="2025-01-06") == ""
+    text = memory.past_context("AAPL", as_of="2025-01-07")
+    assert "Past analyses of AAPL" in text and "alpha +10.0%" in text
+    assert "cross-ticker" in memory.past_context("MSFT", as_of="2025-02-01")
+
+
+def test_research_run_receives_lessons(tmp_path):
+    from test_research_service import make_service
+
+    store = InMemoryStore()
+    service = make_service(store, ingestion=BarIngestionService(store, OHLCVRouter([NoVendor()])))
+    from trading_platform_api.models import DecisionOutcome
+    store.save_decision_outcome(DecisionOutcome(
+        research_run_id="r0", symbol="AAPL", trade_date="2024-12-01", rating="Buy", benchmark="SPY",
+        holding_days=5, raw_return=0.05, benchmark_return=0.01, alpha_return=0.04,
+        resolution_date="2024-12-06", reflection="Earlier lesson."))
+    run = service.analyze("AAPL", trade_date="2025-01-02")
+    assert "Earlier lesson." in run.past_context
+    pm_prompt = next(c["prompt"] for c in service.llms.deep.calls if c.get("schema") == "PortfolioDecision")
+    assert "Earlier lesson." in pm_prompt
