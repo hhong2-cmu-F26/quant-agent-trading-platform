@@ -158,6 +158,7 @@ class ProtectiveOrderStatus(str, Enum):
 
     ACTIVE = "active"
     PENDING_APPROVAL = "pending_approval"
+    PARTIALLY_FILLED = "partially_filled"
     TAKE_PROFIT_FILLED = "take_profit_filled"
     STOP_LOSS_FILLED = "stop_loss_filled"
     CANCELLED = "cancelled"
@@ -342,6 +343,7 @@ class OrderProposal(BaseModel):
     risk: RiskDecision | None = None
     protection: ProtectionDecision | None = None
     broker_review: BrokerReview | None = None
+    broker_reviewed_at: datetime | None = None
     execution_policy: ExecutionPolicyDecision | None = None
     execution: ExecutionReceipt | None = None
     protective_order: ProtectiveOrder | None = None

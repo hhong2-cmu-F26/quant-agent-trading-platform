@@ -20,6 +20,7 @@ from trading_platform_api.models import (
     OrderSide,
     OrderType,
     ProtectionPlan,
+    ProposalStatus,
     ProtectiveOrder,
     ProtectiveOrderStatus,
     TradeApproval,
@@ -122,7 +123,9 @@ def test_triggered_exit_is_recorded_by_the_sync():
                                               "status": "stop_loss_filled", "fill_price": 94.8}]
 
 
-def test_sell_waits_for_broker_to_confirm_exit_cancellation():
+@pytest.mark.parametrize("final_status", [ProtectiveOrderStatus.CANCELLED, ProtectiveOrderStatus.STOP_LOSS_FILLED])
+@pytest.mark.parametrize("legacy_cancelled", [False, True])
+def test_sell_waits_for_broker_to_confirm_exit_cancellation(final_status, legacy_cancelled):
     class DeferredCancelBroker(MockRobinhoodGateway):
         async def cancel_protective_order(self, broker_order_id):
             self.protective[broker_order_id] = ProtectiveOrderUpdate(
@@ -135,16 +138,57 @@ def test_sell_waits_for_broker_to_confirm_exit_cancellation():
     proposal.status = "filled"
     store.add_proposal(proposal)
     order = run(workflow.protective.protect(proposal))
+    if legacy_cancelled:
+        order.status = ProtectiveOrderStatus.CANCELLED
+        order.reasons = ["cancelled before a sell of the position"]
 
     with pytest.raises(ValueError, match="protective exit .* sell remains blocked"):
         submit(workflow, agent, OrderSide.SELL, 3, 101.0)
     assert broker.placed == []
-    assert order.status == ProtectiveOrderStatus.ACTIVE
+    assert order.status == (ProtectiveOrderStatus.CANCELLED if legacy_cancelled else ProtectiveOrderStatus.ACTIVE)
 
-    broker.protective[order.broker_order_id] = ProtectiveOrderUpdate(ProtectiveOrderStatus.CANCELLED)
+    broker.protective[order.broker_order_id] = ProtectiveOrderUpdate(final_status)
+    run(workflow.protective.sync())
     sell = next(p for p in store.list_proposals() if p.side == OrderSide.SELL)
-    run(workflow.submit(sell.id))
+    if final_status == ProtectiveOrderStatus.CANCELLED:
+        run(workflow.submit(sell.id))
+        assert len(broker.placed) == 1
+        if legacy_cancelled:
+            assert order.reasons == ["broker confirmed cancellation before a sell of the position"]
+    else:
+        with pytest.raises(ValueError, match="review the sell again"):
+            run(workflow.submit(sell.id))
+        assert sell.status == ProposalStatus.PROPOSED
+        assert broker.placed == []
+    assert order.status == final_status
+
+
+def test_partially_filled_exit_stays_open_until_cancellation_and_invalidates_sell_review():
+    broker = MockRobinhoodGateway()
+    store, workflow, agent = filled_workflow(broker)
+    entry = buy()
+    entry.status = ProposalStatus.FILLED
+    store.add_proposal(entry)
+    order = run(workflow.protective.protect(entry))
+    broker.protective[order.broker_order_id] = ProtectiveOrderUpdate(ProtectiveOrderStatus.PARTIALLY_FILLED, 95.0)
+    assert run(workflow.protective.sync())["changed"][0]["status"] == "partially_filled"
+
+    with pytest.raises(ValueError, match="review the sell again"):
+        submit(workflow, agent, OrderSide.SELL, 3, 101.0)
+    sell = next(p for p in store.list_proposals() if p.side == OrderSide.SELL)
     assert order.status == ProtectiveOrderStatus.CANCELLED
+    assert order.fill_price == 95.0
+    assert sell.status == ProposalStatus.PROPOSED
+    assert all(decision is None for decision in (sell.risk, sell.protection, sell.broker_review, sell.execution_policy))
+    with pytest.raises(ValueError, match="approved for execution"):
+        run(workflow.submit(sell.id))
+    assert broker.placed == []
+
+    workflow.risk_review(sell.id)
+    workflow.protection_review(sell.id)
+    run(workflow.broker_review(sell.id))
+    workflow.approve_for_execution(sell.id)
+    run(workflow.submit(sell.id))
     assert len(broker.placed) == 1
 
 

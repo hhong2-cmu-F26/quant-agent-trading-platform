@@ -35,6 +35,23 @@ class ProtectiveOrderUpdate:
     raw: dict[str, Any] = field(default_factory=dict)
 
 
+_TERMINAL_ADVANCED_ORDER_STATES = {"filled", "cancelled", "canceled", "failed", "rejected", "voided"}
+_TERMINAL_ADVANCED_LEG_STATES = _TERMINAL_ADVANCED_ORDER_STATES | {"partially_filled_rest_cancelled"}
+
+
+def advanced_order_legs(group: dict) -> list[dict]:
+    return [link.get("order") if isinstance(link.get("order"), dict) else link
+            for link in group.get("advanced_order_links") or [] if isinstance(link, dict)]
+
+
+def advanced_order_is_open(group: dict) -> bool:
+    if str(group.get("state", "")).lower() in _TERMINAL_ADVANCED_ORDER_STATES:
+        return False
+    legs = advanced_order_legs(group)
+    return len(legs) < 2 or any(str(leg.get("state", "")).lower() not in _TERMINAL_ADVANCED_LEG_STATES
+                               for leg in legs)
+
+
 class BrokerGateway(ABC):
     @abstractmethod
     async def get_account(self) -> AccountState:
@@ -666,19 +683,21 @@ class RobinhoodMCPGateway(BrokerGateway):
         group = next((item for item in found if item and item.get("id") == broker_order_id), None)
         if group is None:
             return ProtectiveOrderUpdate(ProtectiveOrderStatus.PENDING_APPROVAL, raw={"note": "not listed yet"})
-        legs = [link.get("order") if isinstance(link.get("order"), dict) else link
-                for link in group.get("advanced_order_links") or [] if isinstance(link, dict)]
+        legs = advanced_order_legs(group)
+        group_state = str(group.get("state", "")).lower()
         for leg in legs:
             if (str(leg.get("state", "")).lower() in {"filled", "partially_filled", "partially_filled_rest_cancelled"}
                     or (self._num(leg.get("cumulative_quantity")) or 0) > 0):
                 stop_leg = leg.get("trigger") == "stop" or leg.get("stop_price") not in (None, "") \
                     or leg.get("type") == "market"
+                filled_status = (ProtectiveOrderStatus.STOP_LOSS_FILLED if stop_leg
+                                 else ProtectiveOrderStatus.TAKE_PROFIT_FILLED)
                 return ProtectiveOrderUpdate(
-                    ProtectiveOrderStatus.STOP_LOSS_FILLED if stop_leg else ProtectiveOrderStatus.TAKE_PROFIT_FILLED,
+                    ProtectiveOrderStatus.PARTIALLY_FILLED if advanced_order_is_open(group) else filled_status,
                     fill_price=self._num(leg.get("average_price")), raw=group)
-        group_state = str(group.get("state", "")).lower()
-        if group_state in {"cancelled", "canceled", "failed", "rejected"} or (
-                legs and all(str(leg.get("state", "")).lower() in {"cancelled", "canceled"} for leg in legs)):
+        if group_state in {"partially_filled", "filled"}:
+            return ProtectiveOrderUpdate(ProtectiveOrderStatus.PARTIALLY_FILLED, raw=group)
+        if not advanced_order_is_open(group):
             return ProtectiveOrderUpdate(ProtectiveOrderStatus.CANCELLED, raw=group)
         return ProtectiveOrderUpdate(ProtectiveOrderStatus.ACTIVE, raw=group)
 
