@@ -14,6 +14,7 @@ from ..data.symbols import normalize_symbol
 from ..data.vendors.yahoo_research import YahooResearchVendor
 from ..models import ResearchRun, ResearchRunStatus, utc_now
 from ..store import Repository
+from .budget import BudgetExceeded, RunGuard, tokens_spent_today
 from .context import build_instrument_context, resolve_instrument_identity
 from .graph import DEFAULT_ANALYSTS, ResearchGraphConfig, build_research_graph, initial_state
 from .llm import LLMPair, LLMSettings
@@ -82,6 +83,14 @@ class ResearchService:
         if analysts:
             config = ResearchGraphConfig(**{**config.__dict__, "analysts": tuple(analysts)})
 
+        spent = tokens_spent_today(self.store) if self.settings.daily_token_budget is not None else 0
+        if self.settings.daily_token_budget is not None and spent >= self.settings.daily_token_budget:
+            self.store.audit("research_budget_exhausted", symbol=symbol, trade_date=trade_date,
+                             tokens_spent_today=spent, daily_token_budget=self.settings.daily_token_budget)
+            raise BudgetExceeded(f"daily LLM token budget of {self.settings.daily_token_budget} is spent "
+                                 f"({spent} tokens used today)")
+        guard = RunGuard(self.settings.max_run_seconds, self.settings.daily_token_budget, spent_before=spent)
+
         identity = resolve_instrument_identity(symbol, self.profile_lookup)
         run = ResearchRun(
             symbol=symbol, trade_date=trade_date, agent_id=agent_id, analysts=list(config.analysts),
@@ -98,7 +107,7 @@ class ResearchService:
         try:
             checkpointer = self.checkpointer_factory() if self.checkpointer_factory else None
             graph = build_research_graph(self.llms, self.tools(), config, checkpointer=checkpointer)
-            invoke_config: dict[str, Any] = {"recursion_limit": config.recursion_limit}
+            invoke_config: dict[str, Any] = {"recursion_limit": config.recursion_limit, "callbacks": [guard]}
             if checkpointer is not None:
                 invoke_config["configurable"] = {"thread_id": f"{symbol}:{trade_date}:{run.id}"}
             final = graph.invoke(initial_state(symbol, trade_date, instrument_context=run.instrument_context,
@@ -109,17 +118,21 @@ class ResearchService:
             run.error = f"{type(exc).__name__}: {exc}"
             run.completed_at = utc_now()
             run.duration_seconds = round(time.monotonic() - started, 3)
+            run.usage = guard.usage()
             self.store.save_research_run(run)
-            self.store.audit("research_run_failed", research_run_id=run.id, symbol=symbol, error=run.error)
+            self.store.audit("research_run_failed", research_run_id=run.id, symbol=symbol, error=run.error,
+                             total_tokens=guard.total_tokens)
             raise
 
         self._fill(run, final)
         run.status = ResearchRunStatus.COMPLETED
         run.completed_at = utc_now()
         run.duration_seconds = round(time.monotonic() - started, 3)
+        run.usage = guard.usage()
         self.store.save_research_run(run)
         self.store.audit("research_run_completed", research_run_id=run.id, symbol=symbol, trade_date=trade_date,
-                         rating=run.rating, duration_seconds=run.duration_seconds)
+                         rating=run.rating, duration_seconds=run.duration_seconds,
+                         total_tokens=guard.total_tokens, call_count=len(guard.calls))
         return run
 
     @staticmethod

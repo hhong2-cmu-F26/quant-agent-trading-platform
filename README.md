@@ -137,6 +137,13 @@ model that always answers Hold, for dry runs and tests. Other settings:
 `TRADING_PLATFORM_LLM_MAX_TOKENS`, `..._TEMPERATURE`, `..._MAX_RETRIES`,
 `..._TIMEOUT_SECONDS`, `..._EFFORT`, `..._BASE_URL`.
 
+Two guards bound what a run can spend. `TRADING_PLATFORM_LLM_DAILY_TOKEN_BUDGET`
+(unset by default) stops a run once the day's tokens, counted across all runs
+created that UTC day, reach it, and refuses new runs until the next day.
+`TRADING_PLATFORM_LLM_MAX_RUN_SECONDS` (default 1800) stops a run that is still
+calling the model after that long. Each run records its token totals and SHA-256
+digests of every prompt and response under `usage`.
+
 ## Run Worker
 
 ```bash
