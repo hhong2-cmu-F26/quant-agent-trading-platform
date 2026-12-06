@@ -9,7 +9,7 @@ from typing import TypeVar
 from pydantic import BaseModel
 
 from .market_data import PriceBar
-from .store import bars_as_of
+from .store import bars_as_of, prepare_price_bar_batch
 from .models import AccountState, Agent, AgentMessage, AgentTask, BacktestRecord, BrokerOrderSnapshot, DailyReviewReport, ObservationRecord, OrderProposal, PortfolioPosition, StrategyParameterChange, StrategyParameterSnapshot, ResearchRun, DecisionOutcome, utc_now
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
@@ -123,7 +123,7 @@ class SQLiteStore:
     def get_proposal(self, proposal_id: str) -> OrderProposal | None:
         return self._get("proposal", proposal_id, OrderProposal)
 
-    def list_proposals(self, status: str | None = None, limit: int = 50) -> list[OrderProposal]:
+    def list_proposals(self, status: str | None = None, limit: int | None = 50) -> list[OrderProposal]:
         proposals = self._list("proposal", OrderProposal)
         if status is not None:
             proposals = [proposal for proposal in proposals if proposal.status == status]
@@ -165,21 +165,33 @@ class SQLiteStore:
         return self._get("account_state", "default", AccountState)
 
     def save_price_bars(self, bars: list[PriceBar]) -> list[PriceBar]:
-        normalized = []
-        for bar in bars:
-            saved = bar.model_copy(update={"symbol": bar.symbol.strip().upper()})
-            self._put("price_bar", self._bar_id(saved), saved)
-            normalized.append(saved)
-        return normalized
+        normalized = [bar.model_copy(update={"symbol": bar.symbol.strip().upper()}) for bar in bars]
+        if not normalized:
+            return normalized
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            current = []
+            for symbol in {bar.symbol for bar in normalized}:
+                rows = conn.execute(
+                    "SELECT payload_json FROM objects WHERE kind = 'price_bar' AND id >= ? AND id < ?",
+                    (f"{symbol}:", f"{symbol};"),
+                )
+                # The range can also include a symbol containing a colon.
+                current.extend(bar for bar in (PriceBar.model_validate_json(row[0]) for row in rows)
+                               if bar.symbol == symbol)
+            prepared = prepare_price_bar_batch(current, normalized)
+            for bar in prepared:
+                self._write_object(conn, "price_bar", self._bar_id(bar), bar)
+        return prepared
 
-    def list_price_bars(self, symbol: str, limit: int = 200, as_of: datetime | None = None) -> list[PriceBar]:
+    def list_price_bars(self, symbol: str, limit: int | None = 200, as_of: datetime | None = None) -> list[PriceBar]:
         normalized_symbol = symbol.strip().upper()
         bars = [
             bar
             for bar in self._list("price_bar", PriceBar)
             if bar.symbol.upper() == normalized_symbol
         ]
-        return bars_as_of(bars, as_of)[-limit:]
+        return bars_as_of(bars, as_of)[-limit if limit is not None else None:]
 
     def save_backtest(self, record: BacktestRecord) -> BacktestRecord:
         self._put("backtest", record.id, record)
@@ -263,6 +275,22 @@ class SQLiteStore:
     def get_research_run(self, run_id: str) -> ResearchRun | None:
         return self._get("research_run", run_id, ResearchRun)
 
+    def record_research_plan(self, run_id: str, proposal: OrderProposal | None, outcome: str) -> tuple[str | None, bool]:
+        """Store a plan and its optional proposal together, preserving any existing proposal."""
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            run = self._read_object(conn, "research_run", run_id, ResearchRun)
+            if run is None:
+                raise ValueError("research run not found")
+            if run.proposal_id:
+                return run.proposal_id, False
+            run.proposal_id = proposal.id if proposal else None
+            run.bridge_outcome = outcome
+            if proposal:
+                self._write_object(conn, "proposal", proposal.id, proposal)
+            self._write_object(conn, "research_run", run_id, run)
+            return run.proposal_id, True
+
     def list_research_runs(self, symbol: str | None = None, limit: int = 50) -> list[ResearchRun]:
         runs = self._list("research_run", ResearchRun)
         if symbol is not None:
@@ -312,28 +340,31 @@ class SQLiteStore:
 
     def _put(self, kind: str, object_id: str, model: BaseModel) -> None:
         with self._connect() as conn:
-            conn.execute(
-                """
-                INSERT INTO objects (kind, id, payload_json, updated_at)
-                VALUES (?, ?, ?, ?)
-                ON CONFLICT(kind, id) DO UPDATE SET
-                    payload_json = excluded.payload_json,
-                    updated_at = excluded.updated_at
-                """,
-                (
-                    kind,
-                    object_id,
-                    model.model_dump_json(),
-                    utc_now().isoformat(),
-                ),
-            )
+            self._write_object(conn, kind, object_id, model)
+
+    @staticmethod
+    def _write_object(conn: sqlite3.Connection, kind: str, object_id: str, model: BaseModel) -> None:
+        conn.execute(
+            """
+            INSERT INTO objects (kind, id, payload_json, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(kind, id) DO UPDATE SET
+                payload_json = excluded.payload_json,
+                updated_at = excluded.updated_at
+            """,
+            (kind, object_id, model.model_dump_json(), utc_now().isoformat()),
+        )
 
     def _get(self, kind: str, object_id: str, model_type: type[ModelT]) -> ModelT | None:
         with self._connect() as conn:
-            row = conn.execute(
-                "SELECT payload_json FROM objects WHERE kind = ? AND id = ?",
-                (kind, object_id),
-            ).fetchone()
+            return self._read_object(conn, kind, object_id, model_type)
+
+    @staticmethod
+    def _read_object(conn: sqlite3.Connection, kind: str, object_id: str, model_type: type[ModelT]) -> ModelT | None:
+        row = conn.execute(
+            "SELECT payload_json FROM objects WHERE kind = ? AND id = ?",
+            (kind, object_id),
+        ).fetchone()
         if row is None:
             return None
         return model_type.model_validate_json(row["payload_json"])

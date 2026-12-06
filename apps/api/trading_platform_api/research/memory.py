@@ -10,12 +10,13 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from ..data.symbols import normalize_symbol
 from ..models import DecisionOutcome, ResearchRun, ResearchRunStatus
 from ..store import Repository
+from .budget import REFLECTION_USAGE_EVENT, BudgetExceeded, RunGuard
 from .market_tools import MarketDataToolkit
 
 logger = logging.getLogger(__name__)
@@ -42,13 +43,15 @@ class Reflector:
             "Be specific and terse. Your output will be stored verbatim and re-read by future analysts."
         )
 
-    def reflect(self, decision: str, raw_return: float, alpha: float, benchmark: str, holding_days: int) -> str:
+    def reflect(self, decision: str, raw_return: float, alpha: float, benchmark: str, holding_days: int,
+                guard: RunGuard | None = None) -> str:
         messages = [
             ("system", self.system_prompt(holding_days)),
             ("human", f"Raw return over {holding_days} trading days: {raw_return:+.1%}\n"
                       f"Alpha vs {benchmark}: {alpha:+.1%}\n\nFinal Decision:\n{decision}"),
         ]
-        return str(self.llm.invoke(messages).content).strip()
+        config = {"callbacks": [guard]} if guard else None
+        return str(self.llm.invoke(messages, config=config).content).strip()
 
 
 # Adapted from TradingAgents default_config benchmark_map / memory.settlement.resolve_benchmark:
@@ -83,7 +86,8 @@ def resolve_benchmark(symbol: str, explicit: str | None = None, benchmark_map: d
 class DecisionMemory:
     def __init__(self, store: Repository, toolkit: MarketDataToolkit, reflector_factory: Callable[[], Reflector],
                  holding_days: int = 5, benchmark: str | None = None,
-                 benchmark_map: dict[str, str] | None = None):
+                 benchmark_map: dict[str, str] | None = None,
+                 guard_factory: Callable[[], RunGuard] | None = None):
         self.store = store
         self.toolkit = toolkit
         self._reflector_factory = reflector_factory
@@ -91,6 +95,7 @@ class DecisionMemory:
         self.holding_days = holding_days
         self.explicit_benchmark = benchmark
         self.benchmark_map = benchmark_map
+        self._guard_factory = guard_factory
 
     @property
     def reflector(self) -> Reflector:
@@ -132,10 +137,24 @@ class DecisionMemory:
                 if r.status == ResearchRunStatus.COMPLETED and r.rating in TRADEABLE]
         return [r for r in runs if self.store.get_decision_outcome(r.id) is None]
 
-    def settle_pending(self, symbol: str | None = None) -> list[DecisionOutcome]:
+    def settle_pending(self, symbol: str | None = None, *, guard: RunGuard | None = None) -> list[DecisionOutcome]:
+        if guard is not None or self._guard_factory is None:
+            return self._settle_pending(symbol, guard)
+        budget_date = datetime.now(UTC).date().isoformat()
+        standalone_guard = self._guard_factory()
+        try:
+            return self._settle_pending(symbol, standalone_guard)
+        finally:
+            if standalone_guard.calls:
+                self.store.audit(REFLECTION_USAGE_EVENT, budget_date=budget_date, symbol=symbol,
+                                 **standalone_guard.usage())
+
+    def _settle_pending(self, symbol: str | None, guard: RunGuard | None) -> list[DecisionOutcome]:
         settled = []
         for run in self.pending_runs(symbol):
             try:
+                if guard:
+                    guard.check()
                 result = self.returns(run.symbol, run.trade_date)
                 if result is None:
                     continue
@@ -143,7 +162,9 @@ class DecisionMemory:
                 alpha = raw - bench_ret
                 benchmark = self.benchmark_for(run.symbol)
                 reflection = self.reflector.reflect(run.final_decision, raw, alpha, benchmark,
-                                                    self.holding_days)
+                                                    self.holding_days, guard)
+            except BudgetExceeded:
+                break
             except Exception as exc:  # noqa: BLE001 - stays pending, retried next time
                 logger.warning("could not settle %s %s: %s", run.symbol, run.trade_date, exc)
                 continue

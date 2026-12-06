@@ -111,10 +111,35 @@ def test_factory_uses_the_saved_sign_in(monkeypatch, tmp_path):
         "https://api.test/oauth2/token/", "cid-1", "rt", ENDPOINT)
 
 
-def test_rotated_refresh_token_keeps_the_rest_of_the_credentials_file(tmp_path):
+@pytest.mark.parametrize("custom_path", [False, True])
+def test_explicit_refresh_token_overrides_saved_sign_in(monkeypatch, tmp_path, custom_path):
+    run_login(tmp_path)
     path = tmp_path / "creds.json"
-    mcp_client.write_credentials(path, {"token_url": "https://api.test/t", "client_id": "cid", "refresh_token": "rt0",
-                                        "resource": ENDPOINT})
+    if custom_path:
+        monkeypatch.setenv("ROBINHOOD_MCP_REFRESH_TOKEN_PATH", str(path))
+    else:
+        monkeypatch.setattr(mcp_client, "DEFAULT_CREDENTIALS_PATH", path)
+    monkeypatch.setenv("TRADING_PLATFORM_BROKER_GATEWAY", "robinhood_mcp")
+    monkeypatch.setenv("ROBINHOOD_MCP_REFRESH_TOKEN", "replacement")
+    provider = build_broker_gateway_from_env().transport.token_provider
+    auth = FakeAuth()
+    provider._http = httpx.Client(transport=httpx.MockTransport(auth))
+
+    assert provider.token() == "at"
+    assert auth.token_forms[0]["refresh_token"] == "replacement"
+    monkeypatch.delenv("ROBINHOOD_MCP_REFRESH_TOKEN")
+    restarted = build_broker_gateway_from_env().transport.token_provider
+    assert restarted.refresh_token == "rt"
+
+
+@pytest.mark.parametrize("legacy_file", [False, True])
+def test_rotated_refresh_token_survives_restart(tmp_path, legacy_file):
+    path = tmp_path / "creds.json"
+    credentials = {"token_url": "https://api.test/t", "client_id": "cid", "resource": ENDPOINT, "refresh_token": "rt0"}
+    if legacy_file:
+        path.write_text("rt0", encoding="utf-8")
+    else:
+        mcp_client.write_credentials(path, credentials)
     forms = []
 
     def token_endpoint(request):
@@ -125,8 +150,12 @@ def test_rotated_refresh_token_keeps_the_rest_of_the_credentials_file(tmp_path):
                                          http_client=httpx.Client(transport=httpx.MockTransport(token_endpoint)))
     assert provider.token() == "at1"
     assert forms[0]["refresh_token"] == ["rt0"] and forms[0]["resource"] == [ENDPOINT]
-    assert json.loads(path.read_text()) == {"token_url": "https://api.test/t", "client_id": "cid",
-                                            "refresh_token": "rt1", "resource": ENDPOINT}
+    if legacy_file:
+        assert path.read_text(encoding="utf-8") == "rt1"
+    else:
+        assert json.loads(path.read_text(encoding="utf-8")) == {**credentials, "refresh_token": "rt1"}
+    restarted = OAuthRefreshTokenProvider("https://api.test/t", "cid", "", refresh_token_path=path)
+    assert restarted.refresh_token == "rt1"
 
 
 def test_401_without_a_token_points_to_the_sign_in():

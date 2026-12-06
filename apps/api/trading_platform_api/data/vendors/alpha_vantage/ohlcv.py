@@ -40,10 +40,13 @@ class AlphaVantageOHLCVVendor:
             day = pd.to_datetime(getattr(row, date_col)).date()
             if not (start <= day.isoformat() <= end):
                 continue
+            split = pd.to_numeric(getattr(row, "split_coefficient", None), errors="coerce")
             bars.append(PriceBar(
                 symbol=canonical, timestamp=datetime(day.year, day.month, day.day, tzinfo=UTC),
                 open=float(row.open), high=float(row.high), low=float(row.low), close=float(row.close),
                 volume=float(getattr(row, "volume", 0) or 0),
+                price_basis="as_traded",
+                split_ratio=float(split) if pd.notna(split) and split > 0 else None,
             ))
         if not bars:
             raise NoMarketDataError(symbol, canonical, f"no Alpha Vantage bars in {start}..{end}")

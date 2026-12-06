@@ -8,7 +8,7 @@ from typing import Any
 
 from ..data.date_window import is_historical
 from ..orders import OrderWorkflow
-from .bridge import BridgeAction, BridgeConfig, BridgePlan, plan_order
+from .bridge import BridgeConfig, BridgePlan, plan_order
 
 
 class ResearchBridgeService:
@@ -54,12 +54,10 @@ class ResearchBridgeService:
             position_quantity=position.quantity if position else 0.0,
             buying_power=account.buying_power if account else None, config=self.config,
         )
-        proposal_id = None
-        if plan.action != BridgeAction.NONE and plan.request is not None:
-            proposal_id = self.workflow.create_proposal(plan.request).id
-        run.proposal_id = proposal_id
-        run.bridge_outcome = plan.reason
-        self.store.save_research_run(run)
+        proposal_id, recorded = self.workflow.record_research_plan(run.id, plan.request, plan.reason)
+        if not recorded:
+            return {"research_run_id": run.id, "proposal_id": proposal_id, "action": "existing",
+                    "reason": "proposal already created for this run"}
         self.store.audit("research_bridge_planned", research_run_id=run.id, symbol=run.symbol, rating=plan.rating,
                          action=plan.action.value, reason=plan.reason, proposal_id=proposal_id,
                          reference_price=price, price_source=price_source, notes=plan.notes)

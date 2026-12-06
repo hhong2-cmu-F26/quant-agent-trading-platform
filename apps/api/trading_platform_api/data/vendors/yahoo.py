@@ -67,9 +67,22 @@ def _default_history(canonical: str, start: str, end_exclusive: str) -> pd.DataF
     import yfinance as yf
 
     yf.config.debug.hide_exceptions = False
-    return yf_retry(lambda: yf.Ticker(canonical).history(
-        start=start, end=end_exclusive, auto_adjust=True, actions=False,
+    # In a single response, get prices and all splits after them. Yahoo's native
+    # OHLC is already split-normalized, even with dividend adjustment disabled.
+    through = max(end_exclusive, (datetime.now(UTC).date() + timedelta(days=1)).isoformat())
+    frame = yf_retry(lambda: yf.Ticker(canonical).history(
+        start=start, end=through, auto_adjust=False, actions=True,
     ))
+    if frame is None or frame.empty:
+        return frame
+    frame = frame.sort_index()
+    splits = frame["Stock Splits"].fillna(0).replace(0, 1)
+    # The split day's own bar is already on the new share basis.
+    factor = splits.iloc[::-1].cumprod().iloc[::-1].shift(-1, fill_value=1)
+    columns = ["Open", "High", "Low", "Close"]
+    frame[columns] = frame[columns].mul(factor, axis=0)
+    frame["Volume"] = frame["Volume"].div(factor)
+    return frame
 
 
 def _bar_date(value) -> date | None:
@@ -104,20 +117,23 @@ class YahooOHLCVVendor:
         if date_col is None:
             raise NoMarketDataError(symbol, canonical, "price rows carry no dates")
 
-        end_date = datetime.strptime(end, "%Y-%m-%d").date()
+        start_date, end_date = date.fromisoformat(start), date.fromisoformat(end)
         bars: list[PriceBar] = []
         for row in frame.to_dict("records"):
             bar_day = _bar_date(row[date_col])
-            if bar_day is None or bar_day > end_date:
+            if bar_day is None or not start_date <= bar_day <= end_date:
                 continue
             values = {k: pd.to_numeric(row.get(k.capitalize()), errors="coerce") for k in ("open", "high", "low", "close")}
             if any(pd.isna(v) for v in values.values()):
                 continue  # unsettled or unreported session
             volume = pd.to_numeric(row.get("Volume"), errors="coerce")
+            split = pd.to_numeric(row.get("Stock Splits"), errors="coerce")
             bars.append(PriceBar(
                 symbol=symbol.strip().upper(),
                 timestamp=datetime(bar_day.year, bar_day.month, bar_day.day, tzinfo=UTC),
                 volume=0.0 if pd.isna(volume) else float(volume),
+                price_basis="as_traded",
+                split_ratio=float(split) if not pd.isna(split) and split > 0 else 1.0,
                 **{k: float(v) for k, v in values.items()},
             ))
 

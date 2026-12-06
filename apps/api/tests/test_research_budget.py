@@ -2,6 +2,7 @@ import pytest
 from langchain_core.messages import AIMessage
 
 from test_research_graph import scripted_pair
+from test_research_memory import completed_run
 from test_research_service import make_service
 from trading_platform_api.research.budget import BudgetExceeded, RunGuard, tokens_spent_today
 from trading_platform_api.research.llm import LLMSettings
@@ -51,6 +52,38 @@ def test_daily_budget_stops_a_run_midway_then_refuses_new_ones():
         svc.analyze("AAPL", trade_date="2025-01-03", analysts=["market"])
     assert len(store.list_research_runs()) == 1
     assert store.list_audit_events()[-1]["event_type"] == "research_budget_exhausted"
+
+
+def test_run_charges_reflection_before_starting_the_graph(monkeypatch):
+    store = InMemoryStore()
+    earlier = completed_run(store)
+    svc = service(store, daily_token_budget=110)
+    monkeypatch.setattr(svc.memory, "returns", lambda *args: (0.1, 0.02, "2025-01-09"))
+
+    with pytest.raises(BudgetExceeded):
+        svc.analyze("AAPL", trade_date="2025-01-10", analysts=["market"])
+    assert store.get_decision_outcome(earlier.id) is not None
+    failed = store.list_research_runs()[0]
+    assert failed.status == "failed"
+    assert failed.usage["call_count"] == 1 and failed.usage["total_tokens"] == 110
+    assert tokens_spent_today(store) == 110
+
+
+def test_standalone_reflection_spend_persists_and_blocks_new_runs(monkeypatch):
+    store = InMemoryStore()
+    completed_run(store, symbol="AAPL")
+    completed_run(store, symbol="MSFT")
+    svc = service(store, daily_token_budget=110)
+    monkeypatch.setattr(svc.memory, "returns", lambda *args: (0.1, 0.02, "2025-01-09"))
+
+    assert len(svc.memory.settle_pending()) == 1
+    assert tokens_spent_today(store) == 110
+    assert svc.memory.settle_pending() == []
+    assert len(svc.memory.pending_runs()) == 1
+
+    freshly_started = service(store, daily_token_budget=110)
+    with pytest.raises(BudgetExceeded, match="used today"):
+        freshly_started.analyze("AAPL", trade_date="2025-01-10", analysts=["market"])
 
 
 def test_run_time_limit():

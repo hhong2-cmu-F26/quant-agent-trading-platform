@@ -24,6 +24,12 @@ def test_run_rating_prefers_typed_rating():
     assert run_rating({"final_trade_decision": "Rating: Sell"}) == "Sell"
 
 
+def test_explicit_review_rating_takes_precedence_over_later_consensus():
+    decision = "**Rating**: REVIEW\nConsensus rating: Buy"
+    assert extract_rating(decision) == RATING_REVIEW
+    assert run_rating({"final_trade_decision": decision}) == RATING_REVIEW
+
+
 def test_trader_proposal_drops_unusable_prices_instead_of_failing():
     proposal = TraderProposal(action="Buy", reasoning="r", entry_price="$1,234.50", stop_loss="15%")
     assert proposal.entry_price == 1234.5

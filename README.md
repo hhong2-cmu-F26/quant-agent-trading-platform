@@ -192,6 +192,15 @@ reaches the limit, at the lower of the open and the limit (sells mirror this);
 an order that does not fill on that bar expires. Fills ignore volume and queue
 position, so treat paper results as optimistic.
 
+Vendor ingestion stores historical OHLCV on its as-traded basis for paper
+fills. Research reports adjust for splits reported by the source through the
+analysis date. Research returns exclude cash dividends. When refreshing a
+symbol with older stored prices, ingestion backfills that symbol before
+switching its price basis. If the vendor cannot supply all older dates, the
+refresh reports an error and keeps the stored series intact. When uploading
+bars for a migrated symbol, set `price_basis` to `as_traded` and provide
+`split_ratio` on split dates if known.
+
 ## Research LLM
 
 The research agents (adapted from TradingAgents) use Anthropic models by default:
@@ -281,8 +290,9 @@ python -m trading_platform_api.worker_service --max-iterations 1 --poll-interval
 `symbols`, `start_date`, `end_date`, `every_n_days`, optional `analysts`;
 at most 200 runs), settles each decision against SPY over five trading days,
 and stores a `llm_multi_agent_v1` backtest with per-rating hit rate and alpha.
-`strategy.score_backtests` then ranks it beside momentum. Each cell costs one
-full set of model calls, so start with a small grid.
+`strategy.score_backtests` displays its directional hit rate as an unranked
+entry. Return, drawdown, and rank apply to backtests that simulate a portfolio.
+Each cell costs one full set of model calls, so start with a small grid.
 
 The durable worker understands these task kinds:
 

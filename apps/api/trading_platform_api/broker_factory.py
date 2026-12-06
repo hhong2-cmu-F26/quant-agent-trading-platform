@@ -47,12 +47,14 @@ def robinhood_transport_from_env() -> HTTPMCPTransport:
     refresh_path = os.getenv("ROBINHOOD_MCP_REFRESH_TOKEN_PATH")
     from .mcp_client import DEFAULT_CREDENTIALS_PATH, OAuthRefreshTokenProvider, read_credentials
 
-    if not (token or refresh_token or refresh_path) and DEFAULT_CREDENTIALS_PATH.exists():
+    token_url, client_id = os.getenv("ROBINHOOD_MCP_OAUTH_TOKEN_URL"), os.getenv("ROBINHOOD_MCP_CLIENT_ID")
+    needs_saved_sign_in = not (refresh_token and token_url and client_id)
+    if needs_saved_sign_in and not (token or refresh_path) and DEFAULT_CREDENTIALS_PATH.exists():
         refresh_path = str(DEFAULT_CREDENTIALS_PATH)  # left there by mcp_login
     if refresh_token or refresh_path:
         stored = read_credentials(refresh_path) if refresh_path else {}
-        token_url = os.getenv("ROBINHOOD_MCP_OAUTH_TOKEN_URL") or stored.get("token_url")
-        client_id = os.getenv("ROBINHOOD_MCP_CLIENT_ID") or stored.get("client_id")
+        token_url = token_url or stored.get("token_url")
+        client_id = client_id or stored.get("client_id")
         if not token_url or not client_id:
             raise ValueError("OAuth refresh needs ROBINHOOD_MCP_OAUTH_TOKEN_URL and ROBINHOOD_MCP_CLIENT_ID "
                              "(or a credentials file from python -m trading_platform_api.mcp_login)")

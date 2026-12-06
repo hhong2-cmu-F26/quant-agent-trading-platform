@@ -23,7 +23,7 @@ import os
 from dataclasses import dataclass
 from datetime import timedelta
 
-from .broker import BrokerGateway
+from .broker import BrokerGateway, MCPTransportError, ProtectiveOrderUpdate, advanced_order_is_open
 from .models import (
     OrderProposal,
     OrderSide,
@@ -34,7 +34,10 @@ from .models import (
 )
 from .store import Repository
 
-OPEN = {ProtectiveOrderStatus.ACTIVE, ProtectiveOrderStatus.PENDING_APPROVAL}
+OPEN = {ProtectiveOrderStatus.ACTIVE, ProtectiveOrderStatus.PENDING_APPROVAL, ProtectiveOrderStatus.PARTIALLY_FILLED}
+FILLED = {ProtectiveOrderStatus.TAKE_PROFIT_FILLED, ProtectiveOrderStatus.STOP_LOSS_FILLED}
+CLOSED = FILLED | {ProtectiveOrderStatus.CANCELLED}
+LEGACY_CANCEL_REASON = "cancelled before a sell of the position"
 
 
 @dataclass(frozen=True)
@@ -162,38 +165,107 @@ class ProtectiveOrderService:
         changed = []
         for proposal in self.store.list_proposals(limit=limit):
             order = proposal.protective_order
-            if order is None or order.status not in OPEN or not order.broker_order_id:
+            if order is None or not self._is_open(order) or not order.broker_order_id:
                 continue
-            if order.status == ProtectiveOrderStatus.PENDING_APPROVAL and not self._has_broker_id(order):
-                found = await self.broker.find_protective_order(order.symbol, order.created_at - timedelta(minutes=5))
-                if found:
-                    order.broker_order_id = found
-            update = await self.broker.get_protective_order(order.broker_order_id)
+            broker_id = await self._resolve_broker_id(proposal, order)
+            if broker_id is None:
+                continue
+            update = await self.broker.get_protective_order(broker_id)
+            if broker_id != order.broker_order_id and update.status == order.status:
+                order.broker_order_id = broker_id
+                self._record(proposal, order, event="protective_order_identified")
             if update.status != order.status:
+                order.broker_order_id = broker_id
                 order.status, order.fill_price, order.raw = update.status, update.fill_price, update.raw
                 self._record(proposal, order, event="protective_order_updated")
                 changed.append({"proposal_id": proposal.id, "symbol": order.symbol, "status": order.status.value,
                                 "fill_price": order.fill_price})
         return {"changed": changed}
 
-    async def cancel_for_exit(self, symbol: str) -> list[str]:
+    async def cancel_for_exit(self, sell: OrderProposal) -> list[str]:
         """Cancel the symbol's open exits before a sell is submitted."""
         cancelled = []
-        for proposal in self.store.list_proposals(limit=500):
+        for proposal in self.store.list_proposals(limit=None):
             order = proposal.protective_order
-            if order is None or order.symbol != symbol.upper() or order.status not in OPEN:
+            if order is None or order.symbol != sell.symbol:
                 continue
-            if order.broker_order_id and self._has_broker_id(order):
-                await self.broker.cancel_protective_order(order.broker_order_id)
+            if not self._is_open(order):
+                if order.status in FILLED and order.updated_at > (sell.broker_reviewed_at or sell.created_at):
+                    self._invalidate_sell_review(sell)
+                    raise ValueError(f"{sell.symbol} protective exit filled; refresh positions and review the sell again")
+                continue
+            broker_id = await self._resolve_broker_id(proposal, order)
+            if broker_id:
+                update = await self._cancel_broker_exit(proposal, order, broker_id)
+                order.broker_order_id = broker_id
+                if update.status in FILLED or order.status in FILLED | {ProtectiveOrderStatus.PARTIALLY_FILLED}:
+                    self._invalidate_sell_review(sell)
+                    order.status = update.status
+                    order.fill_price = update.fill_price if update.fill_price is not None else order.fill_price
+                    order.raw = update.raw
+                    self._record(proposal, order, event="protective_order_updated")
+                    raise ValueError(
+                        f"{order.symbol} protective exit filled; refresh positions and review the sell again")
+            else:
+                approval_id = order.raw.get("approval_id")
+                approval_state = await self.broker.trade_approval_state(approval_id) if approval_id else None
+                if approval_state == "pending":
+                    await self.broker.decline_trade_approval(approval_id)
+                    approval_state = await self.broker.trade_approval_state(approval_id)
+                if approval_state not in {"declined", "expired"}:
+                    raise ValueError(f"{order.symbol} protective exit approval is unresolved; sell remains blocked")
             order.status = ProtectiveOrderStatus.CANCELLED
-            order.reasons = [*order.reasons, "cancelled before a sell of the position"]
+            order.reasons = [reason for reason in order.reasons if reason != LEGACY_CANCEL_REASON]
+            order.reasons.append("broker confirmed cancellation before a sell of the position")
             self._record(proposal, order, event="protective_order_cancelled")
             cancelled.append(order.broker_order_id or proposal.id)
         return cancelled
 
+    def _invalidate_sell_review(self, sell: OrderProposal) -> None:
+        sell.status = ProposalStatus.PROPOSED
+        sell.risk = sell.protection = sell.broker_review = sell.execution_policy = None
+        sell.broker_reviewed_at = None
+        sell.updated_at = utc_now()
+        self.store.save_proposal(sell)
+        self.store.audit("sell_review_invalidated_by_protective_fill", proposal_id=sell.id)
+
     @staticmethod
-    def _has_broker_id(order: ProtectiveOrder) -> bool:
-        return bool(order.broker_order_id) and not order.broker_order_id.startswith("rh_ref_")
+    def _is_open(order: ProtectiveOrder) -> bool:
+        # Older records could mark an OCO cancelled before confirmation or filled with a leg still open.
+        return (order.status in OPEN
+                or (order.status == ProtectiveOrderStatus.CANCELLED and LEGACY_CANCEL_REASON in order.reasons)
+                or (order.status in FILLED and "advanced_order_links" in order.raw and advanced_order_is_open(order.raw)))
+
+    async def _resolve_broker_id(self, proposal: OrderProposal, order: ProtectiveOrder) -> str | None:
+        if order.broker_order_id and not order.broker_order_id.startswith("rh_ref_"):
+            return order.broker_order_id
+        ref_ids = {f"oco_{proposal.id}"}
+        if approval_id := order.raw.get("approval_id"):
+            ref_ids.add(approval_id)
+        return await self.broker.find_protective_order(order.created_at - timedelta(minutes=5), ref_ids)
+
+    async def _cancel_broker_exit(self, proposal: OrderProposal, order: ProtectiveOrder,
+                                  broker_id: str) -> ProtectiveOrderUpdate:
+        update = await self.broker.get_protective_order(broker_id)
+        before_cancel = update
+        cancel_error = None
+        if (update.status in {ProtectiveOrderStatus.ACTIVE, ProtectiveOrderStatus.PARTIALLY_FILLED}
+                and update.raw.get("state") not in {"filled", "pending_cancelled"}):
+            try:
+                await self.broker.cancel_protective_order(broker_id)
+            except (MCPTransportError, ValueError) as exc:
+                cancel_error = exc
+            update = await self.broker.get_protective_order(broker_id)
+        partial = update if update.status == ProtectiveOrderStatus.PARTIALLY_FILLED else before_cancel
+        if partial.status == ProtectiveOrderStatus.PARTIALLY_FILLED and order.status != partial.status:
+            order.broker_order_id = broker_id
+            order.status, order.fill_price, order.raw = partial.status, partial.fill_price, partial.raw
+            self._record(proposal, order, event="protective_order_updated")
+        if update.status not in CLOSED:
+            if cancel_error is not None:
+                raise cancel_error
+            raise ValueError(f"{order.symbol} protective exit is {update.status.value}; sell remains blocked")
+        return update
 
     def _record(self, proposal: OrderProposal, order: ProtectiveOrder,
                 event: str = "protective_order_recorded") -> ProtectiveOrder:

@@ -26,12 +26,25 @@ class OrderWorkflow:
         self.protective = ProtectiveOrderService(store, broker, ProtectiveOrderConfig.from_env())
 
     def create_proposal(self, request: OrderProposalCreate) -> OrderProposal:
+        proposal = self._prepare_proposal(request)
+        self.store.add_proposal(proposal)
+        self.store.audit("order_proposed", proposal_id=proposal.id, agent_id=proposal.agent_id)
+        return proposal
+
+    def record_research_plan(
+        self, run_id: str, request: OrderProposalCreate | None, outcome: str,
+    ) -> tuple[str | None, bool]:
+        proposal = self._prepare_proposal(request) if request is not None else None
+        proposal_id, recorded = self.store.record_research_plan(run_id, proposal, outcome)
+        if recorded and proposal is not None:
+            self.store.audit("order_proposed", proposal_id=proposal.id, agent_id=proposal.agent_id)
+        return proposal_id, recorded
+
+    def _prepare_proposal(self, request: OrderProposalCreate) -> OrderProposal:
         if not self.store.get_agent(request.agent_id):
             raise ValueError("agent not found")
         proposal = OrderProposal(**request.model_dump())
         proposal.symbol = proposal.symbol.strip().upper()
-        self.store.add_proposal(proposal)
-        self.store.audit("order_proposed", proposal_id=proposal.id, agent_id=proposal.agent_id)
         return proposal
 
     def risk_review(self, proposal_id: str) -> OrderProposal:
@@ -58,8 +71,10 @@ class OrderWorkflow:
         proposal = self._get(proposal_id)
         if proposal.status != ProposalStatus.RISK_APPROVED:
             raise ValueError("proposal must be risk approved before broker review")
+        reviewed_at = utc_now()
         review = await self.broker.review_equity_order(proposal)
         proposal.broker_review = review
+        proposal.broker_reviewed_at = reviewed_at
         proposal.status = ProposalStatus.BROKER_REVIEWED
         proposal.updated_at = utc_now()
         self.store.save_proposal(proposal)
@@ -116,7 +131,7 @@ class OrderWorkflow:
             raise ValueError("proposal must have approved execution policy")
         if proposal.side == OrderSide.SELL and self.broker.supports_protective_orders:
             # The broker would reserve the shares for the exit, and both could execute.
-            cancelled = await self.protective.cancel_for_exit(proposal.symbol)
+            cancelled = await self.protective.cancel_for_exit(proposal)
             if cancelled:
                 self.store.audit("exits_cancelled_for_sell", proposal_id=proposal.id, cancelled=cancelled)
         receipt = await self.broker.place_equity_order(proposal)

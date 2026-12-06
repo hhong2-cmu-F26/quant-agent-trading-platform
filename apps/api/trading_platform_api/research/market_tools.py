@@ -63,11 +63,19 @@ class MarketDataToolkit:
     # -- data -----------------------------------------------------------------
 
     def frame(self, symbol: str, start: str, end: str) -> pd.DataFrame:
-        """Daily OHLCV rows in ``[start, end]`` from the store, never past ``end``."""
-        bars = self._bars(symbol, start, end)
-        rows = [{"Date": b.timestamp.date().isoformat(), "Open": b.open, "High": b.high, "Low": b.low,
-                 "Close": b.close, "Volume": b.volume} for b in bars if b.timestamp.date().isoformat() >= start]
-        return pd.DataFrame(rows, columns=["Date", "Open", "High", "Low", "Close", "Volume"])
+        """Daily research bars adjusted for known splits through ``end``."""
+        rows = []
+        split_factor = 1.0
+        for bar in reversed(self._bars(symbol, start, end)):
+            day = bar.timestamp.date().isoformat()
+            if day < start:
+                break
+            rows.append({"Date": day, "Open": bar.open / split_factor, "High": bar.high / split_factor,
+                         "Low": bar.low / split_factor, "Close": bar.close / split_factor,
+                         "Volume": bar.volume * split_factor})
+            if bar.price_basis == "as_traded" and bar.split_ratio is not None:
+                split_factor *= bar.split_ratio
+        return pd.DataFrame(reversed(rows), columns=["Date", "Open", "High", "Low", "Close", "Volume"])
 
     def _bars(self, symbol: str, start: str, end: str):
         bars = self.store.list_price_bars(symbol, limit=5_000, as_of=_day_end(end))
@@ -94,7 +102,7 @@ class MarketDataToolkit:
         if df.empty:
             return f"<no stored price data for {symbol} between {start_date} and {end_date}: unavailable, not flat>"
         header = (f"# Daily OHLCV for {symbol.upper()} from {start_date} to {end_date}\n"
-                  f"# Rows: {len(df)}; prices adjusted for splits and dividends\n\n")
+                  f"# Rows: {len(df)}; adjusted for known splits through {end_date}\n\n")
         return header + df.to_csv(index=False)
 
     def indicators(self, symbol: str, indicator: str, curr_date: str, look_back_days: int = 30) -> str:

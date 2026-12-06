@@ -130,6 +130,9 @@ def test_robinhood_protective_order_round_trip():
         "market_hours": "regular_hours", "take_profit_limit_price": "110", "stop_loss_stop_price": "95",
         "ref_id": "oco_p1"})
     assert run(gateway.get_protective_order(OCO_ID)).status == ProtectiveOrderStatus.ACTIVE
+    replies.leg_state = "partially_filled"
+    update = run(gateway.get_protective_order(OCO_ID))
+    assert (update.status, update.fill_price) == (ProtectiveOrderStatus.PARTIALLY_FILLED, 94.9)
     replies.leg_state = "filled"
     update = run(gateway.get_protective_order(OCO_ID))
     assert (update.status, update.fill_price) == (ProtectiveOrderStatus.STOP_LOSS_FILLED, 94.9)

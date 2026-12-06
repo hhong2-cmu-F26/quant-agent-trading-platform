@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from threading import Lock
 from typing import Protocol
 
 from .market_data import PriceBar
@@ -25,6 +26,27 @@ def bars_as_of(bars: list[PriceBar], as_of: datetime | None) -> list[PriceBar]:
     return [bar for bar in ordered if _aware(bar.timestamp) <= cutoff]
 
 
+def prepare_price_bar_batch(current: list[PriceBar], updates: list[PriceBar]) -> list[PriceBar]:
+    """Validate the resulting price basis and retain known splits when a source omits them."""
+    merged = {(bar.symbol, bar.timestamp.isoformat()): bar for bar in current}
+    prepared = []
+    for bar in updates:
+        key = (bar.symbol, bar.timestamp.isoformat())
+        previous = merged.get(key)
+        if (bar.price_basis == "as_traded" and bar.split_ratio is None
+                and previous and previous.price_basis == bar.price_basis and previous.split_ratio is not None):
+            bar = bar.model_copy(update={"split_ratio": previous.split_ratio})
+        prepared.append(bar)
+        merged[key] = bar
+    by_symbol: dict[str, set[str | None]] = {}
+    for bar in merged.values():
+        by_symbol.setdefault(bar.symbol, set()).add(bar.price_basis)
+    for symbol, bases in by_symbol.items():
+        if len(bases) > 1:
+            raise ValueError(f"{symbol} bar update would mix price bases; replace the entire legacy series")
+    return prepared
+
+
 class Repository(Protocol):
     def add_agent(self, agent: Agent) -> Agent: ...
     def get_agent(self, agent_id: str) -> Agent | None: ...
@@ -41,7 +63,7 @@ class Repository(Protocol):
     def save_message(self, message: AgentMessage) -> AgentMessage: ...
     def add_proposal(self, proposal: OrderProposal) -> OrderProposal: ...
     def get_proposal(self, proposal_id: str) -> OrderProposal | None: ...
-    def list_proposals(self, status: str | None = None, limit: int = 50) -> list[OrderProposal]: ...
+    def list_proposals(self, status: str | None = None, limit: int | None = 50) -> list[OrderProposal]: ...
     def save_proposal(self, proposal: OrderProposal) -> OrderProposal: ...
     def save_broker_order(self, snapshot: BrokerOrderSnapshot) -> BrokerOrderSnapshot: ...
     def get_broker_order(self, broker_order_id: str) -> BrokerOrderSnapshot | None: ...
@@ -52,7 +74,7 @@ class Repository(Protocol):
     def save_account_state(self, account: AccountState) -> AccountState: ...
     def get_account_state(self) -> AccountState | None: ...
     def save_price_bars(self, bars: list[PriceBar]) -> list[PriceBar]: ...
-    def list_price_bars(self, symbol: str, limit: int = 200, as_of: datetime | None = None) -> list[PriceBar]: ...
+    def list_price_bars(self, symbol: str, limit: int | None = 200, as_of: datetime | None = None) -> list[PriceBar]: ...
     def save_backtest(self, record: BacktestRecord) -> BacktestRecord: ...
     def get_backtest(self, backtest_id: str) -> BacktestRecord | None: ...
     def list_backtests(self, symbol: str | None = None, limit: int = 50) -> list[BacktestRecord]: ...
@@ -70,6 +92,7 @@ class Repository(Protocol):
     def list_parameter_changes(self, strategy_id: str | None = None, status: str | None = None, limit: int = 50) -> list[StrategyParameterChange]: ...
     def save_research_run(self, run: ResearchRun) -> ResearchRun: ...
     def get_research_run(self, run_id: str) -> ResearchRun | None: ...
+    def record_research_plan(self, run_id: str, proposal: OrderProposal | None, outcome: str) -> tuple[str | None, bool]: ...
     def list_research_runs(self, symbol: str | None = None, limit: int = 50) -> list[ResearchRun]: ...
     def save_decision_outcome(self, outcome: DecisionOutcome) -> DecisionOutcome: ...
     def get_decision_outcome(self, research_run_id: str) -> DecisionOutcome | None: ...
@@ -96,6 +119,8 @@ class InMemoryStore:
     research_runs: dict[str, ResearchRun] = field(default_factory=dict)
     decision_outcomes: dict[str, DecisionOutcome] = field(default_factory=dict)
     audit_events: list[dict] = field(default_factory=list)
+    _research_plan_lock: Lock = field(default_factory=Lock, init=False, repr=False, compare=False)
+    _price_bar_lock: Lock = field(default_factory=Lock, init=False, repr=False, compare=False)
 
     def add_agent(self, agent: Agent) -> Agent:
         self.agents[agent.id] = agent
@@ -160,7 +185,7 @@ class InMemoryStore:
     def get_proposal(self, proposal_id: str) -> OrderProposal | None:
         return self.proposals.get(proposal_id)
 
-    def list_proposals(self, status: str | None = None, limit: int = 50) -> list[OrderProposal]:
+    def list_proposals(self, status: str | None = None, limit: int | None = 50) -> list[OrderProposal]:
         proposals = list(self.proposals.values())
         if status is not None:
             proposals = [proposal for proposal in proposals if proposal.status == status]
@@ -198,17 +223,19 @@ class InMemoryStore:
         return self.account_state
 
     def save_price_bars(self, bars: list[PriceBar]) -> list[PriceBar]:
-        normalized = []
-        for bar in bars:
-            saved = bar.model_copy(update={"symbol": bar.symbol.strip().upper()})
-            self.price_bars[(saved.symbol, saved.timestamp.isoformat())] = saved
-            normalized.append(saved)
-        return normalized
+        normalized = [bar.model_copy(update={"symbol": bar.symbol.strip().upper()}) for bar in bars]
+        symbols = {bar.symbol for bar in normalized}
+        with self._price_bar_lock:
+            current = [bar for (symbol, _), bar in self.price_bars.items() if symbol in symbols]
+            prepared = prepare_price_bar_batch(current, normalized)
+            self.price_bars.update({(bar.symbol, bar.timestamp.isoformat()): bar for bar in prepared})
+        return prepared
 
-    def list_price_bars(self, symbol: str, limit: int = 200, as_of: datetime | None = None) -> list[PriceBar]:
+    def list_price_bars(self, symbol: str, limit: int | None = 200, as_of: datetime | None = None) -> list[PriceBar]:
         normalized_symbol = symbol.strip().upper()
-        bars = [bar for (bar_symbol, _), bar in self.price_bars.items() if bar_symbol == normalized_symbol]
-        return bars_as_of(bars, as_of)[-limit:]
+        with self._price_bar_lock:
+            bars = [bar for (bar_symbol, _), bar in self.price_bars.items() if bar_symbol == normalized_symbol]
+        return bars_as_of(bars, as_of)[-limit if limit is not None else None:]
 
     def save_backtest(self, record: BacktestRecord) -> BacktestRecord:
         self.backtests[record.id] = record
@@ -287,6 +314,20 @@ class InMemoryStore:
 
     def get_research_run(self, run_id: str) -> ResearchRun | None:
         return self.research_runs.get(run_id)
+
+    def record_research_plan(self, run_id: str, proposal: OrderProposal | None, outcome: str) -> tuple[str | None, bool]:
+        """Store a plan and its optional proposal together, preserving any existing proposal."""
+        with self._research_plan_lock:
+            run = self.research_runs.get(run_id)
+            if run is None:
+                raise ValueError("research run not found")
+            if run.proposal_id:
+                return run.proposal_id, False
+            proposal_id = proposal.id if proposal else None
+            if proposal:
+                self.proposals[proposal.id] = proposal
+            self.research_runs[run_id] = run.model_copy(update={"proposal_id": proposal_id, "bridge_outcome": outcome})
+            return proposal_id, True
 
     def list_research_runs(self, symbol: str | None = None, limit: int = 50) -> list[ResearchRun]:
         runs = list(self.research_runs.values())

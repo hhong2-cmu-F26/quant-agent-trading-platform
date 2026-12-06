@@ -85,7 +85,7 @@ def test_daily_bars_skip_gap_fill_and_end_inclusively(vendor):
     bars = rh.fetch_bars("aapl", "2026-11-20", "2026-11-21")
     assert [(b.timestamp.date(), b.close, b.volume) for b in bars] == [(date(2026, 11, 20), 342.56, 80692545)]
     assert replies.calls[-1][1] == {"symbols": ["AAPL"], "start_time": "2026-11-20", "end_time": "2026-11-22",
-                                    "interval": "day", "adjustment_type": "split"}
+                                    "interval": "day", "adjustment_type": "none"}
 
 
 def test_index_tickers_read_index_values(vendor):

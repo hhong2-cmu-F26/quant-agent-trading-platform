@@ -3,26 +3,23 @@
 Each grid cell is a normal ``ResearchService.analyze`` run at a historical trade date
 (point-in-time data and memory apply), tagged with the backtest id. The cells are then
 settled against realised returns and scored by :mod:`.evaluation`, and the result is
-stored as a ``BacktestRecord`` so the strategy scorecard ranks it beside rule-based
-strategies. Nothing here proposes or submits orders.
+stored as a ``BacktestRecord`` with decision-level metrics. Nothing here proposes or
+submits orders.
 """
 
 from __future__ import annotations
 
-import logging
 from typing import TYPE_CHECKING, Any
 
 from ..data.date_window import market_today
 from ..data.symbols import normalize_symbol
 from ..models import BacktestRecord, ResearchRunStatus, new_id
-from .evaluation import iter_grid, summarize
+from .bridge import STRATEGY_ID
+from .evaluation import DECISION_METRICS_NOTE, iter_grid, summarize
 
 if TYPE_CHECKING:
     from .service import ResearchService
 
-logger = logging.getLogger(__name__)
-
-STRATEGY_ID = "llm_multi_agent_v1"
 MAX_CELLS = 200
 
 
@@ -76,13 +73,22 @@ def run_research_backtest(service: "ResearchService", symbols: list[str], start_
                                "raw_return": o.raw_return, "alpha_return": o.alpha_return} for o in outcomes]},
     ))
     store.audit("research_backtest_completed", backtest_id=backtest_id, decisions=len(outcomes),
-                failed=len(failures), return_pct=metrics["return_pct"],
+                failed=len(failures),
                 directional_hit_rate=metrics["directional_hit_rate"])
     return record
 
 
 def backtest_summary(record: BacktestRecord) -> dict[str, Any]:
-    keys = ("decision_count", "directional_hit_rate", "mean_directional_alpha", "return_pct",
-            "max_drawdown_pct", "trade_count", "unsettled_count", "failed_count")
+    keys = ("decision_count", "directional_hit_rate", "mean_directional_alpha", "unsettled_count", "failed_count")
     return {"backtest_id": record.id, "strategy_id": record.strategy_id, "symbols": record.config.get("symbols"),
-            **{k: record.metrics.get(k) for k in keys}, "by_rating": record.metrics.get("by_rating")}
+            **{k: record.metrics.get(k) for k in keys}, "by_rating": record.metrics.get("by_rating"),
+            "notes": DECISION_METRICS_NOTE}
+
+
+def backtest_for_display(record: BacktestRecord) -> BacktestRecord:
+    """Drop portfolio metrics produced by earlier decision replays."""
+    if record.strategy_id != STRATEGY_ID:
+        return record
+    portfolio_metrics = {"return_pct", "max_drawdown_pct", "trade_count", "rejected_trade_count"}
+    metrics = {name: value for name, value in record.metrics.items() if name not in portfolio_metrics}
+    return record.model_copy(update={"metrics": {**metrics, "notes": DECISION_METRICS_NOTE}})

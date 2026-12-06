@@ -82,6 +82,38 @@ def test_cycle_with_auto_policy_stops_at_approved_for_execution():
     assert proposal.status == "approved_for_execution" and proposal.execution is None
 
 
+@pytest.mark.parametrize("stage", ["proposal planning", "proposal review"])
+def test_cycle_reconciles_after_one_symbols_proposal_fails(monkeypatch, stage):
+    store, workflow, ingestion, research, agent = build()
+    service = PipelineService(workflow, research, ingestion)
+    if stage == "proposal planning":
+        propose = service.bridge.propose
+
+        def fail_aapl_plan(run_id, agent_id):
+            if store.get_research_run(run_id).symbol == "AAPL":
+                raise TimeoutError("bridge unavailable")
+            return propose(run_id, agent_id)
+
+        monkeypatch.setattr(service.bridge, "propose", fail_aapl_plan)
+    else:
+        review = workflow.broker.review_equity_order
+
+        async def fail_aapl_review(proposal):
+            if proposal.symbol == "AAPL":
+                raise TimeoutError("broker unavailable")
+            return await review(proposal)
+
+        monkeypatch.setattr(workflow.broker, "review_equity_order", fail_aapl_review)
+
+    summary = service.run_cycle(["AAPL", "MSFT"], agent.id, trade_date=today())
+    aapl, msft = summary["results"]
+    assert aapl["research_run_id"] and aapl["error"].startswith(f"{stage} failed: TimeoutError")
+    if stage == "proposal review":
+        assert store.get_proposal(aapl["proposal_id"]).execution is None
+    assert msft["gates"]["stopped_at"] == "policy"
+    assert summary["steps"]["reconcile"]["ok"]
+
+
 def test_cycle_aborts_when_safety_fails():
     store, workflow, ingestion, research, agent = build(equity=0)
     summary = PipelineService(workflow, research, ingestion).run_cycle(["AAPL"], agent.id, trade_date=today())

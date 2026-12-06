@@ -92,7 +92,7 @@ class RobinhoodResearchVendor:
     # -- bars (OHLCVVendor) ---------------------------------------------------------
 
     def fetch_bars(self, symbol: str, start: str, end: str) -> list[PriceBar]:
-        """Daily bars for ``[start, end]``, split-adjusted; index tickers read index values."""
+        """As-traded daily bars for ``[start, end]``; index tickers read index values."""
         end_exclusive = (date.fromisoformat(end) + timedelta(days=1)).isoformat()
         index = INDEX_SYMBOLS.get(symbol.upper())
         if index:
@@ -100,7 +100,7 @@ class RobinhoodResearchVendor:
         canonical = normalize_symbol(symbol)
         data = self._call("get_equity_historicals", {"symbols": [canonical], "start_time": start,
                                                      "end_time": end_exclusive, "interval": "day",
-                                                     "adjustment_type": "split"})
+                                                     "adjustment_type": "none"})
         bars = []
         for result in data.get("results") or []:
             for bar in result.get("bars") or []:
@@ -111,7 +111,7 @@ class RobinhoodResearchVendor:
                     continue
                 bars.append(PriceBar(symbol=canonical, timestamp=datetime.fromisoformat(
                     bar["begins_at"].replace("Z", "+00:00")), open=values[0], high=values[1], low=values[2],
-                    close=values[3], volume=_num(bar.get("volume")) or 0.0))
+                    close=values[3], volume=_num(bar.get("volume")) or 0.0, price_basis="as_traded"))
         if not bars:
             raise NoMarketDataError(symbol, canonical, f"Robinhood has no daily bars {start}..{end}")
         return bars
@@ -137,7 +137,7 @@ class RobinhoodResearchVendor:
                         continue
                     bars.append(PriceBar(symbol=symbol.upper(), timestamp=datetime.fromisoformat(
                         bar["begins_at"].replace("Z", "+00:00")), open=values[0], high=values[1], low=values[2],
-                        close=values[3], volume=0.0))
+                        close=values[3], volume=0.0, price_basis="as_traded"))
             cursor = chunk_end
         if not bars:
             raise NoMarketDataError(symbol, index, f"Robinhood has no index bars {start}..{end_exclusive}")
