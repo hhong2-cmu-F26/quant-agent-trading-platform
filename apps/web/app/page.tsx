@@ -56,6 +56,8 @@ import {
   type EquityTradability,
   type LiveSafetyReport,
   type PortfolioSyncResult,
+  type EvidenceGate,
+  type EvidenceItem,
   type ResearchRun,
   type WorkerRunSummary
 } from "../lib/api";
@@ -931,6 +933,7 @@ function AiDesk({ data, onRefresh, onError }: { data: DashboardData; onRefresh: 
               <th>Date</th>
               <th>Status</th>
               <th>Rating</th>
+              <th>Evidence</th>
               <th>Bridge</th>
               <th></th>
             </tr>
@@ -942,6 +945,7 @@ function AiDesk({ data, onRefresh, onError }: { data: DashboardData; onRefresh: 
                 <td>{run.trade_date}</td>
                 <td><Badge value={run.status} /></td>
                 <td>{run.rating ?? "-"}</td>
+                <td>{run.evidence_gate ? <Badge value={gateLabel(run.evidence_gate)} /> : "-"}</td>
                 <td>{run.proposal_id ? shortId(run.proposal_id) : run.bridge_outcome ?? "-"}</td>
                 <td>
                   {run.status === "completed" && !run.proposal_id && !run.bridge_outcome && (
@@ -1012,6 +1016,7 @@ function ResearchDetail({ run }: { run: ResearchRun }) {
         {" | "}
         <a href={researchReportUrl(run.id)} target="_blank" rel="noreferrer">Full report</a>
       </p>
+      {run.evidence_gate && <EvidenceCheck gate={run.evidence_gate} evidence={run.evidence ?? []} />}
       {sections.filter(([, text]) => text).map(([title, text]) => (
         <details key={title}>
           <summary>{title}</summary>
@@ -1019,6 +1024,61 @@ function ResearchDetail({ run }: { run: ResearchRun }) {
         </details>
       ))}
     </Panel>
+  );
+}
+
+function gateLabel(gate: EvidenceGate) {
+  if (gate.passed) return gate.enforced ? "supported" : "unchecked";
+  return "held";
+}
+
+function EvidenceCheck({ gate, evidence }: { gate: EvidenceGate; evidence: EvidenceItem[] }) {
+  const tools = new Map(evidence.map((item) => [item.id, item.tool]));
+  return (
+    <div className="evidenceCheck">
+      <p>
+        <Badge value={gateLabel(gate)} />{" "}
+        {Math.round(gate.cited_share * 100)}% of claims cite evidence (minimum {Math.round(gate.min_cited_share * 100)}%),{" "}
+        {gate.evidence_count} tool results recorded.
+        {!gate.passed && " The bridge proposes no order for this decision."}
+      </p>
+      {gate.reasons.length > 0 && (
+        <ul className="reasons">
+          {gate.reasons.map((reason) => <li key={reason}>{reason}</li>)}
+        </ul>
+      )}
+      {gate.claims.length > 0 && (
+        <table>
+          <thead>
+            <tr>
+              <th>Claim</th>
+              <th>Evidence</th>
+              <th>Check</th>
+            </tr>
+          </thead>
+          <tbody>
+            {gate.claims.map((claim, index) => (
+              <tr key={`${index}-${claim.text}`}>
+                <td>{claim.text}</td>
+                <td>
+                  {claim.evidence.length === 0 ? "none" : claim.evidence.map((id) => (
+                    <span key={id} className={claim.missing_evidence.includes(id) ? "missingEvidence" : undefined}
+                      title={tools.get(id) ?? "not produced by this run"}>
+                      {id}{tools.get(id) ? ` ${tools.get(id)}` : ""}{" "}
+                    </span>
+                  ))}
+                </td>
+                <td>
+                  {claim.ok ? "ok" : claim.unmatched_numbers.length > 0
+                    ? `not in evidence: ${claim.unmatched_numbers.join(", ")}`
+                    : "no valid evidence"}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
   );
 }
 

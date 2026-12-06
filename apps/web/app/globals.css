@@ -356,6 +356,7 @@ code {
 .badge.pass,
 .badge.info,
 .badge.risk-approved,
+.badge.supported,
 .badge.submitted {
   border-color: #9ecab5;
   background: #e4f3ec;
@@ -369,6 +370,7 @@ code {
 .badge.error,
 .badge.risk-rejected,
 .badge.cancelled,
+.badge.held,
 .badge.rejected {
   border-color: #efb4ad;
   background: #fff1ef;
@@ -381,6 +383,7 @@ code {
 .badge.warning,
 .badge.pending,
 .badge.broker-reviewed,
+.badge.unchecked,
 .badge.approved-for-execution {
   border-color: #ecc98f;
   background: #fff7e8;
@@ -473,4 +476,20 @@ h3.panelNote {
 
 .fullRow {
   grid-column: 1 / -1;
+}
+
+.evidenceCheck {
+  margin: 8px 0 12px;
+  font-size: 13px;
+}
+
+.evidenceCheck .reasons {
+  margin: 6px 0 10px;
+  padding-left: 18px;
+  color: var(--red);
+}
+
+.evidenceCheck .missingEvidence {
+  color: var(--red);
+  text-decoration: line-through;
 }
