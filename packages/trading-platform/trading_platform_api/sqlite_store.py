@@ -9,7 +9,12 @@ from typing import TypeVar
 from pydantic import BaseModel
 
 from .market_data import PriceBar
-from .store import bars_as_of, filter_documents, prepare_price_bar_batch
+from .store import (
+    bars_as_of,
+    filter_documents,
+    prepare_price_bar_batch,
+    select_golden_cases,
+)
 from .models import (
     AccountState,
     Agent,
@@ -26,6 +31,8 @@ from .models import (
     ResearchRun,
     DecisionOutcome,
     ResearchDocument,
+    GoldenCase,
+    EvalRun,
     utc_now,
 )
 
@@ -432,6 +439,29 @@ class SQLiteStore:
             ResearchDocument.model_validate_json(row["payload_json"]) for row in rows
         ]
         return filter_documents(documents, symbol, kind, as_of, since, limit)
+
+    def save_golden_case(self, case: GoldenCase) -> GoldenCase:
+        self._put("golden_case", case.id, case)
+        return case
+
+    def get_golden_case(self, case_id: str) -> GoldenCase | None:
+        return self._get("golden_case", case_id, GoldenCase)
+
+    def list_golden_cases(
+        self, status: str | None = None, limit: int = 500
+    ) -> list[GoldenCase]:
+        return select_golden_cases(self._list("golden_case", GoldenCase), status, limit)
+
+    def save_eval_run(self, run: EvalRun) -> EvalRun:
+        self._put("eval_run", run.id, run)
+        return run
+
+    def get_eval_run(self, eval_id: str) -> EvalRun | None:
+        return self._get("eval_run", eval_id, EvalRun)
+
+    def list_eval_runs(self, limit: int = 50) -> list[EvalRun]:
+        runs = self._list("eval_run", EvalRun)
+        return sorted(runs, key=lambda run: run.created_at, reverse=True)[:limit]
 
     def audit(self, event_type: str, **payload) -> None:
         with self._connect() as conn:

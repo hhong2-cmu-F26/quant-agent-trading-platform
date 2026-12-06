@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from ..data.symbols import normalize_symbol
-from ..models import DecisionOutcome, ResearchRun, ResearchRunStatus
+from ..models import DecisionOutcome, ResearchRun, ResearchRunStatus, is_eval_run
 from ..store import Repository
 from .budget import REFLECTION_USAGE_EVENT, BudgetExceeded, RunGuard
 from .market_tools import MarketDataToolkit
@@ -43,12 +43,22 @@ class Reflector:
             "Be specific and terse. Your output will be stored verbatim and re-read by future analysts."
         )
 
-    def reflect(self, decision: str, raw_return: float, alpha: float, benchmark: str, holding_days: int,
-                guard: RunGuard | None = None) -> str:
+    def reflect(
+        self,
+        decision: str,
+        raw_return: float,
+        alpha: float,
+        benchmark: str,
+        holding_days: int,
+        guard: RunGuard | None = None,
+    ) -> str:
         messages = [
             ("system", self.system_prompt(holding_days)),
-            ("human", f"Raw return over {holding_days} trading days: {raw_return:+.1%}\n"
-                      f"Alpha vs {benchmark}: {alpha:+.1%}\n\nFinal Decision:\n{decision}"),
+            (
+                "human",
+                f"Raw return over {holding_days} trading days: {raw_return:+.1%}\n"
+                f"Alpha vs {benchmark}: {alpha:+.1%}\n\nFinal Decision:\n{decision}",
+            ),
         ]
         config = {"callbacks": [guard]} if guard else None
         return str(self.llm.invoke(messages, config=config).content).strip()
@@ -57,14 +67,35 @@ class Reflector:
 # Adapted from TradingAgents default_config benchmark_map / memory.settlement.resolve_benchmark:
 # a ticker's exchange suffix picks its regional index; no suffix means US (SPY).
 BENCHMARK_MAP = {
-    ".NS": "^NSEI", ".BO": "^BSESN", ".T": "^N225", ".TW": "^TWII", ".TWO": "^TWII", ".KS": "^KS11",
-    ".KQ": "^KQ11", ".HK": "^HSI", ".SI": "^STI", ".L": "^FTSE", ".DE": "^GDAXI", ".PA": "^FCHI",
-    ".AS": "^AEX", ".SW": "^SSMI", ".MI": "FTSEMIB.MI", ".TO": "^GSPTSE", ".AX": "^AXJO",
-    ".SS": "000001.SS", ".SZ": "399001.SZ", ".SA": "^BVSP", "": "SPY",
+    ".NS": "^NSEI",
+    ".BO": "^BSESN",
+    ".T": "^N225",
+    ".TW": "^TWII",
+    ".TWO": "^TWII",
+    ".KS": "^KS11",
+    ".KQ": "^KQ11",
+    ".HK": "^HSI",
+    ".SI": "^STI",
+    ".L": "^FTSE",
+    ".DE": "^GDAXI",
+    ".PA": "^FCHI",
+    ".AS": "^AEX",
+    ".SW": "^SSMI",
+    ".MI": "FTSEMIB.MI",
+    ".TO": "^GSPTSE",
+    ".AX": "^AXJO",
+    ".SS": "000001.SS",
+    ".SZ": "399001.SZ",
+    ".SA": "^BVSP",
+    "": "SPY",
 }
 
 
-def resolve_benchmark(symbol: str, explicit: str | None = None, benchmark_map: dict[str, str] | None = None) -> str:
+def resolve_benchmark(
+    symbol: str,
+    explicit: str | None = None,
+    benchmark_map: dict[str, str] | None = None,
+) -> str:
     """The index a decision on ``symbol`` is scored against.
 
     ``explicit`` (or ``TRADING_PLATFORM_BENCHMARK``) overrides everything; otherwise the
@@ -84,10 +115,16 @@ def resolve_benchmark(symbol: str, explicit: str | None = None, benchmark_map: d
 
 
 class DecisionMemory:
-    def __init__(self, store: Repository, toolkit: MarketDataToolkit, reflector_factory: Callable[[], Reflector],
-                 holding_days: int = 5, benchmark: str | None = None,
-                 benchmark_map: dict[str, str] | None = None,
-                 guard_factory: Callable[[], RunGuard] | None = None):
+    def __init__(
+        self,
+        store: Repository,
+        toolkit: MarketDataToolkit,
+        reflector_factory: Callable[[], Reflector],
+        holding_days: int = 5,
+        benchmark: str | None = None,
+        benchmark_map: dict[str, str] | None = None,
+        guard_factory: Callable[[], RunGuard] | None = None,
+    ):
         self.store = store
         self.toolkit = toolkit
         self._reflector_factory = reflector_factory
@@ -116,13 +153,26 @@ class DecisionMemory:
     def returns(self, symbol: str, trade_date: str) -> tuple[float, float, str] | None:
         """(raw return, benchmark return, resolution date) once the window has traded, else None."""
         start = datetime.strptime(trade_date, "%Y-%m-%d")
-        end = (start + timedelta(days=round(self.holding_days * 7 / 5) + 7)).strftime("%Y-%m-%d")
+        end = (start + timedelta(days=round(self.holding_days * 7 / 5) + 7)).strftime(
+            "%Y-%m-%d"
+        )
         stock = self.toolkit.frame(symbol, trade_date, end)
         if len(stock) <= self.holding_days:
             return None  # the full holding window has not traded yet
-        entry_date, exit_date = stock["Date"].iloc[0], stock["Date"].iloc[self.holding_days]
-        bench = self.toolkit.frame(self.benchmark_for(symbol), (start - timedelta(days=7)).strftime("%Y-%m-%d"), end)
-        if bench.empty or bench["Date"].iloc[0] > entry_date or bench["Date"].iloc[-1] < exit_date:
+        entry_date, exit_date = (
+            stock["Date"].iloc[0],
+            stock["Date"].iloc[self.holding_days],
+        )
+        bench = self.toolkit.frame(
+            self.benchmark_for(symbol),
+            (start - timedelta(days=7)).strftime("%Y-%m-%d"),
+            end,
+        )
+        if (
+            bench.empty
+            or bench["Date"].iloc[0] > entry_date
+            or bench["Date"].iloc[-1] < exit_date
+        ):
             return None
 
         def close_asof(frame, day):
@@ -133,11 +183,18 @@ class DecisionMemory:
         return raw, bench_ret, exit_date
 
     def pending_runs(self, symbol: str | None = None) -> list[ResearchRun]:
-        runs = [r for r in self.store.list_research_runs(symbol=symbol, limit=10_000)
-                if r.status == ResearchRunStatus.COMPLETED and r.rating in TRADEABLE]
+        runs = [
+            r
+            for r in self.store.list_research_runs(symbol=symbol, limit=10_000)
+            if r.status == ResearchRunStatus.COMPLETED
+            and r.rating in TRADEABLE
+            and not is_eval_run(r)
+        ]
         return [r for r in runs if self.store.get_decision_outcome(r.id) is None]
 
-    def settle_pending(self, symbol: str | None = None, *, guard: RunGuard | None = None) -> list[DecisionOutcome]:
+    def settle_pending(
+        self, symbol: str | None = None, *, guard: RunGuard | None = None
+    ) -> list[DecisionOutcome]:
         if guard is not None or self._guard_factory is None:
             return self._settle_pending(symbol, guard)
         budget_date = datetime.now(UTC).date().isoformat()
@@ -146,10 +203,16 @@ class DecisionMemory:
             return self._settle_pending(symbol, standalone_guard)
         finally:
             if standalone_guard.calls:
-                self.store.audit(REFLECTION_USAGE_EVENT, budget_date=budget_date, symbol=symbol,
-                                 **standalone_guard.usage())
+                self.store.audit(
+                    REFLECTION_USAGE_EVENT,
+                    budget_date=budget_date,
+                    symbol=symbol,
+                    **standalone_guard.usage(),
+                )
 
-    def _settle_pending(self, symbol: str | None, guard: RunGuard | None) -> list[DecisionOutcome]:
+    def _settle_pending(
+        self, symbol: str | None, guard: RunGuard | None
+    ) -> list[DecisionOutcome]:
         settled = []
         for run in self.pending_runs(symbol):
             try:
@@ -161,27 +224,48 @@ class DecisionMemory:
                 raw, bench_ret, resolution_date = result
                 alpha = raw - bench_ret
                 benchmark = self.benchmark_for(run.symbol)
-                reflection = self.reflector.reflect(run.final_decision, raw, alpha, benchmark,
-                                                    self.holding_days, guard)
+                reflection = self.reflector.reflect(
+                    run.final_decision, raw, alpha, benchmark, self.holding_days, guard
+                )
             except BudgetExceeded:
                 break
             except Exception as exc:  # noqa: BLE001 - stays pending, retried next time
-                logger.warning("could not settle %s %s: %s", run.symbol, run.trade_date, exc)
+                logger.warning(
+                    "could not settle %s %s: %s", run.symbol, run.trade_date, exc
+                )
                 continue
-            outcome = self.store.save_decision_outcome(DecisionOutcome(
-                research_run_id=run.id, symbol=run.symbol, trade_date=run.trade_date, rating=run.rating,
-                benchmark=benchmark, holding_days=self.holding_days, raw_return=raw,
-                benchmark_return=bench_ret, alpha_return=alpha, resolution_date=resolution_date,
-                reflection=reflection))
-            self.store.audit("research_decision_settled", research_run_id=run.id, symbol=run.symbol,
-                             rating=run.rating, raw_return=raw, alpha_return=alpha,
-                             resolution_date=resolution_date)
+            outcome = self.store.save_decision_outcome(
+                DecisionOutcome(
+                    research_run_id=run.id,
+                    symbol=run.symbol,
+                    trade_date=run.trade_date,
+                    rating=run.rating,
+                    benchmark=benchmark,
+                    holding_days=self.holding_days,
+                    raw_return=raw,
+                    benchmark_return=bench_ret,
+                    alpha_return=alpha,
+                    resolution_date=resolution_date,
+                    reflection=reflection,
+                )
+            )
+            self.store.audit(
+                "research_decision_settled",
+                research_run_id=run.id,
+                symbol=run.symbol,
+                rating=run.rating,
+                raw_return=raw,
+                alpha_return=alpha,
+                resolution_date=resolution_date,
+            )
             settled.append(outcome)
         return settled
 
     # -- recall -------------------------------------------------------------------
 
-    def past_context(self, symbol: str, as_of: str | None = None, n_same: int = 5, n_cross: int = 3) -> str:
+    def past_context(
+        self, symbol: str, as_of: str | None = None, n_same: int = 5, n_cross: int = 3
+    ) -> str:
         """Lessons whose outcome was known by ``as_of``: same-symbol decisions in full, others' reflections."""
         outcomes = self.store.list_decision_outcomes(limit=10_000)
         if as_of is not None:
@@ -201,10 +285,15 @@ class DecisionMemory:
         parts = []
         if same:
             parts.append(f"Past analyses of {symbol.upper()} (most recent first):")
-            parts += [f"[{o.trade_date} | {o.rating} | raw {o.raw_return:+.1%} | alpha {o.alpha_return:+.1%} "
-                      f"over {o.holding_days}d]\n{o.reflection}" for o in same]
+            parts += [
+                f"[{o.trade_date} | {o.rating} | raw {o.raw_return:+.1%} | alpha {o.alpha_return:+.1%} "
+                f"over {o.holding_days}d]\n{o.reflection}"
+                for o in same
+            ]
         if cross:
             parts.append("Recent cross-ticker lessons:")
-            parts += [f"[{o.symbol} {o.trade_date} | {o.rating} | alpha {o.alpha_return:+.1%}] {o.reflection}"
-                      for o in cross]
+            parts += [
+                f"[{o.symbol} {o.trade_date} | {o.rating} | alpha {o.alpha_return:+.1%}] {o.reflection}"
+                for o in cross
+            ]
         return "\n\n".join(parts)

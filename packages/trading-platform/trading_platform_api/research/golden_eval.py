@@ -1,0 +1,426 @@
+"""Replay the approved golden cases with one set of research parameters.
+
+Each case runs through the normal research graph, but its tools read only the
+case's frozen bars, news and fundamentals: no vendor is called, no data is
+fetched, no portfolio or memory context is added. The same set therefore gives
+the same inputs every time, and two parameter sets can be compared case by case.
+
+The replay records the hit rate against the known outcome, mean alpha per
+rating, the evidence gate's pass rate and tokens. A research parameter change
+needs such a result before it can be approved (``require_eval``).
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from ..data.errors import VendorNotConfiguredError
+from ..market_data import PriceBar
+from ..models import (
+    EVAL_AGENT_PREFIX,
+    EvalRun,
+    EvalRunStatus,
+    GoldenCase,
+    GoldenCaseStatus,
+    ParameterChangeStatus,
+    ResearchDocument,
+    ResearchRunStatus,
+    StrategyParameterChange,
+    utc_now,
+)
+from ..store import InMemoryStore, Repository
+from .bridge import STRATEGY_ID
+from .budget import BudgetExceeded
+from .evaluation import DIRECTION
+from .golden import outcome_return, outcome_sign
+from .market_tools import MarketDataToolkit
+from .parameters import active_research_parameters, validate_research_parameters
+from .research_tools import (
+    DataSources,
+    SentimentFeeds,
+    build_fundamentals_tools,
+    build_news_tools,
+)
+
+if TYPE_CHECKING:
+    from .service import ResearchService
+
+MAX_CASES = 200
+REPLAY_NOTE = "replays read only the case's stored data"
+
+
+class _StoredOnlyVendor:
+    """Stands in for every live vendor during a replay: each call is 'not configured'."""
+
+    def __getattr__(self, name: str):
+        if name.startswith("__"):
+            raise AttributeError(name)
+
+        def unavailable(*args, **kwargs):
+            raise VendorNotConfiguredError(f"{name}: {REPLAY_NOTE}")
+
+        return unavailable
+
+
+def case_store(case: GoldenCase) -> InMemoryStore:
+    store = InMemoryStore()
+    store.save_price_bars(
+        [PriceBar.model_validate(b) for b in case.inputs.get("bars") or []]
+    )
+    store.save_research_documents(
+        [ResearchDocument.model_validate(d) for d in case.inputs.get("documents") or []]
+    )
+    return store
+
+
+def replay_tools(case: GoldenCase) -> dict[str, Any]:
+    """Analyst tools that serve only the case's frozen data."""
+    data = case_store(case)
+    vendor = _StoredOnlyVendor()
+    sources = DataSources(yahoo=vendor)
+    return {
+        "market": MarketDataToolkit(data, ingestion=None).as_tools(),
+        "news": build_news_tools(vendor, sources, data),
+        "fundamentals": build_fundamentals_tools(vendor, sources, data),
+        "social": SentimentFeeds(sources, data),
+    }
+
+
+def _resolve_parameters(
+    store: Repository, parameters: dict[str, Any] | None, change_id: str | None
+) -> tuple[dict[str, Any], str | None, StrategyParameterChange | None]:
+    if change_id:
+        change = store.get_parameter_change(change_id)
+        if change is None:
+            raise ValueError("parameter change not found")
+        if change.strategy_id != STRATEGY_ID:
+            raise ValueError(
+                f"only {STRATEGY_ID} changes are evaluated on the golden set"
+            )
+        if change.status != ParameterChangeStatus.PROPOSED:
+            raise ValueError("parameter change is not proposed")
+        return dict(change.proposed_parameters), None, change
+    if parameters is not None:
+        return validate_research_parameters(parameters), None, None
+    params, snapshot_id = active_research_parameters(store)
+    return params, snapshot_id, None
+
+
+def run_golden_eval(
+    service: "ResearchService",
+    *,
+    parameters: dict[str, Any] | None = None,
+    change_id: str | None = None,
+    label: str = "",
+) -> EvalRun:
+    """Replay every approved case with the active parameters, ``parameters``, or a proposed change's."""
+    store = service.store
+    if parameters is not None and change_id:
+        raise ValueError("give parameters or change_id, not both")
+    params, snapshot_id, change = _resolve_parameters(store, parameters, change_id)
+    cases = store.list_golden_cases(
+        status=GoldenCaseStatus.APPROVED.value, limit=MAX_CASES + 1
+    )
+    if not cases:
+        raise ValueError("no approved golden cases; mine and approve some first")
+    if len(cases) > MAX_CASES:
+        raise ValueError(
+            f"the golden set holds over {MAX_CASES} approved cases; reject some first"
+        )
+
+    if not label:
+        label = (
+            f"change {change.id}"
+            if change
+            else "proposed parameters"
+            if parameters is not None
+            else f"active {snapshot_id}"
+            if snapshot_id
+            else "defaults"
+        )
+    record = store.save_eval_run(
+        EvalRun(
+            label=label,
+            parameters=params,
+            parameter_snapshot_id=snapshot_id,
+            change_id=change.id if change else None,
+            case_ids=[c.id for c in cases],
+        )
+    )
+    store.audit(
+        "research_eval_started",
+        eval_id=record.id,
+        cases=len(cases),
+        change_id=record.change_id,
+        parameter_snapshot_id=snapshot_id,
+    )
+    rows: list[dict[str, Any]] = []
+    stopped: str | None = None
+    for case in cases:
+        if stopped:
+            rows.append(_row(case, error=f"not run: {stopped}"))
+            continue
+        try:
+            run = service.analyze(
+                case.symbol,
+                trade_date=case.trade_date,
+                agent_id=f"{EVAL_AGENT_PREFIX}{record.id}",
+                portfolio_context="",
+                past_context="",
+                parameters=params,
+                parameter_snapshot_id=snapshot_id,
+                instrument_context=case.instrument_context,
+                tools=replay_tools(case),
+            )
+        except BudgetExceeded as exc:
+            stopped = str(exc)
+            rows.append(_row(case, error=f"BudgetExceeded: {exc}"))
+            continue
+        except Exception as exc:  # noqa: BLE001 - one failed case shouldn't void the rest
+            rows.append(_row(case, error=f"{type(exc).__name__}: {exc}"))
+            continue
+        rows.append(_row(case, run=run))
+
+    record.cases = rows
+    record.metrics = summarize_eval(rows)
+    record.status = EvalRunStatus.FAILED if stopped else EvalRunStatus.COMPLETED
+    record.error = stopped
+    record.completed_at = utc_now()
+    store.save_eval_run(record)
+    if change is not None and record.status == EvalRunStatus.COMPLETED:
+        _attach(store, change, record)
+    store.audit(
+        "research_eval_completed",
+        eval_id=record.id,
+        status=record.status.value,
+        change_id=record.change_id,
+        hit_rate=record.metrics["hit_rate"],
+        gate_pass_rate=record.metrics["gate_pass_rate"],
+        total_tokens=record.metrics["total_tokens"],
+        failed=record.metrics["failed_count"],
+    )
+    return record
+
+
+def _row(case: GoldenCase, run=None, error: str | None = None) -> dict[str, Any]:
+    row: dict[str, Any] = {
+        "case_id": case.id,
+        "symbol": case.symbol,
+        "trade_date": case.trade_date,
+        "selection": case.selection,
+        "original_rating": case.original_rating,
+        "outcome_return": outcome_return(case.outcome),
+        "outcome_sign": outcome_sign(case.outcome),
+        "original_hit": _hit(case.original_rating, outcome_sign(case.outcome)),
+        "rating": None,
+        "hit": None,
+        "gate_passed": None,
+        "cited_share": None,
+        "total_tokens": 0,
+        "research_run_id": None,
+        "error": error,
+    }
+    if run is not None:
+        gate = run.evidence_gate or {}
+        completed = run.status == ResearchRunStatus.COMPLETED
+        row.update(
+            {
+                "rating": run.rating,
+                "hit": _hit(run.rating, row["outcome_sign"]) if completed else None,
+                "gate_passed": gate.get("passed"),
+                "cited_share": gate.get("cited_share"),
+                "total_tokens": int((run.usage or {}).get("total_tokens") or 0),
+                "research_run_id": run.id,
+                "error": None if completed else (run.error or "run did not complete"),
+            }
+        )
+    return row
+
+
+def _hit(rating: str | None, sign: int) -> bool | None:
+    direction = DIRECTION.get(rating or "", 0)
+    if not direction or not sign:
+        return None
+    return direction == sign
+
+
+def _rate(values: list[bool]) -> float | None:
+    return sum(values) / len(values) if values else None
+
+
+def summarize_eval(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    done = [r for r in rows if r["error"] is None and r["rating"]]
+    directional = [r for r in done if r["hit"] is not None]
+    by_rating: dict[str, dict[str, Any]] = {}
+    for rating in dict.fromkeys(r["rating"] for r in done):
+        mine = [r for r in done if r["rating"] == rating]
+        returns = [r["outcome_return"] for r in mine if r["outcome_return"] is not None]
+        hits = [r["hit"] for r in mine if r["hit"] is not None]
+        by_rating[rating] = {
+            "count": len(mine),
+            "hit_rate": _rate(hits),
+            "mean_alpha": sum(returns) / len(returns) if returns else None,
+        }
+    signed = [
+        DIRECTION[r["rating"]] * r["outcome_return"]
+        for r in directional
+        if r["outcome_return"] is not None
+    ]
+    gates = [bool(r["gate_passed"]) for r in done if r["gate_passed"] is not None]
+    tokens = [r["total_tokens"] for r in done]
+    original = [r["original_hit"] for r in rows if r["original_hit"] is not None]
+    return {
+        "case_count": len(rows),
+        "completed_count": len(done),
+        "failed_count": len(rows) - len(done),
+        "directional_count": len(directional),
+        "hit_rate": _rate([r["hit"] for r in directional]),
+        "mean_directional_alpha": sum(signed) / len(signed) if signed else None,
+        "by_rating": by_rating,
+        "gate_pass_rate": _rate(gates),
+        "total_tokens": sum(tokens),
+        "mean_tokens": sum(tokens) / len(tokens) if tokens else None,
+        "original_hit_rate": _rate(original),
+        "notes": "Hit: the replayed rating's direction matched the case's known outcome. "
+        "Holds have no direction. " + REPLAY_NOTE + ".",
+    }
+
+
+def _attach(
+    store: Repository, change: StrategyParameterChange, record: EvalRun
+) -> None:
+    change = store.get_parameter_change(change.id) or change
+    change.evidence = {
+        **change.evidence,
+        "eval_run_id": record.id,
+        "eval_summary": eval_summary(record),
+    }
+    change.updated_at = utc_now()
+    store.save_parameter_change(change)
+    store.audit("parameter_change_evaluated", change_id=change.id, eval_id=record.id)
+
+
+def eval_summary(record: EvalRun) -> dict[str, Any]:
+    keys = (
+        "case_count",
+        "completed_count",
+        "failed_count",
+        "hit_rate",
+        "mean_directional_alpha",
+        "gate_pass_rate",
+        "total_tokens",
+    )
+    return {
+        "eval_id": record.id,
+        "label": record.label,
+        "status": record.status.value,
+        **{k: record.metrics.get(k) for k in keys},
+    }
+
+
+def require_eval(store: Repository, change: StrategyParameterChange) -> EvalRun:
+    """The completed golden-set eval of ``change``'s parameters, or ValueError."""
+    eval_id = (change.evidence or {}).get("eval_run_id")
+    record = store.get_eval_run(str(eval_id)) if eval_id else None
+    if record is None:
+        raise ValueError(
+            "a research parameter change needs a golden-set eval before approval; "
+            "run research.eval with this change_id"
+        )
+    if record.status != EvalRunStatus.COMPLETED or not record.case_ids:
+        raise ValueError(f"eval {record.id} did not complete on the golden set")
+    if record.parameters != change.proposed_parameters:
+        raise ValueError(
+            f"eval {record.id} ran with different parameters than this change"
+        )
+    return record
+
+
+def active_eval(store: Repository) -> EvalRun | None:
+    """The latest completed eval of the active snapshot (or of the defaults when none is active)."""
+    params, snapshot_id = active_research_parameters(store)
+    for record in store.list_eval_runs(limit=500):
+        if record.status != EvalRunStatus.COMPLETED or record.change_id:
+            continue
+        if record.parameter_snapshot_id == snapshot_id and record.parameters == params:
+            return record
+    return None
+
+
+def approval_view(store: Repository, change: StrategyParameterChange) -> dict[str, Any]:
+    """A change's eval next to the active snapshot's, for the approval screen."""
+    eval_id = (change.evidence or {}).get("eval_run_id")
+    mine = store.get_eval_run(str(eval_id)) if eval_id else None
+    current = active_eval(store)
+    try:
+        require_eval(store, change)
+        ready, reason = True, None
+    except ValueError as exc:
+        ready, reason = False, str(exc)
+    return {
+        "change_id": change.id,
+        "ready_to_approve": ready,
+        "reason": reason,
+        "change_eval": eval_summary(mine) if mine else None,
+        "active_eval": eval_summary(current) if current else None,
+        "comparison": compare_evals(current, mine) if mine and current else None,
+    }
+
+
+def compare_evals(base: EvalRun, candidate: EvalRun) -> dict[str, Any]:
+    """Two evals side by side, case by case (cases in only one eval show a blank side)."""
+    left = {r["case_id"]: r for r in base.cases}
+    right = {r["case_id"]: r for r in candidate.cases}
+    rows = []
+    for case_id in dict.fromkeys([*left, *right]):
+        a, b = left.get(case_id), right.get(case_id)
+        ref = a or b
+        rows.append(
+            {
+                "case_id": case_id,
+                "symbol": ref["symbol"],
+                "trade_date": ref["trade_date"],
+                "selection": ref["selection"],
+                "outcome_return": ref["outcome_return"],
+                "base": _side(a),
+                "candidate": _side(b),
+                "changed": (a or {}).get("rating") != (b or {}).get("rating"),
+            }
+        )
+    keys = (
+        "hit_rate",
+        "mean_directional_alpha",
+        "gate_pass_rate",
+        "total_tokens",
+        "failed_count",
+    )
+    return {
+        "base": eval_summary(base),
+        "candidate": eval_summary(candidate),
+        "delta": {
+            k: _delta(base.metrics.get(k), candidate.metrics.get(k)) for k in keys
+        },
+        "changed_count": sum(r["changed"] for r in rows),
+        "shared_case_count": len(set(left) & set(right)),
+        "rows": rows,
+    }
+
+
+def _side(row: dict[str, Any] | None) -> dict[str, Any] | None:
+    if row is None:
+        return None
+    return {
+        k: row.get(k)
+        for k in (
+            "rating",
+            "hit",
+            "gate_passed",
+            "total_tokens",
+            "error",
+            "research_run_id",
+        )
+    }
+
+
+def _delta(a, b):
+    return None if a is None or b is None else b - a

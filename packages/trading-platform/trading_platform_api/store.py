@@ -22,6 +22,8 @@ from .models import (
     ResearchRun,
     DecisionOutcome,
     ResearchDocument,
+    GoldenCase,
+    EvalRun,
 )
 
 
@@ -167,8 +169,25 @@ class Repository(Protocol):
         since: datetime | None = None,
         limit: int = 50,
     ) -> list[ResearchDocument]: ...
+    def save_golden_case(self, case: GoldenCase) -> GoldenCase: ...
+    def get_golden_case(self, case_id: str) -> GoldenCase | None: ...
+    def list_golden_cases(
+        self, status: str | None = None, limit: int = 500
+    ) -> list[GoldenCase]: ...
+    def save_eval_run(self, run: EvalRun) -> EvalRun: ...
+    def get_eval_run(self, eval_id: str) -> EvalRun | None: ...
+    def list_eval_runs(self, limit: int = 50) -> list[EvalRun]: ...
     def audit(self, event_type: str, **payload) -> None: ...
     def list_audit_events(self) -> list[dict]: ...
+
+
+def select_golden_cases(
+    cases, status: str | None = None, limit: int = 500
+) -> list[GoldenCase]:
+    """Cases with ``status`` (any when None), oldest first so a set keeps its order."""
+    wanted = None if status is None else str(getattr(status, "value", status))
+    chosen = [c for c in cases if wanted is None or c.status.value == wanted]
+    return sorted(chosen, key=lambda c: (c.created_at, c.id))[:limit]
 
 
 def document_id(kind: str, symbol: str, key: str) -> str:
@@ -223,6 +242,8 @@ class InMemoryStore:
     research_runs: dict[str, ResearchRun] = field(default_factory=dict)
     decision_outcomes: dict[str, DecisionOutcome] = field(default_factory=dict)
     research_documents: dict[str, ResearchDocument] = field(default_factory=dict)
+    golden_cases: dict[str, GoldenCase] = field(default_factory=dict)
+    eval_runs: dict[str, EvalRun] = field(default_factory=dict)
     audit_events: list[dict] = field(default_factory=list)
     _research_plan_lock: Lock = field(
         default_factory=Lock, init=False, repr=False, compare=False
@@ -557,6 +578,29 @@ class InMemoryStore:
         return filter_documents(
             self.research_documents.values(), symbol, kind, as_of, since, limit
         )
+
+    def save_golden_case(self, case: GoldenCase) -> GoldenCase:
+        self.golden_cases[case.id] = case
+        return case
+
+    def get_golden_case(self, case_id: str) -> GoldenCase | None:
+        return self.golden_cases.get(case_id)
+
+    def list_golden_cases(
+        self, status: str | None = None, limit: int = 500
+    ) -> list[GoldenCase]:
+        return select_golden_cases(self.golden_cases.values(), status, limit)
+
+    def save_eval_run(self, run: EvalRun) -> EvalRun:
+        self.eval_runs[run.id] = run
+        return run
+
+    def get_eval_run(self, eval_id: str) -> EvalRun | None:
+        return self.eval_runs.get(eval_id)
+
+    def list_eval_runs(self, limit: int = 50) -> list[EvalRun]:
+        runs = list(self.eval_runs.values())
+        return sorted(runs, key=lambda run: run.created_at, reverse=True)[:limit]
 
     def audit(self, event_type: str, **payload) -> None:
         self.audit_events.append(

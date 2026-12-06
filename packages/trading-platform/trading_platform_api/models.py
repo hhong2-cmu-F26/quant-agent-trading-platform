@@ -436,3 +436,76 @@ class DecisionOutcome(BaseModel):
     resolution_date: str
     reflection: str = ""
     settled_at: datetime = Field(default_factory=utc_now)
+
+
+class GoldenCaseStatus(str, Enum):
+    CANDIDATE = "candidate"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+
+
+class GoldenCase(BaseModel):
+    """A past decision whose outcome is known, frozen as an evaluation case.
+
+    ``inputs`` holds a copy of the stored bars, news and fundamentals the agents
+    could see on ``trade_date``, so a replay reads the same data every time. A case
+    joins the evaluation set only once an operator approves it.
+    """
+
+    id: str = Field(default_factory=lambda: new_id("golden"))
+    research_run_id: str
+    symbol: str
+    trade_date: str
+    # "research_decision" (settled against the benchmark) or "broker_trade" (realized).
+    sources: list[str] = Field(default_factory=list)
+    original_rating: str | None = None
+    # "clear_win", "clear_loss" or "disagreement" (research/golden.py).
+    selection: str
+    selection_score: float = 0.0
+    # alpha_return / raw_return / benchmark_return / holding_days / benchmark /
+    # resolution_date from settlement; realized_gain / realized_return from the broker.
+    outcome: dict[str, Any] = Field(default_factory=dict)
+    instrument_context: str = ""
+    inputs: dict[str, Any] = Field(default_factory=dict)
+    input_summary: dict[str, Any] = Field(default_factory=dict)
+    status: GoldenCaseStatus = GoldenCaseStatus.CANDIDATE
+    reviewed_by: str | None = None
+    review_note: str = ""
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+
+class EvalRunStatus(str, Enum):
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
+class EvalRun(BaseModel):
+    """A replay of the approved golden cases with one set of research parameters."""
+
+    id: str = Field(default_factory=lambda: new_id("eval"))
+    label: str = ""
+    status: EvalRunStatus = EvalRunStatus.RUNNING
+    # The parameters every case ran with, after validation.
+    parameters: dict[str, Any] = Field(default_factory=dict)
+    # Set when the parameters were the active snapshot's.
+    parameter_snapshot_id: str | None = None
+    # Set when the parameters were a proposed change's.
+    change_id: str | None = None
+    case_ids: list[str] = Field(default_factory=list)
+    metrics: dict[str, Any] = Field(default_factory=dict)
+    # One row per case: rating, hit, gate result, tokens, run id or error.
+    cases: list[dict[str, Any]] = Field(default_factory=list)
+    error: str | None = None
+    created_at: datetime = Field(default_factory=utc_now)
+    completed_at: datetime | None = None
+
+
+# Research runs made by an eval replay carry this agent id prefix. They are scored by
+# the eval itself: decision memory doesn't settle them and the bridge won't propose them.
+EVAL_AGENT_PREFIX = "eval:"
+
+
+def is_eval_run(run: ResearchRun) -> bool:
+    return bool(run.agent_id) and run.agent_id.startswith(EVAL_AGENT_PREFIX)

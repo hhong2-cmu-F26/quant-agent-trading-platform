@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from ..data.date_window import is_historical
+from ..models import is_eval_run
 from ..orders import OrderWorkflow
 from .bridge import BridgeConfig, BridgePlan, plan_order
 from .parameters import active_research_parameters, apply_bridge
@@ -49,6 +50,8 @@ class ResearchBridgeService:
         run = self.store.get_research_run(research_run_id)
         if run is None:
             raise ValueError("research run not found")
+        if is_eval_run(run):
+            raise ValueError("an eval replay run can't be proposed as an order")
         if run.proposal_id:
             return {
                 "research_run_id": run.id,

@@ -89,6 +89,11 @@ class ParameterGovernanceService:
         change = self._get_change(change_id)
         if change.status != ParameterChangeStatus.PROPOSED:
             raise ValueError("parameter change is not proposed")
+        eval_id = None
+        if self._requires_approval(change.strategy_id):
+            from .research.golden_eval import require_eval
+
+            eval_id = require_eval(self.store, change).id
         self._deactivate_strategy(change.strategy_id)
         snapshot = self.store.save_parameter_snapshot(
             StrategyParameterSnapshot(
@@ -109,6 +114,7 @@ class ParameterGovernanceService:
             change_id=change.id,
             snapshot_id=snapshot.id,
             strategy_id=change.strategy_id,
+            eval_id=eval_id,
         )
         return saved
 

@@ -3,6 +3,7 @@ import pytest
 from test_research_bridge_service import setup as bridge_setup
 from test_research_graph import scripted_pair
 from test_research_service import make_service
+from trading_platform_api.models import EvalRun, EvalRunStatus
 from trading_platform_api.parameter_governance import ParameterGovernanceService
 from trading_platform_api.research.bridge import BridgeConfig
 from trading_platform_api.research.graph import ResearchGraphConfig
@@ -17,9 +18,25 @@ from trading_platform_api.store import InMemoryStore
 RESEARCH = "llm_multi_agent_v1"
 
 
+def attach_eval(store, change):
+    """Record a completed golden-set eval of the change, as research.eval would."""
+    record = store.save_eval_run(
+        EvalRun(
+            parameters=change.proposed_parameters,
+            change_id=change.id,
+            case_ids=["golden_test"],
+            status=EvalRunStatus.COMPLETED,
+        )
+    )
+    change.evidence = {**change.evidence, "eval_run_id": record.id}
+    store.save_parameter_change(change)
+    return record
+
+
 def approve(store, params):
     service = ParameterGovernanceService(store)
     change = service.propose(RESEARCH, params, rationale="test")
+    attach_eval(store, change)
     return service.approve(change.id).approved_snapshot_id
 
 
@@ -66,6 +83,9 @@ def test_research_parameters_need_an_approved_change():
 
     change = service.propose(RESEARCH, {"target_notional": 500})
     assert active_research_parameters(store) == ({}, None)  # proposed is not active
+    with pytest.raises(ValueError, match="golden-set eval"):
+        service.approve(change.id)
+    attach_eval(store, change)
     service.approve(change.id)
     params, snapshot_id = active_research_parameters(store)
     assert (
