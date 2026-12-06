@@ -1,0 +1,103 @@
+"""Command line for research runs, adapted from TradingAgents' CLI to this platform.
+
+    python -m trading_platform_api.cli analyze AAPL [--date 2025-01-02] [--analysts market,news] [--out DIR]
+    python -m trading_platform_api.cli backtest AAPL MSFT --start 2025-01-01 --end 2025-03-31 [--every 5]
+    python -m trading_platform_api.cli report RUN_ID [--out DIR]
+    python -m trading_platform_api.cli runs [--symbol AAPL]
+
+Runs read the same environment as the API and worker (database, LLM provider and
+vendors) and are stored like any other research run. Nothing here proposes or
+submits orders.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+from .research.reporting import render_report, write_report_tree
+
+
+def _store():
+    from .sqlite_store import SQLiteStore
+    from .worker_service import default_db_path
+
+    return SQLiteStore(os.getenv("TRADING_PLATFORM_DB_PATH", str(default_db_path())))
+
+
+def _service(store):
+    from .data.ingestion import BarIngestionService
+    from .research.service import ResearchService
+
+    return ResearchService(store, ingestion=BarIngestionService(store))
+
+
+def _emit(run, out: str | None) -> None:
+    if out:
+        path = write_report_tree(run, Path(out) / f"{run.symbol}_{run.trade_date}_{run.id}")
+        print(f"report written to {path}")
+    else:
+        print(render_report(run))
+
+
+def _analysts(raw: str | None) -> list[str] | None:
+    return [a.strip() for a in raw.split(",") if a.strip()] if raw else None
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m trading_platform_api.cli", description=__doc__.split("\n\n")[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    analyze = sub.add_parser("analyze", help="run the research graph for one symbol")
+    analyze.add_argument("symbol")
+    analyze.add_argument("--date", help="trade date YYYY-MM-DD (default: today in New York)")
+    analyze.add_argument("--analysts", help="comma-separated: market,social,news,fundamentals")
+    analyze.add_argument("--out", help="write a report tree under this directory instead of printing")
+
+    backtest = sub.add_parser("backtest", help="replay research over a date grid and score it")
+    backtest.add_argument("symbols", nargs="+")
+    backtest.add_argument("--start", required=True)
+    backtest.add_argument("--end", required=True)
+    backtest.add_argument("--every", type=int, default=5, help="days between analysis dates")
+    backtest.add_argument("--analysts")
+
+    report = sub.add_parser("report", help="print or write a stored run's report")
+    report.add_argument("run_id")
+    report.add_argument("--out")
+
+    runs = sub.add_parser("runs", help="list recent research runs")
+    runs.add_argument("--symbol")
+    runs.add_argument("--limit", type=int, default=20)
+
+    args = parser.parse_args(argv)
+    store = _store()
+
+    if args.command == "analyze":
+        run = _service(store).analyze(args.symbol, trade_date=args.date, analysts=_analysts(args.analysts),
+                                      agent_id="cli")
+        _emit(run, args.out)
+        return 0
+    if args.command == "backtest":
+        from .research.backtest import backtest_summary, run_research_backtest
+
+        record = run_research_backtest(_service(store), args.symbols, args.start, args.end,
+                                       every_n_days=args.every, analysts=_analysts(args.analysts))
+        print(json.dumps(backtest_summary(record), indent=2, default=str))
+        return 0
+    if args.command == "report":
+        run = store.get_research_run(args.run_id)
+        if run is None:
+            print(f"no research run {args.run_id}", file=sys.stderr)
+            return 1
+        _emit(run, args.out)
+        return 0
+    for run in store.list_research_runs(symbol=args.symbol, limit=args.limit):
+        print(f"{run.id}  {run.symbol:6} {run.trade_date}  {run.status.value:9} {run.rating or '-'}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

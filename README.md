@@ -172,6 +172,33 @@ created that UTC day, reach it, and refuses new runs until the next day.
 calling the model after that long. Each run records its token totals and SHA-256
 digests of every prompt and response under `usage`.
 
+## Research from the command line
+
+```bash
+cd apps/api
+python -m trading_platform_api.cli analyze AAPL --date 2025-01-02 --out reports
+python -m trading_platform_api.cli backtest AAPL --start 2025-01-01 --end 2025-02-28 --every 5
+python -m trading_platform_api.cli runs
+python -m trading_platform_api.cli report <run_id>
+```
+
+Runs are stored like any other research run. `GET /research/runs/{id}/report`
+serves the same markdown report, and the dashboard links to it.
+
+Research data comes from Yahoo plus, where available, SEC EDGAR (statements as
+filed, so historical runs see the fundamentals known then), Alpha Vantage
+(`ALPHA_VANTAGE_API_KEY`: fallback bars, fundamentals and an archive of dated
+news), FRED (`FRED_API_KEY`: macro series), Polymarket (live event odds),
+StockTwits and Reddit (for the sentiment analyst; `TYPESAFE_API_KEY` screens
+off-topic posts). Switch any off with `TRADING_PLATFORM_DISABLED_VENDORS`, and
+reorder a data kind with e.g. `TRADING_PLATFORM_STATEMENT_VENDORS=sec_edgar,yfinance`.
+Set `SEC_EDGAR_USER_AGENT` to your own name and email, as SEC asks.
+
+`TRADING_PLATFORM_RESEARCH_CHECKPOINTS=1` makes runs resumable: a run that
+fails part way continues from its last finished step on the next attempt with
+the same symbol, date and settings. Decisions are scored against the index of
+their exchange (SPY for US tickers; override with `TRADING_PLATFORM_BENCHMARK`).
+
 ## Run Worker
 
 ```bash
