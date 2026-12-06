@@ -29,7 +29,8 @@ the dashboard type-check and build, and the compose check.
 | Review fixes | Exits rechecked after partial fills, research replays reported without synthetic portfolio rankings, consistent price basis for ingested bars | #12 |
 | CI | GitHub Actions: ruff format and lint, Pylint errors, offline tests with a dashboard build, TypeScript checks | #13 |
 | J. Closing the gaps | Research settings under parameter approval; stored news and fundamentals read point-in-time; daily review with realized gain and LLM costs; NYSE holidays and `worker_service --tick` for an outside scheduler; refresh token in the OS keychain; Dockerfiles and compose; compose check in CI | #14 |
-| K.1 Evidence gate | Tool results kept as numbered evidence; the Portfolio Manager's claims cite it; code checks every figure against its evidence and the bridge holds a decision that fails; shown on the AI Desk and in reports | `phase/k1-evidence-gate` |
+| K.1 Evidence gate | Tool results kept as numbered evidence; the Portfolio Manager's claims cite it; code checks every figure against its evidence and the bridge holds a decision that fails; shown on the AI Desk and in reports | #15 |
+| K.2 Golden evals | Cases mined from settled decisions and realized broker trades, with the stored data the agents saw copied in; operator approval; `research.eval` replays the set from that data only; research setting changes need an eval to be approved; Evals tab with case-by-case comparison | `phase/k2-golden-evals` |
 
 ## Missing
 
@@ -61,6 +62,17 @@ the dashboard type-check and build, and the compose check.
   Watch the cited share on the AI Desk during the dry-run drill before relying on it.
 - **The gate checks figures, not reasoning.** A claim with correct numbers and a
   wrong conclusion passes; K.2's evals are what measure the conclusions.
+- **The golden set starts empty.** Cases come only from decisions settled or
+  closed on this platform, so evals mean little until enough have accumulated
+  and been approved. A replay is only as fixed as the model: the inputs are the
+  same each time, but a live model at a non-zero temperature can still answer
+  differently.
+- **Replays see less than live runs.** They read the copied bars, news and
+  fundamentals only; tools backed by other vendors (global news, statements,
+  StockTwits, Reddit, FRED, Polymarket, Robinhood) report "unavailable".
+- **Evals share the daily token budget.** A replay is a real model run, so its
+  tokens count against `TRADING_PLATFORM_LLM_DAILY_TOKEN_BUDGET`. A large eval
+  run early in the day can leave too little for the scheduled cycle.
 
 - **Duplicate key in the Live Safety table.** Two issues with the same code and
   message share a React key, so the dashboard shows a "1 Issue" warning in
@@ -77,10 +89,9 @@ the dashboard type-check and build, and the compose check.
 
 ### Planned next
 
-- **Phase K, the rest** of the plan: golden evals mined from settled decisions
-  to test research setting changes (K.2), a triage agent that diagnoses the
+- **Phase K, the rest** of the plan: a triage agent that diagnoses the
   platform's own failures (K.3), and later a read-only chat, dynamic specialists
-  and an entity graph (K.4). K.1, the evidence gate, is built.
+  and an entity graph (K.4). K.1, the evidence gate, and K.2, golden evals, are built.
 
 ### Left out on purpose
 

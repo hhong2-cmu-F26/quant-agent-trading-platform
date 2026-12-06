@@ -69,6 +69,7 @@ class ResearchService:
         self.settings = settings or LLMSettings.from_env()
         self._models_before_governance: dict[str, str] | None = None
         self.gate_config = GateConfig.from_env()
+        self._custom_llm_factory = llm_factory
         self._llm_factory = llm_factory or (
             lambda: LLMPair.from_settings(self.settings)
         )
@@ -99,6 +100,29 @@ class ResearchService:
             else None
         )
 
+    def replica(self) -> "ResearchService":
+        """A service with its own model settings and clients, for eval replays.
+
+        A replay switches models to the parameters it tests; doing that on a
+        separate instance keeps live runs on the shared service unaffected.
+        """
+        clone = ResearchService(
+            self.store,
+            llm_factory=self._custom_llm_factory,
+            settings=self.settings,
+            ingestion=self.market_tools.ingestion,
+            research_vendor=self.research_vendor,
+            graph_config=self.graph_config,
+            profile_lookup=self.profile_lookup,
+            use_memory=False,
+            data_sources=self.data_sources,
+        )
+        clone.gate_config = self.gate_config
+        # Governed model switches restore to the models in force before governance.
+        if self._models_before_governance is not None:
+            clone.settings = replace(self.settings, **self._models_before_governance)
+        return clone
+
     @property
     def llms(self) -> LLMPair:
         if self._llms is None:
@@ -115,7 +139,7 @@ class ResearchService:
             "fundamentals": build_fundamentals_tools(
                 self.research_vendor, self.data_sources, self.store
             ),
-            "social": SentimentFeeds(self.data_sources),
+            "social": SentimentFeeds(self.data_sources, self.store),
         }
 
     def analyze(
@@ -126,7 +150,19 @@ class ResearchService:
         agent_id: str | None = None,
         portfolio_context: str | None = None,
         past_context: str | None = None,
+        *,
+        parameters: dict[str, Any] | None = None,
+        parameter_snapshot_id: str | None = None,
+        instrument_context: str | None = None,
+        tools: dict[str, tuple] | None = None,
     ) -> ResearchRun:
+        """Run the graph for ``symbol`` on ``trade_date`` and save the run.
+
+        An eval replay (research/golden_eval.py) passes ``parameters`` to run with
+        instead of the active snapshot's, a frozen ``instrument_context``, and
+        ``tools`` that read only the case's stored data. Such a run is never
+        checkpointed.
+        """
         symbol = normalize_symbol(symbol)
         today = market_today()
         trade_date = trade_date or today
@@ -137,7 +173,10 @@ class ResearchService:
                 if trade_date == today
                 else ""
             )
-        params, snapshot_id = active_research_parameters(self.store)
+        if parameters is None:
+            params, snapshot_id = active_research_parameters(self.store)
+        else:
+            params, snapshot_id = dict(parameters), parameter_snapshot_id
         self._use_models(params)
         config = apply_graph(self.graph_config, params)
         if analysts:
@@ -159,7 +198,11 @@ class ResearchService:
                 f"daily LLM token budget of {self.settings.daily_token_budget} is spent "
                 f"({spent} tokens used today)"
             )
-        identity = resolve_instrument_identity(symbol, self.profile_lookup)
+        if instrument_context is None:
+            identity = resolve_instrument_identity(symbol, self.profile_lookup)
+            instrument_context = build_instrument_context(
+                symbol, "stock", identity, trade_date
+            )
         run = ResearchRun(
             symbol=symbol,
             trade_date=trade_date,
@@ -168,9 +211,7 @@ class ResearchService:
             provider=self.settings.provider,
             deep_model=self.settings.deep_model,
             quick_model=self.settings.quick_model,
-            instrument_context=build_instrument_context(
-                symbol, "stock", identity, trade_date
-            ),
+            instrument_context=instrument_context,
             portfolio_context=portfolio_context,
             past_context=past_context or "",
             parameter_snapshot_id=snapshot_id,
@@ -205,10 +246,10 @@ class ResearchService:
                 "recursion_limit": config.recursion_limit,
                 "callbacks": [guard],
             }
-            if self.checkpoint_dir is None:
+            if self.checkpoint_dir is None or tools is not None:
                 ledger = EvidenceLedger()
                 final = build_research_graph(
-                    self.llms, self.tools(), config, evidence=ledger
+                    self.llms, tools or self.tools(), config, evidence=ledger
                 ).invoke(state, invoke_config)
             else:
                 final, ledger = self._invoke_resumable(

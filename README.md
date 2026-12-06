@@ -257,6 +257,26 @@ keys and out-of-range values are rejected, and an active snapshot can't be
 created directly. Each research run and bridge plan records the
 `parameter_snapshot_id` it used; without one, the env settings apply.
 
+A research setting change is approved only with a golden-set eval of its own
+parameters. `research.mine_golden_cases` (payload: optional `threshold`, default
+0.02, and `per_selection`, default 10) turns decisions whose outcome is known
+into candidate cases: settled decisions (alpha against the benchmark) and
+realized broker trades of the research strategy. It picks clear wins, clear
+losses and Holds that missed a move, skips moves under the threshold, and
+copies the stored bars, news and fundamentals the agents could see on the date
+into each case. Approve or reject candidates (`POST /research/golden/{id}/approve`
+or `/reject`); only approved cases are replayed. `research.eval` replays the set
+with the active parameters, a `parameters` object, or a proposed change's
+(`change_id`), reading only each case's copied data, and records hit rate, mean
+alpha per rating, the evidence gate's pass rate and tokens. An eval of a change
+is attached to it; `GET /strategy-parameters/changes/{id}/eval` shows it next to
+the active settings' latest eval, and `GET /research/evals/compare?base=&candidate=`
+lines two evals up case by case. The dashboard's Evals tab does all of this.
+Eval runs are never settled into decision memory or proposed as orders, and
+they are left out of `GET /research/runs` unless `include_evals=true`. Their
+tokens count against the daily token budget like any run, so run a large eval
+after the day's cycle. An eval counts for an approval only if every case ran.
+
 ## Research from the command line
 
 ```bash
@@ -363,6 +383,8 @@ research.analyze
 research.propose
 research.settle_decisions
 research.backtest
+research.mine_golden_cases
+research.eval
 pipeline.run_cycle
 market_data.quote_snapshot
 market_data.tradability_check

@@ -354,7 +354,8 @@ read-only; nothing here places or changes an order.
 - The AI Desk shows each run's check and each claim with its evidence; the
   markdown report adds the check and the full evidence.
 
-**K.2 Golden evals from settled decisions.**
+**K.2 Golden evals from settled decisions.** (Built: `research/golden.py`,
+`research/golden_eval.py`.)
 
 - A miner builds a fixed evaluation set from decisions whose outcome is known:
   settled research decisions (alpha against the benchmark) and broker-realized

@@ -447,12 +447,21 @@ class SentimentFeeds:
     """The three blocks the sentiment analyst reads: news, StockTwits and Reddit.
 
     Each source is trimmed to the analysis window; a source that is off or failing
-    becomes an explicit placeholder, never an empty block.
+    becomes an explicit placeholder, never an empty block. With a ``store``, news
+    ingested earlier is served first, as ``get_news`` does.
     """
 
     sources: DataSources
+    store: Repository | None = None
 
     def news(self, ticker: str, start: str, end: str) -> str:
+        stored = (
+            stored_news(self.store, ticker, start, end)
+            if self.store is not None
+            else None
+        )
+        if stored:
+            return stored
         return guarded(
             "get_news",
             lambda: self.sources.call(
