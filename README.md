@@ -108,6 +108,25 @@ set ROBINHOOD_MCP_ENDPOINT=https://agent.robinhood.com/mcp/trading
 set ROBINHOOD_MCP_TOKEN=your_token_here
 ```
 
+The transport speaks MCP Streamable HTTP: it runs the `initialize` handshake,
+keeps the `Mcp-Session-Id`, reads JSON or event-stream replies and renews an
+expired session. In place of a static token it can refresh OAuth access tokens
+(the first refresh token comes from a one-time browser sign-in):
+
+```bash
+set ROBINHOOD_MCP_OAUTH_TOKEN_URL=https://...
+set ROBINHOOD_MCP_CLIENT_ID=...
+set ROBINHOOD_MCP_REFRESH_TOKEN=...
+set ROBINHOOD_MCP_REFRESH_TOKEN_PATH=C:\secureh_refresh_token
+```
+
+Before trusting the adapter with orders, check that the server offers every
+tool it calls (this lists tools and calls none):
+
+```bash
+python -m trading_platform_api.mcp_check
+```
+
 For a dry-run drill, the paper gateway fills orders against stored daily bars
 (ingest them with `market_data.ingest_bars`) and keeps its book in a JSON file
 next to the database:

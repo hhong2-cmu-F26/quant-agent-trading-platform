@@ -26,5 +26,18 @@ def build_broker_gateway_from_env(store=None) -> BrokerGateway:
         endpoint = os.getenv("ROBINHOOD_MCP_ENDPOINT", RobinhoodMCPGateway.MCP_ENDPOINT)
         token = os.getenv("ROBINHOOD_MCP_TOKEN") or os.getenv("TRADING_PLATFORM_MCP_TOKEN")
         timeout = float(os.getenv("ROBINHOOD_MCP_TIMEOUT_SECONDS", "30"))
-        return RobinhoodMCPGateway(HTTPMCPTransport(endpoint, access_token=token, timeout_seconds=timeout))
+        provider = None
+        refresh_token = os.getenv("ROBINHOOD_MCP_REFRESH_TOKEN")
+        refresh_path = os.getenv("ROBINHOOD_MCP_REFRESH_TOKEN_PATH")
+        if refresh_token or refresh_path:
+            from .mcp_client import OAuthRefreshTokenProvider
+
+            token_url, client_id = os.getenv("ROBINHOOD_MCP_OAUTH_TOKEN_URL"), os.getenv("ROBINHOOD_MCP_CLIENT_ID")
+            if not token_url or not client_id:
+                raise ValueError("OAuth refresh needs ROBINHOOD_MCP_OAUTH_TOKEN_URL and ROBINHOOD_MCP_CLIENT_ID")
+            provider = OAuthRefreshTokenProvider(
+                token_url, client_id, refresh_token or "", client_secret=os.getenv("ROBINHOOD_MCP_CLIENT_SECRET"),
+                scope=os.getenv("ROBINHOOD_MCP_OAUTH_SCOPE"), refresh_token_path=refresh_path)
+        return RobinhoodMCPGateway(HTTPMCPTransport(endpoint, access_token=token, timeout_seconds=timeout,
+                                                    token_provider=provider))
     raise ValueError(f"unsupported broker gateway mode: {mode}")

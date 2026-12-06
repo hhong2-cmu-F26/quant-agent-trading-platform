@@ -1,0 +1,43 @@
+"""Check the configured broker MCP server: handshake, then compare its tools with the adapter's.
+
+    python -m trading_platform_api.mcp_check
+
+Reads the same environment as the API (TRADING_PLATFORM_BROKER_GATEWAY=robinhood_mcp,
+ROBINHOOD_MCP_*). It only lists tools; it never calls one. Exit code 0 when every tool
+the adapter uses is offered, 1 otherwise.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+
+from .broker import RobinhoodMCPGateway
+from .broker_factory import build_broker_gateway_from_env
+
+
+def compare(offered: list[str]) -> tuple[list[str], list[str]]:
+    missing = [name for name in RobinhoodMCPGateway.TOOL_NAMES if name not in offered]
+    extra = sorted(set(offered) - set(RobinhoodMCPGateway.TOOL_NAMES))
+    return missing, extra
+
+
+def main() -> int:
+    gateway = build_broker_gateway_from_env()
+    if not isinstance(gateway, RobinhoodMCPGateway):
+        print("TRADING_PLATFORM_BROKER_GATEWAY is not robinhood_mcp; nothing to check.")
+        return 1
+    tools = asyncio.run(gateway.transport.list_tools())
+    transport = gateway.transport
+    print(f"server: {transport.server_info or 'unnamed'}; protocol {transport.protocol_version}")
+    missing, extra = compare([t.get("name", "") for t in tools])
+    for name in RobinhoodMCPGateway.TOOL_NAMES:
+        print(f"  {'MISSING' if name in missing else 'ok':8} {name}")
+    if extra:
+        print("offered but unused: " + ", ".join(extra))
+    transport.close()
+    return 1 if missing else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

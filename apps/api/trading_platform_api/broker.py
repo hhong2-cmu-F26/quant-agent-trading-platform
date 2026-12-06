@@ -4,7 +4,6 @@ from abc import ABC, abstractmethod
 import json
 from itertools import count
 from typing import Any, Protocol
-from urllib import request
 
 from .models import (
     AccountState,
@@ -160,20 +159,42 @@ class MCPTransportError(RuntimeError):
     pass
 
 
-class HTTPMCPTransport:
-    """Minimal streamable HTTP MCP JSON-RPC transport.
+class _SessionExpired(Exception):
+    pass
 
-    The Robinhood gateway owns tool names and payload normalization; this
-    transport only sends `tools/call` requests and unwraps common MCP result
-    shapes into dictionaries for the gateway parser.
+
+class HTTPMCPTransport:
+    """Streamable HTTP MCP client (see ``mcp_client``) that calls tools for the gateway.
+
+    The Robinhood gateway owns tool names and payload normalization; this transport
+    manages the session, sends `tools/call` requests and unwraps common MCP result
+    shapes into dictionaries for the gateway parser. Authentication is a static bearer
+    token or a ``token_provider`` (e.g. ``OAuthRefreshTokenProvider``), which is asked
+    for a fresh token once if the server answers 401.
     """
 
     _ids = count(1)
 
-    def __init__(self, endpoint: str, access_token: str | None = None, timeout_seconds: float = 30.0):
+    def __init__(self, endpoint: str, access_token: str | None = None, timeout_seconds: float = 30.0,
+                 token_provider: Any | None = None, http_client: Any | None = None,
+                 client_name: str = "quant-agent-trading-platform", client_version: str = "0.1.0"):
         self.endpoint = endpoint
-        self.access_token = access_token
+        self._static_token = access_token
+        self.token_provider = token_provider
         self.timeout_seconds = timeout_seconds
+        self.client_info = {"name": client_name, "version": client_version}
+        self._http = http_client
+        self.session_id: str | None = None
+        self.protocol_version: str | None = None
+        self.server_info: dict[str, Any] = {}
+        self._initialized = False
+        import threading
+
+        self._lock = threading.RLock()
+
+    @property
+    def access_token(self) -> str | None:
+        return self.token_provider.token() if self.token_provider is not None else self._static_token
 
     async def call_tool(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         import asyncio
@@ -191,22 +212,108 @@ class HTTPMCPTransport:
         if "error" in raw:
             raise MCPTransportError(str(raw["error"]))
         result = raw.get("result", raw)
+        if isinstance(result, dict) and result.get("isError"):
+            raise MCPTransportError(f"tool {tool_name} failed: {self._unwrap_result(result)}")
         return self._unwrap_result(result)
 
+    async def list_tools(self) -> list[dict[str, Any]]:
+        """The server's tool catalogue, to check the names the gateway calls."""
+        import asyncio
+
+        raw = await asyncio.to_thread(self._post_json, {"jsonrpc": "2.0", "id": next(self._ids),
+                                                         "method": "tools/list", "params": {}})
+        if "error" in raw:
+            raise MCPTransportError(str(raw["error"]))
+        return list((raw.get("result") or {}).get("tools") or [])
+
+    # -- session ------------------------------------------------------------------
+
     def _post_json(self, payload: dict[str, Any]) -> dict[str, Any]:
-        body = json.dumps(payload).encode("utf-8")
-        headers = {
-            "accept": "application/json",
-            "content-type": "application/json",
-        }
-        if self.access_token:
-            headers["authorization"] = f"Bearer {self.access_token}"
-        req = request.Request(self.endpoint, data=body, headers=headers, method="POST")
-        with request.urlopen(req, timeout=self.timeout_seconds) as response:
-            response_body = response.read().decode("utf-8")
-        if not response_body:
+        with self._lock:
+            if not self._initialized:
+                self._initialize()
+            try:
+                return self._exchange(payload)
+            except _SessionExpired:
+                self._reset_session()
+                self._initialize()
+                return self._exchange(payload)
+
+    def _initialize(self) -> None:
+        from .mcp_client import PROTOCOL_VERSION
+
+        reply = self._exchange({"jsonrpc": "2.0", "id": next(self._ids), "method": "initialize", "params": {
+            "protocolVersion": PROTOCOL_VERSION, "capabilities": {}, "clientInfo": self.client_info}})
+        if "error" in reply:
+            raise MCPTransportError(f"MCP initialize failed: {reply['error']}")
+        result = reply.get("result") or {}
+        self.protocol_version = result.get("protocolVersion") or PROTOCOL_VERSION
+        self.server_info = result.get("serverInfo") or {}
+        self._exchange({"jsonrpc": "2.0", "method": "notifications/initialized"}, expect_reply=False)
+        self._initialized = True
+
+    def _reset_session(self) -> None:
+        self.session_id = None
+        self.protocol_version = None
+        self._initialized = False
+
+    def close(self) -> None:
+        """End the server session (servers may refuse; that is not an error)."""
+        with self._lock:
+            if self.session_id:
+                try:
+                    self._client().request("DELETE", self.endpoint, headers=self._headers())
+                except Exception:  # noqa: BLE001
+                    pass
+            self._reset_session()
+
+    def _client(self):
+        if self._http is None:
+            import httpx
+
+            self._http = httpx.Client(timeout=self.timeout_seconds)
+        return self._http
+
+    def _headers(self) -> dict[str, str]:
+        headers = {"accept": "application/json, text/event-stream", "content-type": "application/json"}
+        token = self.access_token
+        if token:
+            headers["authorization"] = f"Bearer {token}"
+        if self.session_id:
+            headers["mcp-session-id"] = self.session_id
+        if self.protocol_version:
+            headers["mcp-protocol-version"] = self.protocol_version
+        return headers
+
+    def _exchange(self, message: dict[str, Any], expect_reply: bool = True) -> dict[str, Any]:
+        from .mcp_client import find_response, parse_sse_messages
+
+        body = json.dumps(message)
+        response = self._client().post(self.endpoint, content=body, headers=self._headers())
+        if response.status_code == 401 and self.token_provider is not None:
+            self.token_provider.invalidate()
+            response = self._client().post(self.endpoint, content=body, headers=self._headers())
+        if response.status_code == 404 and self.session_id and message.get("method") != "initialize":
+            raise _SessionExpired()
+        if response.status_code >= 400:
+            raise MCPTransportError(f"MCP HTTP {response.status_code} for {message.get('method')}")
+        session_id = response.headers.get("mcp-session-id")
+        if session_id:
+            self.session_id = session_id
+        if not expect_reply:
             return {}
-        parsed = json.loads(response_body)
+        content_type = response.headers.get("content-type", "").split(";")[0].strip().lower()
+        text = response.text
+        if not text:
+            raise MCPTransportError(f"MCP server sent an empty reply to {message.get('method')}")
+        if content_type == "text/event-stream":
+            reply = find_response(parse_sse_messages(text), message.get("id"))
+            if reply is None:
+                raise MCPTransportError(f"MCP event stream held no reply to {message.get('method')}")
+            return reply
+        parsed = json.loads(text)
+        if isinstance(parsed, list):
+            parsed = find_response([parsed], message.get("id")) or {}
         if not isinstance(parsed, dict):
             raise MCPTransportError("MCP response must be a JSON object")
         return parsed
@@ -243,6 +350,10 @@ class RobinhoodMCPGateway(BrokerGateway):
     """
 
     MCP_ENDPOINT = "https://agent.robinhood.com/mcp/trading"
+    # Every tool this adapter calls; ``python -m trading_platform_api.mcp_check`` compares
+    # it with the server's tools/list before the adapter is trusted with orders.
+    TOOL_NAMES = ("get_accounts", "get_portfolio", "get_equity_quotes", "get_equity_tradability",
+                  "review_equity_order", "place_equity_order", "cancel_equity_order", "get_order")
 
     def __init__(self, transport: MCPTransport):
         self.transport = transport
