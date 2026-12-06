@@ -644,7 +644,10 @@ async def update_observation(observation_id: str, request: ObservationUpdateRequ
 
 @app.post("/market-data/bars")
 async def save_price_bars(request: PriceBarsRequest):
-    bars = repository.save_price_bars(request.bars)
+    try:
+        bars = repository.save_price_bars(request.bars)
+    except ValueError as exc:
+        raise bad_request(exc) from exc
     if bars:
         repository.audit(
             "market_data_bars_saved",

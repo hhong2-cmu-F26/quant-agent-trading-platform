@@ -37,6 +37,27 @@ def test_indicators_and_snapshot():
     assert "Latest trading row used: 2025-03-01" in snap and "| rsi |" in snap
 
 
+def test_market_frame_adjusts_for_known_splits_without_rebasing_stored_prices():
+    store = InMemoryStore()
+    before = datetime(2025, 1, 2, tzinfo=UTC)
+    split_day = datetime(2025, 1, 3, tzinfo=UTC)
+    store.save_price_bars([
+        PriceBar(symbol="AAPL", timestamp=before, open=100, high=100, low=100, close=100, volume=1_000,
+                 price_basis="as_traded"),
+        PriceBar(symbol="AAPL", timestamp=split_day, open=50, high=50, low=50, close=50, volume=2_000,
+                 price_basis="as_traded", split_ratio=2),
+    ])
+    toolkit = MarketDataToolkit(store)
+    assert list(toolkit.frame("AAPL", "2025-01-02", "2025-01-03")["Close"]) == [50, 50]
+    assert list(toolkit.frame("AAPL", "2025-01-02", "2025-01-02")["Close"]) == [100]
+    assert [b.close for b in store.list_price_bars("AAPL")] == [100, 50]
+    store.save_price_bars([
+        PriceBar(symbol="AAPL", timestamp=split_day, open=51, high=51, low=51, close=51, volume=2_000,
+                 price_basis="as_traded"),
+    ])
+    assert list(toolkit.frame("AAPL", "2025-01-02", "2025-01-03")["Close"]) == [50, 51]
+
+
 def test_missing_data_is_reported_not_invented():
     toolkit = MarketDataToolkit(InMemoryStore())
     assert "unavailable" in toolkit.stock_data("ZZZ", "2025-01-01", "2025-01-10")

@@ -9,7 +9,7 @@ from typing import TypeVar
 from pydantic import BaseModel
 
 from .market_data import PriceBar
-from .store import bars_as_of
+from .store import bars_as_of, prepare_price_bar_batch
 from .models import AccountState, Agent, AgentMessage, AgentTask, BacktestRecord, BrokerOrderSnapshot, DailyReviewReport, ObservationRecord, OrderProposal, PortfolioPosition, StrategyParameterChange, StrategyParameterSnapshot, ResearchRun, DecisionOutcome, utc_now
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
@@ -165,21 +165,33 @@ class SQLiteStore:
         return self._get("account_state", "default", AccountState)
 
     def save_price_bars(self, bars: list[PriceBar]) -> list[PriceBar]:
-        normalized = []
-        for bar in bars:
-            saved = bar.model_copy(update={"symbol": bar.symbol.strip().upper()})
-            self._put("price_bar", self._bar_id(saved), saved)
-            normalized.append(saved)
-        return normalized
+        normalized = [bar.model_copy(update={"symbol": bar.symbol.strip().upper()}) for bar in bars]
+        if not normalized:
+            return normalized
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            current = []
+            for symbol in {bar.symbol for bar in normalized}:
+                rows = conn.execute(
+                    "SELECT payload_json FROM objects WHERE kind = 'price_bar' AND id >= ? AND id < ?",
+                    (f"{symbol}:", f"{symbol};"),
+                )
+                # The range can also include a symbol containing a colon.
+                current.extend(bar for bar in (PriceBar.model_validate_json(row[0]) for row in rows)
+                               if bar.symbol == symbol)
+            prepared = prepare_price_bar_batch(current, normalized)
+            for bar in prepared:
+                self._write_object(conn, "price_bar", self._bar_id(bar), bar)
+        return prepared
 
-    def list_price_bars(self, symbol: str, limit: int = 200, as_of: datetime | None = None) -> list[PriceBar]:
+    def list_price_bars(self, symbol: str, limit: int | None = 200, as_of: datetime | None = None) -> list[PriceBar]:
         normalized_symbol = symbol.strip().upper()
         bars = [
             bar
             for bar in self._list("price_bar", PriceBar)
             if bar.symbol.upper() == normalized_symbol
         ]
-        return bars_as_of(bars, as_of)[-limit:]
+        return bars_as_of(bars, as_of)[-limit if limit is not None else None:]
 
     def save_backtest(self, record: BacktestRecord) -> BacktestRecord:
         self._put("backtest", record.id, record)

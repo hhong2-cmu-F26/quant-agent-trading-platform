@@ -192,6 +192,15 @@ reaches the limit, at the lower of the open and the limit (sells mirror this);
 an order that does not fill on that bar expires. Fills ignore volume and queue
 position, so treat paper results as optimistic.
 
+Vendor ingestion stores historical OHLCV on its as-traded basis for paper
+fills. Research reports adjust for splits reported by the source through the
+analysis date. Research returns exclude cash dividends. When refreshing a
+symbol with older stored prices, ingestion backfills that symbol before
+switching its price basis. If the vendor cannot supply all older dates, the
+refresh reports an error and keeps the stored series intact. When uploading
+bars for a migrated symbol, set `price_basis` to `as_traded` and provide
+`split_ratio` on split dates if known.
+
 ## Research LLM
 
 The research agents (adapted from TradingAgents) use Anthropic models by default:

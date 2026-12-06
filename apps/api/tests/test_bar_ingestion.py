@@ -11,6 +11,7 @@ from trading_platform_api.market_data import PriceBar
 from trading_platform_api.models import Agent, AgentRole, AgentTask
 from trading_platform_api.orders import OrderWorkflow
 from trading_platform_api.risk import RiskEngine
+from trading_platform_api.sqlite_store import SQLiteStore
 from trading_platform_api.store import InMemoryStore
 from trading_platform_api.worker import build_default_worker
 
@@ -72,6 +73,37 @@ def test_ingest_defaults_to_lookback_window_and_validates_input():
         service.ingest([], end="2025-03-10")
     with pytest.raises(ValueError):
         service.ingest(["SPY"], start="2025-03-11", end="2025-03-10")
+
+
+@pytest.mark.parametrize("persistent", [False, True])
+def test_ingest_backfills_legacy_prices_before_switching_basis(tmp_path, persistent):
+    store = SQLiteStore(tmp_path / "platform.db") if persistent else InMemoryStore()
+    old_day = datetime(2025, 3, 3, tzinfo=UTC)
+    store.save_price_bars([PriceBar(symbol="AAPL", timestamp=old_day, open=49, high=51, low=48, close=50)])
+
+    class ReportedVendor(FakeVendor):
+        def fetch_bars(self, symbol, start, end):
+            bars = super().fetch_bars(symbol, start, end)
+            return [
+                bar.model_copy(update={"price_basis": "as_traded"})
+                for bar in bars if self.complete or bar.timestamp != old_day
+            ]
+
+    vendor = ReportedVendor()
+    service = BarIngestionService(store, OHLCVRouter([vendor]))
+    vendor.complete = False
+    assert service.ingest(["AAPL"], start="2025-03-04", end="2025-03-04")["failed"] == 1
+    assert [(bar.close, bar.price_basis) for bar in store.list_price_bars("AAPL")] == [(50, None)]
+
+    vendor.complete = True
+    assert service.ingest(["AAPL"], start="2025-03-04", end="2025-03-04")["succeeded"] == 1
+    assert [(bar.close, bar.price_basis) for bar in store.list_price_bars("AAPL")] == [
+        (100, "as_traded"), (100, "as_traded"),
+    ]
+    legacy_update = PriceBar(symbol="AAPL", timestamp=old_day, open=49, high=51, low=48, close=50)
+    with pytest.raises(ValueError, match="mix price bases"):
+        store.save_price_bars([legacy_update])
+    assert [bar.close for bar in store.list_price_bars("AAPL")] == [100, 100]
 
 
 def test_worker_ingest_bars_task_then_momentum_task_reads_stored_bars():

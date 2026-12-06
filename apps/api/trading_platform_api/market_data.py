@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from math import isfinite, sqrt
 from statistics import mean, pstdev
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -15,6 +16,8 @@ class PriceBar(BaseModel):
     low: float
     close: float
     volume: float = 0.0
+    price_basis: Literal["as_traded"] | None = None
+    split_ratio: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
 
 class FeatureSnapshot(BaseModel):

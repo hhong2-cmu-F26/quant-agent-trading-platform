@@ -41,6 +41,41 @@ def test_yahoo_vendor_drops_unsettled_rows_and_rejects_stale_frames():
         YahooOHLCVVendor(lambda *_: frame).fetch_bars("MSFT", "2025-01-01", "2025-03-01")
 
 
+def test_yahoo_prices_keep_their_traded_basis_after_a_dividend_and_split(monkeypatch):
+    import yfinance
+
+    class Ticker:
+        def __init__(self, _symbol):
+            pass
+
+        def history(self, *, start, end, auto_adjust, actions):
+            assert not auto_adjust and actions
+            if not after_actions:
+                frame = _frame(["2025-03-03", "2025-03-04"], [100.0, 102.0])
+                frame["Stock Splits"] = 0.0
+                frame["Adj Close"] = [100.0, 102.0]
+                return frame
+
+            assert end > "2025-03-05"
+            frame = _frame(["2025-03-03", "2025-03-04", "2025-03-05"], [50.0, 51.0, 51.5])
+            frame["Volume"] = [2000, 2000, 800]
+            frame["Stock Splits"] = [0, 0, 2]
+            frame["Adj Close"] = [49.0, 51.0, 51.5]
+            return frame
+
+    monkeypatch.setattr(yfinance, "Ticker", Ticker)
+    vendor = YahooOHLCVVendor()
+    after_actions = False
+    initial = vendor.fetch_bars("AAPL", "2025-03-03", "2025-03-04")
+    after_actions = True
+    refreshed = vendor.fetch_bars("AAPL", "2025-03-04", "2025-03-04")
+    assert initial[-1].close == refreshed[0].close == 102.0
+    assert initial[-1].volume == refreshed[0].volume == 1000
+    assert refreshed[0].price_basis == "as_traded"
+    assert len(refreshed) == 1
+    assert vendor.fetch_bars("AAPL", "2025-03-05", "2025-03-05")[0].split_ratio == 2
+
+
 def test_yahoo_vendor_empty_answer_is_no_data():
     with pytest.raises(NoMarketDataError):
         YahooOHLCVVendor(lambda *_: None).fetch_bars("ZZZZ", "2025-01-01", "2025-01-10")
