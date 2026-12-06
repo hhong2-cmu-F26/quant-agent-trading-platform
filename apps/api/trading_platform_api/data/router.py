@@ -52,6 +52,19 @@ class OHLCVRouter:
 
 
 def default_ohlcv_router() -> OHLCVRouter:
+    """Vendors in ``TRADING_PLATFORM_OHLCV_VENDORS`` order; Alpha Vantage only with a key."""
+    import os
+
+    from .config import vendor_order
     from .vendors.yahoo import YahooOHLCVVendor
 
-    return OHLCVRouter([YahooOHLCVVendor()])
+    disabled = {v.strip().lower() for v in os.getenv("TRADING_PLATFORM_DISABLED_VENDORS", "").split(",")}
+    vendors = []
+    for name in vendor_order("ohlcv"):
+        if name == "yfinance" and name not in disabled:
+            vendors.append(YahooOHLCVVendor())
+        elif name == "alpha_vantage" and name not in disabled and os.getenv("ALPHA_VANTAGE_API_KEY"):
+            from .vendors.alpha_vantage import AlphaVantageOHLCVVendor
+
+            vendors.append(AlphaVantageOHLCVVendor())
+    return OHLCVRouter(vendors or [YahooOHLCVVendor()])

@@ -18,7 +18,7 @@ from typing import Annotated, Any
 from langchain_core.tools import tool
 from langgraph.prebuilt import InjectedState
 
-from ..data.date_window import as_of, as_of_window
+from ..data.date_window import as_of, as_of_window, is_historical
 from ..data.errors import NoMarketDataError, VendorError
 from ..data.fallback import first_available
 from ..data.vendors.yahoo_research import YahooResearchVendor
@@ -38,6 +38,7 @@ class DataSources:
     sec_edgar: Any | None = None
     fred: Any | None = None
     polymarket: Any | None = None
+    alpha_vantage: Any | None = None
 
     @classmethod
     def from_env(cls, yahoo: YahooResearchVendor | None = None) -> "DataSources":
@@ -51,6 +52,10 @@ class DataSources:
             from ..data.vendors import fred
 
             sources.fred = fred
+        if "alpha_vantage" not in disabled and os.getenv("ALPHA_VANTAGE_API_KEY"):
+            from ..data.vendors import alpha_vantage
+
+            sources.alpha_vantage = alpha_vantage
         if "polymarket" not in disabled:
             from ..data.vendors import polymarket
 
@@ -62,7 +67,22 @@ class DataSources:
             "yfinance": lambda: self.yahoo.statement(ticker, kind, freq, as_of_date)}
         if self.sec_edgar is not None:
             sources["sec_edgar"] = lambda: getattr(self.sec_edgar, f"get_{kind}")(ticker, freq, as_of_date)
+        if self.alpha_vantage is not None:
+            sources["alpha_vantage"] = lambda: getattr(self.alpha_vantage, f"get_{kind}")(ticker, freq, as_of_date)
         return sources
+
+    def news_order(self, kind: str, end_date: str | None) -> tuple[str, ...] | None:
+        """Yahoo serves only recent articles; a past window reads Alpha Vantage's archive first."""
+        if os.getenv(f"TRADING_PLATFORM_{kind.upper()}_VENDORS") or self.alpha_vantage is None:
+            return None
+        return ("alpha_vantage", "yfinance") if is_historical(end_date) else None
+
+    def call(self, kind: str, yahoo: Callable[[], str], alpha_vantage: Callable[[], str],
+             order: tuple[str, ...] | None = None) -> str:
+        sources = {"yfinance": yahoo}
+        if self.alpha_vantage is not None:
+            sources["alpha_vantage"] = alpha_vantage
+        return first_available(kind, sources, order)
 
 
 def guarded(name: str, call: Callable[[], str]) -> str:
@@ -86,7 +106,9 @@ def build_news_tools(vendor: YahooResearchVendor, sources: DataSources | None = 
     ) -> str:
         """Retrieve recent news articles about the instrument under analysis."""
         start, end = as_of_window(start_date, end_date, trade_date)
-        return guarded("get_news", lambda: vendor.news(ticker, start, end))
+        return guarded("get_news", lambda: sources.call(
+            "news", lambda: sources.yahoo.news(ticker, start, end),
+            lambda: sources.alpha_vantage.get_news(ticker, start, end), sources.news_order("news", end)))
 
     @tool
     def get_global_news(
@@ -97,7 +119,10 @@ def build_news_tools(vendor: YahooResearchVendor, sources: DataSources | None = 
     ) -> str:
         """Retrieve global macroeconomic and market news."""
         date = as_of(curr_date, trade_date) or trade_date
-        return guarded("get_global_news", lambda: vendor.global_news(date, look_back_days, limit))
+        return guarded("get_global_news", lambda: sources.call(
+            "global_news", lambda: sources.yahoo.global_news(date, look_back_days, limit),
+            lambda: sources.alpha_vantage.get_global_news(date, look_back_days, limit),
+            sources.news_order("global_news", date)))
 
     @tool
     def get_macro_indicators(
@@ -143,7 +168,10 @@ def build_fundamentals_tools(vendor: YahooResearchVendor, sources: DataSources |
         trade_date: Annotated[str, InjectedState("trade_date")] = "",
     ) -> str:
         """Retrieve a company fundamentals overview (valuation, margins, balance-sheet ratios)."""
-        return guarded("get_fundamentals", lambda: vendor.fundamentals(ticker, as_of(curr_date, trade_date)))
+        date = as_of(curr_date, trade_date)
+        return guarded("get_fundamentals", lambda: sources.call(
+            "fundamentals", lambda: sources.yahoo.fundamentals(ticker, date),
+            lambda: sources.alpha_vantage.get_fundamentals(ticker, date)))
 
     def _statement_tool(kind: str, doc: str):
         def run(
@@ -166,7 +194,9 @@ def build_fundamentals_tools(vendor: YahooResearchVendor, sources: DataSources |
         trade_date: Annotated[str, InjectedState("trade_date")] = "",
     ) -> str:
         """Retrieve insider transactions for the company under analysis."""
-        return guarded("get_insider_transactions", lambda: vendor.insider_transactions(ticker, trade_date or None))
+        return guarded("get_insider_transactions", lambda: sources.call(
+            "insider", lambda: sources.yahoo.insider_transactions(ticker, trade_date or None),
+            lambda: sources.alpha_vantage.get_insider_transactions(ticker, trade_date or None)))
 
     return (
         get_fundamentals,
