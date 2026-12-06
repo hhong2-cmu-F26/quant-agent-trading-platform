@@ -684,3 +684,85 @@ export async function reviewGoldenCase(caseId: string, approve: boolean, note = 
 export async function compareEvals(base: string, candidate: string) {
   return getJson<EvalComparison>(`/research/evals/compare?base=${encodeURIComponent(base)}&candidate=${encodeURIComponent(candidate)}`);
 }
+
+export const CAUSE_CATEGORIES = [
+  "stale_or_missing_data",
+  "broker_auth",
+  "broker_rejection",
+  "stale_order",
+  "reconciliation_drift",
+  "configuration",
+  "llm_budget_or_provider",
+  "external_outage",
+  "code_bug",
+  "unknown"
+] as const;
+
+export type TriageDiagnosis = {
+  likely_cause: string;
+  cause_category: string;
+  next_step: string;
+  next_step_action: string;
+  confidence: "low" | "medium" | "high";
+  claims: { text: string; evidence: string[] }[];
+};
+
+export type Incident = {
+  id: string;
+  kind: string;
+  title: string;
+  details: Record<string, unknown>;
+  sources: string[];
+  occurrences: number;
+  status: "open" | "diagnosed" | "resolved";
+  diagnosis?: TriageDiagnosis | null;
+  diagnosis_error?: string | null;
+  evidence?: EvidenceItem[];
+  evidence_gate?: EvidenceGate | null;
+  diagnosed_at?: string | null;
+  confirmed_cause?: string | null;
+  confirmed_category?: string | null;
+  created_at: string;
+  last_seen_at: string;
+};
+
+export type TriageCase = {
+  id: string;
+  incident_id: string;
+  kind: string;
+  title: string;
+  confirmed_category: string;
+  confirmed_cause: string;
+  original_category?: string | null;
+  status: "candidate" | "approved" | "rejected";
+  created_at: string;
+};
+
+export async function loadTriageData() {
+  const [incidents, cases, evals] = await Promise.all([
+    getJson<{ incidents: Incident[] }>("/incidents?limit=50"),
+    getJson<{ cases: TriageCase[] }>("/triage/cases"),
+    getJson<{ evals: EvalRun[] }>("/research/evals?suite=triage&limit=10")
+  ]);
+  return { incidents: incidents.incidents, cases: cases.cases, evals: evals.evals };
+}
+
+export async function loadIncident(incidentId: string) {
+  return getJson<Incident>(`/incidents/${encodeURIComponent(incidentId)}`);
+}
+
+export async function askTriage(title: string, description: string) {
+  return postJson<Incident>("/incidents", { title, description, diagnose: true });
+}
+
+export async function diagnoseIncident(incidentId: string) {
+  return postJson<Incident>(`/incidents/${encodeURIComponent(incidentId)}/diagnose`, {});
+}
+
+export async function resolveIncident(incidentId: string, category: string, cause: string) {
+  return postJson<Incident>(`/incidents/${encodeURIComponent(incidentId)}/resolve`, { category, cause });
+}
+
+export async function reviewTriageCase(caseId: string, approve: boolean) {
+  return postJson<TriageCase>(`/triage/cases/${encodeURIComponent(caseId)}/${approve ? "approve" : "reject"}`, {});
+}
