@@ -1,0 +1,306 @@
+"""Open incidents for the platform's own failures and queue their diagnosis.
+
+Triggers, each read from what the platform already records:
+
+* a failed worker task (``task_failed``);
+* a live-safety error (``safety_error``), with a broker/local position mismatch
+  as ``reconciliation_mismatch`` and unknown agent orders as
+  ``unknown_agent_order``;
+* a broker rejection: a broker order rejected or failed, a proposal whose broker
+  review was declined, or a submit that failed (``broker_rejection``);
+* an operator's request from the dashboard (``on_demand``).
+
+Repeats of the same problem share an incident while it is open: a failing task
+kind with the same error, or the same safety issue code. Each new incident
+queues a ``triage.diagnose`` task unless ``TRADING_PLATFORM_TRIAGE_AUTO`` is off.
+Nothing here changes an order, a task or a setting.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from typing import Any
+
+from ..models import (
+    CAUSE_CATEGORIES,
+    Agent,
+    AgentRole,
+    AgentTask,
+    BrokerOrderStatus,
+    Incident,
+    IncidentStatus,
+    LiveSafetyReport,
+    ProposalStatus,
+    SafetySeverity,
+    utc_now,
+)
+from ..store import Repository
+
+TRIAGE_AGENT_NAME = "triage"
+TRIAGE_TASK_PREFIX = "triage."
+SAFETY_KINDS = {
+    "position_mismatch": "reconciliation_mismatch",
+    "unknown_agent_orders": "unknown_agent_order",
+}
+SCAN_LIMIT = 200
+_VOLATILE = re.compile(r"\b[a-z_]+_[0-9a-f]{8,}\b|\b\d+(?:\.\d+)?\b")
+
+
+def auto_diagnose_enabled() -> bool:
+    raw = os.getenv("TRADING_PLATFORM_TRIAGE_AUTO", "true").strip().lower()
+    return raw not in {"0", "false", "no", "off"}
+
+
+def error_signature(error: str | None) -> str:
+    """The first line of an error with ids and numbers masked, so repeats match."""
+    first = (
+        (error or "").strip().splitlines()[0]
+        if (error or "").strip()
+        else "no error text"
+    )
+    return _VOLATILE.sub("#", first)[:160]
+
+
+class IncidentService:
+    def __init__(self, store: Repository, auto_diagnose: bool | None = None):
+        self.store = store
+        self.auto_diagnose = (
+            auto_diagnose_enabled() if auto_diagnose is None else auto_diagnose
+        )
+
+    # -- opening -------------------------------------------------------------------
+
+    def open(
+        self,
+        kind: str,
+        fingerprint: str,
+        title: str,
+        details: dict[str, Any] | None = None,
+        source: str | None = None,
+    ) -> tuple[Incident, bool]:
+        """The open incident for ``fingerprint`` (seen again), or a new one. Returns (incident, created)."""
+        now = utc_now()
+        for incident in self.store.list_incidents(limit=10_000):
+            if (
+                incident.fingerprint == fingerprint
+                and incident.status != IncidentStatus.RESOLVED
+            ):
+                if source and source not in incident.sources:
+                    incident.sources.append(source)
+                    incident.occurrences += 1
+                incident.last_seen_at = now
+                incident.updated_at = now
+                self.store.save_incident(incident)
+                return incident, False
+        incident = self.store.save_incident(
+            Incident(
+                kind=kind,
+                fingerprint=fingerprint,
+                title=title,
+                details=details or {},
+                sources=[source] if source else [],
+            )
+        )
+        self.store.audit(
+            "incident_opened",
+            incident_id=incident.id,
+            kind=kind,
+            title=title,
+            source=source,
+        )
+        if self.auto_diagnose:
+            self.queue_diagnosis(incident.id)
+        return incident, True
+
+    def on_demand(
+        self, title: str, description: str = "", context: dict[str, Any] | None = None
+    ) -> Incident:
+        """An operator's question about something that looks wrong; always a new incident."""
+        title = title.strip()
+        if not title:
+            raise ValueError("title is required")
+        incident = self.store.save_incident(
+            Incident(
+                kind="on_demand",
+                fingerprint=f"on_demand:{utc_now().isoformat()}",
+                title=title,
+                details={"description": description, **(context or {})},
+            )
+        )
+        self.store.audit(
+            "incident_opened", incident_id=incident.id, kind="on_demand", title=title
+        )
+        return incident
+
+    def queue_diagnosis(self, incident_id: str) -> AgentTask:
+        agent = self.triage_agent()
+        task = self.store.add_task(
+            AgentTask(
+                agent_id=agent.id,
+                kind="triage.diagnose",
+                payload={"incident_id": incident_id},
+            )
+        )
+        self.store.audit(
+            "agent_task_created", task_id=task.id, agent_id=agent.id, kind=task.kind
+        )
+        return task
+
+    def triage_agent(self) -> Agent:
+        for agent in self.store.list_agents():
+            if agent.name == TRIAGE_AGENT_NAME:
+                return agent
+        agent = self.store.add_agent(
+            Agent(name=TRIAGE_AGENT_NAME, role=AgentRole.MONITORING)
+        )
+        self.store.audit("agent_registered", agent_id=agent.id, role=agent.role)
+        return agent
+
+    # -- scanning ------------------------------------------------------------------
+
+    def known_sources(self) -> set[str]:
+        return {
+            s
+            for incident in self.store.list_incidents(limit=100_000)
+            for s in incident.sources
+        }
+
+    def scan(self) -> list[Incident]:
+        """Open incidents for failed tasks and broker rejections not yet seen. Returns new ones."""
+        seen = self.known_sources()
+        created: list[Incident] = []
+
+        def add(
+            kind: str,
+            fingerprint: str,
+            title: str,
+            details: dict[str, Any],
+            source: str,
+        ) -> None:
+            if source in seen:
+                return
+            seen.add(source)
+            incident, new = self.open(kind, fingerprint, title, details, source)
+            if new:
+                created.append(incident)
+
+        failed = self.store.list_tasks(status="failed", limit=100_000)[-SCAN_LIMIT:]
+        for task in failed:
+            if task.kind.startswith(TRIAGE_TASK_PREFIX):
+                continue  # a failed diagnosis must not open an incident of its own
+            signature = error_signature(task.error)
+            first_line = ((task.error or "").strip() or "no error text").splitlines()[
+                0
+            ][:160]
+            add(
+                "task_failed",
+                f"task_failed:{task.kind}:{signature}",
+                f"{task.kind} failed: {first_line}",
+                {
+                    "task_kind": task.kind,
+                    "task_id": task.id,
+                    "error": task.error,
+                    "payload": task.payload,
+                },
+                f"task:{task.id}",
+            )
+
+        for order in self.store.list_broker_orders(limit=SCAN_LIMIT):
+            if order.status in {BrokerOrderStatus.REJECTED, BrokerOrderStatus.FAILED}:
+                add(
+                    "broker_rejection",
+                    f"broker_rejection:order:{order.symbol}:{order.status.value}",
+                    f"Broker {order.status.value} the {order.side.value} order for {order.symbol}",
+                    {
+                        "broker_order_id": order.broker_order_id,
+                        "proposal_id": order.proposal_id,
+                        "symbol": order.symbol,
+                        "status": order.status.value,
+                    },
+                    f"broker_order:{order.broker_order_id}",
+                )
+
+        for proposal in self.store.list_proposals(limit=SCAN_LIMIT):
+            review = proposal.broker_review
+            if review is not None and not review.approved:
+                add(
+                    "broker_rejection",
+                    f"broker_rejection:review:{proposal.symbol}",
+                    f"Broker review declined the {proposal.side.value} order for {proposal.symbol}",
+                    {
+                        "proposal_id": proposal.id,
+                        "symbol": proposal.symbol,
+                        "warnings": review.warnings,
+                    },
+                    f"proposal_review:{proposal.id}",
+                )
+            elif proposal.status == ProposalStatus.FAILED:
+                add(
+                    "broker_rejection",
+                    f"broker_rejection:submit:{proposal.symbol}",
+                    f"Submitting the {proposal.side.value} order for {proposal.symbol} failed",
+                    {"proposal_id": proposal.id, "symbol": proposal.symbol},
+                    f"proposal_failed:{proposal.id}",
+                )
+        if created:
+            self.store.audit("incidents_scanned", opened=[i.id for i in created])
+        return created
+
+    def record_safety(self, report: LiveSafetyReport) -> list[Incident]:
+        """Open (or refresh) an incident per error-severity safety issue. Returns new ones."""
+        created = []
+        for issue in report.issues:
+            if issue.severity != SafetySeverity.ERROR:
+                continue
+            kind = SAFETY_KINDS.get(issue.code, "safety_error")
+            incident, new = self.open(
+                kind,
+                f"{kind}:{issue.code}",
+                f"Live safety: {issue.message}",
+                {
+                    "code": issue.code,
+                    "message": issue.message,
+                    "issue_details": issue.details,
+                },
+            )
+            if new:
+                created.append(incident)
+        return created
+
+    # -- resolving -----------------------------------------------------------------
+
+    def resolve(
+        self,
+        incident_id: str,
+        category: str,
+        cause: str = "",
+        resolved_by: str | None = None,
+    ) -> Incident:
+        """Close an incident with the cause the operator confirmed."""
+        if category not in CAUSE_CATEGORIES:
+            raise ValueError(f"category must be one of {', '.join(CAUSE_CATEGORIES)}")
+        incident = self.store.get_incident(incident_id)
+        if incident is None:
+            raise ValueError("incident not found")
+        now = utc_now()
+        incident = incident.model_copy(
+            update={
+                "status": IncidentStatus.RESOLVED,
+                "confirmed_category": category,
+                "confirmed_cause": cause.strip(),
+                "resolved_by": resolved_by,
+                "updated_at": now,
+            }
+        )
+        self.store.save_incident(incident)
+        self.store.audit(
+            "incident_resolved",
+            incident_id=incident.id,
+            category=category,
+            resolved_by=resolved_by,
+        )
+        from .evals import case_from_incident
+
+        case_from_incident(self.store, incident)
+        return incident
