@@ -25,6 +25,7 @@ from .research.service import ResearchService
 from .daily_review import DailyReviewService
 from .execution_policy import ExecutionPolicy, ExecutionPolicyConfig
 from .live_safety import LiveSafetyConfig, LiveSafetyService
+from .triage.incidents import IncidentService
 from .market_data import DataQualityChecker, FeatureEngine, PriceBar
 from .models import (
     is_eval_run,
@@ -426,7 +427,10 @@ async def broker_realized_results(
 async def live_safety_check(request: LiveSafetyRequest | None = None):
     config = LiveSafetyConfig(**(request.model_dump() if request else {}))
     service = LiveSafetyService(repository, order_workflow.broker, config)
-    return await service.check()
+    report = await service.check()
+    # Errors open (or refresh) triage incidents; repeats while open share one.
+    IncidentService(repository).record_safety(report)
+    return report
 
 
 @app.post("/orders/proposals")
@@ -966,12 +970,12 @@ async def run_eval(request: EvalRequest):
 
 
 @app.get("/research/evals")
-async def list_evals(limit: int = 50):
-    """Eval runs without their per-case rows; fetch one eval for those."""
+async def list_evals(limit: int = 50, suite: str = "research"):
+    """Eval runs of a suite (research or triage) without their per-case rows."""
+    runs = [r for r in repository.list_eval_runs(limit=10_000) if r.suite == suite]
     return {
         "evals": [
-            run.model_dump(mode="json", exclude={"cases"})
-            for run in repository.list_eval_runs(limit=limit)
+            run.model_dump(mode="json", exclude={"cases"}) for run in runs[:limit]
         ]
     }
 
@@ -1003,6 +1007,144 @@ async def parameter_change_eval(change_id: str):
     if not change:
         raise HTTPException(status_code=404, detail="parameter change not found")
     return approval_view(repository, change)
+
+
+def _triage_agent():
+    from .triage.agent import TriageAgent
+
+    async def _report():
+        return await LiveSafetyService(repository, order_workflow.broker).check()
+
+    return TriageAgent(
+        repository,
+        lambda: research_service.llms.deep,
+        max_run_seconds=research_service.settings.max_run_seconds,
+        daily_token_budget=research_service.settings.daily_token_budget,
+        safety_report=lambda: asyncio.run(_report()),
+    )
+
+
+class IncidentRequest(BaseModel):
+    title: str
+    description: str = ""
+    diagnose: bool = True
+
+
+class IncidentResolveRequest(BaseModel):
+    category: str
+    cause: str = ""
+    resolved_by: str | None = None
+
+
+@app.get("/incidents")
+async def list_incidents(status: str | None = None, limit: int = 50):
+    """Incidents without their evidence text; fetch one for the full diagnosis."""
+    return {
+        "incidents": [
+            i.model_dump(mode="json", exclude={"evidence"})
+            for i in repository.list_incidents(status=status, limit=limit)
+        ]
+    }
+
+
+@app.post("/incidents")
+async def open_incident(request: IncidentRequest):
+    """Ask the triage agent about something that looks wrong; diagnoses it now by default."""
+    try:
+        incident = IncidentService(repository).on_demand(
+            request.title, request.description
+        )
+    except ValueError as exc:
+        raise bad_request(exc) from exc
+    if request.diagnose:
+        incident = await asyncio.to_thread(_triage_agent().diagnose, incident.id)
+    return incident
+
+
+@app.post("/incidents/scan")
+async def scan_incidents():
+    opened = IncidentService(repository).scan()
+    return {"opened": [i.id for i in opened]}
+
+
+@app.get("/incidents/{incident_id}")
+async def get_incident(incident_id: str):
+    incident = repository.get_incident(incident_id)
+    if not incident:
+        raise HTTPException(status_code=404, detail="incident not found")
+    return incident
+
+
+@app.post("/incidents/{incident_id}/diagnose")
+async def diagnose_incident(incident_id: str):
+    try:
+        return await asyncio.to_thread(_triage_agent().diagnose, incident_id)
+    except ValueError as exc:
+        raise bad_request(exc) from exc
+
+
+@app.post("/incidents/{incident_id}/resolve")
+async def resolve_incident(incident_id: str, request: IncidentResolveRequest):
+    try:
+        return IncidentService(repository).resolve(
+            incident_id, request.category, request.cause, request.resolved_by
+        )
+    except ValueError as exc:
+        raise bad_request(exc) from exc
+
+
+@app.get("/triage/cases")
+async def list_triage_cases(status: str | None = None, limit: int = 500):
+    return {
+        "cases": [
+            c.model_dump(mode="json", exclude={"evidence"})
+            for c in repository.list_triage_cases(status=status, limit=limit)
+        ]
+    }
+
+
+@app.post("/triage/cases/{case_id}/approve")
+async def approve_triage_case(case_id: str, request: GoldenReviewRequest | None = None):
+    return _review_triage(case_id, True, request)
+
+
+@app.post("/triage/cases/{case_id}/reject")
+async def reject_triage_case(case_id: str, request: GoldenReviewRequest | None = None):
+    return _review_triage(case_id, False, request)
+
+
+def _review_triage(case_id: str, approve: bool, request: GoldenReviewRequest | None):
+    from .triage.evals import review_triage_case
+
+    request = request or GoldenReviewRequest()
+    try:
+        case = review_triage_case(
+            repository,
+            case_id,
+            approve,
+            reviewed_by=request.reviewed_by,
+            note=request.note,
+        )
+    except ValueError as exc:
+        raise bad_request(exc) from exc
+    return case.model_dump(mode="json", exclude={"evidence"})
+
+
+class TriageEvalRequest(BaseModel):
+    label: str = ""
+
+
+@app.post("/triage/evals")
+async def run_triage_eval_route(request: TriageEvalRequest | None = None):
+    """Replay the approved triage cases now; prefer the triage.eval worker task."""
+    from .triage.evals import run_triage_eval
+
+    try:
+        return await asyncio.to_thread(
+            run_triage_eval, _triage_agent(), request.label if request else ""
+        )
+    except ValueError as exc:
+        raise bad_request(exc) from exc
 
 
 @app.get("/market-data/bars/{symbol}")
