@@ -22,7 +22,7 @@ from .market_tools import MarketDataToolkit
 from .memory import DecisionMemory, Reflector
 from .portfolio_context import render_portfolio_context
 from .rating import run_rating
-from .research_tools import DataSources, build_fundamentals_tools, build_news_tools
+from .research_tools import DataSources, SentimentFeeds, build_fundamentals_tools, build_news_tools
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +64,7 @@ class ResearchService:
             "market": self.market_tools.as_tools(),
             "news": build_news_tools(self.research_vendor, self.data_sources),
             "fundamentals": build_fundamentals_tools(self.research_vendor, self.data_sources),
+            "social": SentimentFeeds(self.data_sources),
         }
 
     def analyze(self, symbol: str, trade_date: str | None = None, analysts: list[str] | None = None,

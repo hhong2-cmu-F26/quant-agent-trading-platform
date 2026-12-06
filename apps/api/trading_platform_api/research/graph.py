@@ -1,7 +1,6 @@
 # Adapted from TradingAgents tradingagents/graph/{setup,conditional_logic,propagation,
 # analyst_execution}.py (Apache-2.0, upstream 8b22d43). Modified for
-# quant-agent-trading-platform: tools come from platform toolkits, no sentiment
-# analyst, and no memory or report files here (the caller persists the run).
+# quant-agent-trading-platform: tools and feeds come from platform toolkits, and no memory or report files here (the caller persists the run).
 # See third_party/README.md.
 """The multi-agent research graph: analysts -> bull/bear debate -> research
 manager -> trader -> risk debate -> portfolio manager."""
@@ -27,6 +26,7 @@ from .agents.neutral_debator import create_neutral_debator
 from .agents.news_analyst import create_news_analyst
 from .agents.portfolio_manager import create_portfolio_manager
 from .agents.research_manager import create_research_manager
+from .agents.sentiment_analyst import create_sentiment_analyst
 from .agents.trader import create_trader
 from .agents.turn import WRAP_UP
 from .llm import LLMPair
@@ -43,7 +43,10 @@ ANALYSTS = {
     "news": ("News Analyst", "news_report", create_news_analyst),
     "fundamentals": ("Fundamentals Analyst", "fundamentals_report", create_fundamentals_analyst),
 }
-DEFAULT_ANALYSTS = ("market", "news", "fundamentals")
+# The sentiment analyst ("social", upstream's key) fetches its sources before
+# calling the model, so it is a single node fed a SentimentFeeds, not a tool loop.
+SENTIMENT_KEY = "social"
+DEFAULT_ANALYSTS = ("market", "social", "news", "fundamentals")
 
 
 @dataclass(frozen=True)
@@ -122,6 +125,13 @@ def build_research_graph(llms: LLMPair, tools: dict[str, tuple], config: Researc
 
     analyst_nodes = []
     for key in config.analysts:
+        if key in (SENTIMENT_KEY, "sentiment"):
+            feeds = tools.get(SENTIMENT_KEY)
+            if feeds is None:
+                raise ValueError("the sentiment analyst needs tools['social'] (a SentimentFeeds)")
+            workflow.add_node("Sentiment Analyst", create_sentiment_analyst(llms.quick, feeds))
+            analyst_nodes.append("Sentiment Analyst")
+            continue
         if key not in ANALYSTS:
             raise ValueError(f"unknown analyst key: {key}")
         node_name, report_key, factory = ANALYSTS[key]

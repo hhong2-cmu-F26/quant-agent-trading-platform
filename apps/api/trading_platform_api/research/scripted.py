@@ -41,7 +41,7 @@ def _default_responder(messages: list[BaseMessage], tools: list[str]) -> str:
 
 
 def _default_structured(schema: type[BaseModel], prompt: str) -> BaseModel | dict | None:
-    from .schemas import PortfolioDecision, ResearchPlan, TraderProposal
+    from .schemas import PortfolioDecision, ResearchPlan, SentimentReport, TraderProposal
 
     placeholder = "Scripted model: no live analysis was performed."
     if schema is PortfolioDecision:
@@ -50,6 +50,8 @@ def _default_structured(schema: type[BaseModel], prompt: str) -> BaseModel | dic
         return {"recommendation": "Hold", "rationale": placeholder, "strategic_actions": "None."}
     if schema is TraderProposal:
         return {"action": "Hold", "reasoning": placeholder}
+    if schema is SentimentReport:
+        return {"overall_band": "Neutral", "overall_score": 5, "confidence": "low", "narrative": placeholder}
     return None
 
 

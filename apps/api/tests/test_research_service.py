@@ -43,7 +43,8 @@ def test_analyze_persists_completed_run_without_creating_orders(store_kind, tmp_
     assert saved.status == "completed" and saved.symbol == "AAPL" and saved.rating == "Overweight"
     assert saved.portfolio_decision["rating"] == "Overweight"
     assert saved.trader_proposal["entry_price"] == 101.5
-    assert set(saved.reports) == {"market_report", "news_report", "fundamentals_report"}
+    assert set(saved.reports) == {"market_report", "sentiment_report", "news_report", "fundamentals_report"}
+    assert "Mildly Bullish" in saved.reports["sentiment_report"]
     assert "Apple Inc." in saved.instrument_context
     assert "Bull Analyst" in saved.investment_debate
     assert store.list_proposals() == []

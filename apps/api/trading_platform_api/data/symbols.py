@@ -36,3 +36,21 @@ def safe_ticker_component(symbol: str) -> str:
     if not _SAFE.match(symbol or "") or ".." in symbol:
         raise ValueError(f"unsafe ticker symbol: {symbol!r}")
     return symbol
+
+
+# Ported from upstream symbols.crypto_base for the social vendors: a crypto pair
+# (BTC-USD) is searched on Reddit/StockTwits by its base (BTC).
+_CRYPTO_BASES = frozenset({"BTC", "ETH", "SOL", "XRP", "ADA", "DOGE", "LTC", "BCH", "DOT", "AVAX", "LINK"})
+_CRYPTO_QUOTES = ("USDT", "USDC", "USD")
+
+
+def crypto_base(raw: str) -> str | None:
+    """The crypto base (e.g. ``BTC``) for a USD/USDT/USDC-quoted crypto symbol, else None."""
+    if not isinstance(raw, str):
+        return None
+    compact = raw.strip().upper().rstrip("+").replace("-", "")
+    for quote in _CRYPTO_QUOTES:
+        if compact.endswith(quote):
+            base = compact[: -len(quote)]
+            return base if base in _CRYPTO_BASES else None
+    return None

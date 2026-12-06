@@ -87,3 +87,21 @@ def test_news_prompt_names_only_offered_tools():
     node({"trade_date": "2025-01-02", "company_of_interest": "AAPL", "messages": [HumanMessage("AAPL")]})
     prompt = llms.quick.calls[-1]["prompt"]
     assert "get_global_news(curr_date" in prompt and "get_macro_indicators" not in prompt
+
+
+def test_sentiment_feeds_mark_switched_off_or_failing_sources():
+    from trading_platform_api.research.research_tools import SentimentFeeds
+
+    class Yahoo:
+        def news(self, t, s, e):
+            return f"news {t}"
+
+    class BrokenReddit:
+        @staticmethod
+        def fetch_reddit_posts(*a, **k):
+            raise RuntimeError("feed moved")
+
+    news, stocktwits, reddit = SentimentFeeds(DataSources(yahoo=Yahoo(), reddit=BrokenReddit())).collect(
+        "AAPL", "2025-01-01", "2025-01-08")
+    assert news == "news AAPL"
+    assert "switched off" in stocktwits and "feed moved" in reddit

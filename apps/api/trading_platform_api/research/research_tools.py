@@ -39,6 +39,9 @@ class DataSources:
     fred: Any | None = None
     polymarket: Any | None = None
     alpha_vantage: Any | None = None
+    stocktwits: Any | None = None
+    reddit: Any | None = None
+    screen_factory: Callable[[str], Any] | None = None
 
     @classmethod
     def from_env(cls, yahoo: YahooResearchVendor | None = None) -> "DataSources":
@@ -56,6 +59,18 @@ class DataSources:
             from ..data.vendors import alpha_vantage
 
             sources.alpha_vantage = alpha_vantage
+        if "stocktwits" not in disabled:
+            from ..data.vendors import stocktwits
+
+            sources.stocktwits = stocktwits
+        if "reddit" not in disabled:
+            from ..data.vendors import reddit
+
+            sources.reddit = reddit
+        if os.getenv("TYPESAFE_API_KEY"):
+            from .post_screen import jev_screen
+
+            sources.screen_factory = jev_screen
         if "polymarket" not in disabled:
             from ..data.vendors import polymarket
 
@@ -205,3 +220,40 @@ def build_fundamentals_tools(vendor: YahooResearchVendor, sources: DataSources |
         _statement_tool("income_statement", "Retrieve income statement data for the company under analysis."),
         get_insider_transactions,
     )
+
+
+@dataclass
+class SentimentFeeds:
+    """The three blocks the sentiment analyst reads: news, StockTwits and Reddit.
+
+    Each source is trimmed to the analysis window; a source that is off or failing
+    becomes an explicit placeholder, never an empty block.
+    """
+
+    sources: DataSources
+
+    def news(self, ticker: str, start: str, end: str) -> str:
+        return guarded("get_news", lambda: self.sources.call(
+            "news", lambda: self.sources.yahoo.news(ticker, start, end),
+            lambda: self.sources.alpha_vantage.get_news(ticker, start, end), self.sources.news_order("news", end)))
+
+    def collect(self, ticker: str, start: str, end: str) -> tuple[str, str, str]:
+        screen = self.sources.screen_factory(ticker) if self.sources.screen_factory else None
+        if self.sources.stocktwits is None:
+            stocktwits = "<unavailable: StockTwits is switched off for this run>"
+        else:
+            stocktwits = _safe("StockTwits", lambda: self.sources.stocktwits.fetch_stocktwits_messages(
+                ticker, limit=30, start_date=start, end_date=end, screen=screen))
+        if self.sources.reddit is None:
+            reddit = "<unavailable: Reddit is switched off for this run>"
+        else:
+            reddit = _safe("Reddit", lambda: self.sources.reddit.fetch_reddit_posts(
+                ticker, start_date=start, end_date=end, screen=screen))
+        return self.news(ticker, start, end), stocktwits, reddit
+
+
+def _safe(name: str, call: Callable[[], str]) -> str:
+    try:
+        return call()
+    except Exception as exc:  # noqa: BLE001 - the vendors degrade to text; anything else must not end the run
+        return f"<unavailable: {name} could not be read ({type(exc).__name__}: {exc})>"
