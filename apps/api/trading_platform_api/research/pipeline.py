@@ -48,6 +48,9 @@ class PipelineService:
         self.portfolio_sync = PortfolioSyncService(self.store, workflow.broker)
         self.order_sync = BrokerOrderSyncService(self.store, workflow.broker)
         self.safety = LiveSafetyService(self.store, workflow.broker)
+        from ..broker_oversight import BrokerOversightService, OversightConfig
+
+        self.oversight = BrokerOversightService(self.store, workflow.broker, OversightConfig.from_env())
 
     def run_cycle(self, watchlist: list[str], agent_id: str, trade_date: str | None = None,
                   analysts: list[str] | None = None) -> dict[str, Any]:
@@ -63,6 +66,8 @@ class PipelineService:
         summary["steps"]["portfolio_sync"] = self._step(
             lambda: {"position_count": asyncio.run(self.portfolio_sync.sync())["position_count"]})
         summary["steps"]["ingest"] = self._step(lambda: self._ingest(symbols, trade_date))
+        # An order the customer has not approved in time should not execute at a stale price.
+        summary["steps"]["stale_approvals"] = self._step(lambda: asyncio.run(self.oversight.decline_stale()))
 
         safety = asyncio.run(self.safety.check())
         summary["steps"]["live_safety"] = {"passed": safety.passed, "issues": [i.code for i in safety.issues]}
@@ -76,7 +81,8 @@ class PipelineService:
             summary["results"].append(self._symbol(symbol, agent_id, trade_date, analysts))
 
         summary["steps"]["reconcile"] = self._step(
-            lambda: {"reconciled": asyncio.run(self.order_sync.sync_submitted())["reconciled"]})
+            lambda: {k: v for k, v in asyncio.run(self.order_sync.sync_submitted()).items()
+                     if k in {"reconciled", "exits", "exit_updates"}})
         summary["aborted"] = None
         self.store.audit("pipeline_cycle_completed", trade_date=trade_date,
                          ratings={r["symbol"]: r.get("rating") for r in summary["results"]},
