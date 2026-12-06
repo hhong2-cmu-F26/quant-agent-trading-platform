@@ -285,10 +285,19 @@ async function getJson<T>(path: string): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+// Changes need the API token when TRADING_PLATFORM_API_TOKEN is set on the server.
+// The operator stores it in this browser (localStorage "tradingPlatformApiToken")
+// rather than baking it into the bundle; NEXT_PUBLIC_API_TOKEN is a local-dev fallback.
+function apiToken(): string | undefined {
+  const stored = typeof window === "undefined" ? null : window.localStorage.getItem("tradingPlatformApiToken");
+  return stored || process.env.NEXT_PUBLIC_API_TOKEN || undefined;
+}
+
 async function postJson<T>(path: string, body: unknown): Promise<T> {
+  const token = apiToken();
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify(body)
   });
   if (!response.ok) {

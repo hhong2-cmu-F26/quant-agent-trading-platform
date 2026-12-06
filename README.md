@@ -88,6 +88,18 @@ Allowed browser origins default to `http://localhost:3000` and `http://127.0.0.1
 set TRADING_PLATFORM_CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
 ```
 
+State-changing requests (anything but GET/HEAD/OPTIONS) need a bearer token once
+one is set; with a live broker configured and no token, the API refuses them:
+
+```bash
+set TRADING_PLATFORM_API_TOKEN=a_long_random_string
+```
+
+The dashboard sends the token stored in the browser under
+`localStorage.tradingPlatformApiToken` (or `NEXT_PUBLIC_API_TOKEN` in local
+development). Reads stay open, so bind the API to localhost or put it behind a
+proxy that authenticates if positions and orders are sensitive.
+
 The broker adapter defaults to the local mock gateway. To route API and worker broker calls through Robinhood MCP:
 
 ```bash
