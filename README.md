@@ -118,6 +118,18 @@ cd apps/api
 python -m trading_platform_api.worker_service
 ```
 
+To also queue the trading day's jobs (a pre-open `pipeline.run_cycle` for the
+watchlist at 09:00 New York time, then `research.settle_decisions` and
+`daily_review.generate` at 16:30, weekdays):
+
+```bash
+set TRADING_PLATFORM_WATCHLIST=AAPL,MSFT
+python -m trading_platform_api.worker_service --schedule
+```
+
+A cycle never submits orders; policy-approved proposals stop at
+`approved_for_execution`.
+
 For a one-shot batch useful in local checks:
 
 ```bash
@@ -137,6 +149,10 @@ daily_review.generate
 parameters.propose_change
 parameters.approve_change
 market_data.ingest_bars
+research.analyze
+research.propose
+research.settle_decisions
+pipeline.run_cycle
 market_data.quote_snapshot
 market_data.tradability_check
 market_data.quality_check
