@@ -87,6 +87,10 @@ def test_research_run_uses_the_approved_analysts_and_models():
     service.analyze("AAPL", trade_date="2025-01-06")
     assert len(built) == 2  # unchanged settings reuse the clients
 
+    approve(store, {"analysts": ["market"]})  # no model named: back to the configured models
+    fourth = service.analyze("AAPL", trade_date="2025-01-07")
+    assert fourth.quick_model == first.quick_model and len(built) == 3
+
 
 def test_bridge_sizes_with_the_approved_target_notional():
     store, _, run, _, service = bridge_setup()

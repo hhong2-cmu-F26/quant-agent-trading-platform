@@ -99,7 +99,3 @@ def apply_bridge(config: BridgeConfig, params: dict[str, Any]) -> BridgeConfig:
     changes = {key: params[key] for key in BRIDGE_KEYS if key in params}
     return replace(config, **changes) if changes else config
 
-
-def apply_models(settings: Any, params: dict[str, Any]) -> Any:
-    changes = {key: params[key] for key in MODEL_KEYS if key in params}
-    return replace(settings, **changes) if changes else settings

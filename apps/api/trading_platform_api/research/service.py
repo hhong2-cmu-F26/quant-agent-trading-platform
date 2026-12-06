@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import time
+from dataclasses import replace
 from pathlib import Path
 from collections.abc import Callable
 from datetime import datetime
@@ -21,7 +22,7 @@ from .checkpointer import checkpoint_step, clear_checkpoint, get_checkpointer, r
 from .checkpointer import thread_id as checkpoint_thread_id
 from .budget import BudgetExceeded, RunGuard, tokens_spent_today
 from .context import build_instrument_context, resolve_instrument_identity
-from .parameters import active_research_parameters, apply_graph, apply_models
+from .parameters import MODEL_KEYS, active_research_parameters, apply_graph
 from .graph import DEFAULT_ANALYSTS, ResearchGraphConfig, build_research_graph, initial_state
 from .llm import LLMPair, LLMSettings
 from .market_tools import MarketDataToolkit
@@ -55,7 +56,7 @@ class ResearchService:
     ):
         self.store = store
         self.settings = settings or LLMSettings.from_env()
-        self._base_settings = self.settings
+        self._models_before_governance: dict[str, str] | None = None
         self._llm_factory = llm_factory or (lambda: LLMPair.from_settings(self.settings))
         self._llms: LLMPair | None = None
         self.market_tools = MarketDataToolkit(store, ingestion or BarIngestionService(store))
@@ -159,10 +160,18 @@ class ResearchService:
         return run
 
     def _use_models(self, params: dict[str, Any]) -> None:
-        """Switch to the approved models; the chat clients are rebuilt only when they change."""
-        settings = apply_models(self._base_settings, params)
-        if settings != self.settings:
-            self.settings = settings
+        """Switch to the approved models; the chat clients are rebuilt only when they change.
+
+        Only the model names are governed. The models the settings had before a governed
+        change are restored once no approved snapshot names a model.
+        """
+        governed = {key: params[key] for key in MODEL_KEYS if key in params}
+        current = {key: getattr(self.settings, key) for key in MODEL_KEYS}
+        base = self._models_before_governance or current
+        wanted = {**base, **governed}
+        self._models_before_governance = base if governed else None
+        if wanted != current:
+            self.settings = replace(self.settings, **wanted)
             self._llms = None
 
     def _run_guard(self) -> RunGuard:
