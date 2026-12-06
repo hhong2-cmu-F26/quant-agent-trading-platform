@@ -1,12 +1,13 @@
 # Status: what's built and what's missing
 
-As of branch `phase/j-hardening` (2026-12-06), on top of PRs #1–#13. The plan this tracks is
+As of `main` at `4bdd118` (2026-12-06), after PRs #1–#14. The plan this tracks is
 [tradingagents-improvement-plan.md](tradingagents-improvement-plan.md); the older
 build plans are [execution-plan.md](execution-plan.md) and
 [step-by-step-implementation-plan.md](step-by-step-implementation-plan.md).
 
-595 API tests pass offline (one Bedrock test is skipped without `langchain_aws`).
-The web dashboard type-checks and builds. Ruff and Pylint pass the CI checks.
+CI runs on every PR. On PR #14 all six jobs passed: format, lint, pylint,
+595 offline API tests (one Bedrock test is skipped without `langchain_aws`),
+the dashboard type-check and build, and the compose check.
 
 ## Built
 
@@ -27,7 +28,7 @@ The web dashboard type-checks and builds. Ruff and Pylint pass the CI checks.
 | I. Robinhood features | Exit orders held at Robinhood (take-profit + stop, one cancels the other); stale approvals declined; unknown agent orders block live safety; realized P&L by strategy on the scorecard; Robinhood bars, index values and research tools with point-in-time filtering; Broker tab | #11 |
 | Review fixes | Exits rechecked after partial fills, research replays reported without synthetic portfolio rankings, consistent price basis for ingested bars | #12 |
 | CI | GitHub Actions: ruff format and lint, Pylint errors, offline tests with a dashboard build, TypeScript checks | #13 |
-| J. Closing the gaps | Research settings under parameter approval; stored news and fundamentals read point-in-time; daily review with realized gain and LLM costs; NYSE holidays and `worker_service --tick` for an outside scheduler; refresh token in the OS keychain; Dockerfiles and compose; compose check in CI | this branch |
+| J. Closing the gaps | Research settings under parameter approval; stored news and fundamentals read point-in-time; daily review with realized gain and LLM costs; NYSE holidays and `worker_service --tick` for an outside scheduler; refresh token in the OS keychain; Dockerfiles and compose; compose check in CI | #14 |
 
 ## Missing
 
@@ -52,6 +53,10 @@ The web dashboard type-checks and builds. Ruff and Pylint pass the CI checks.
   installed in the project's environment, so no real keychain has been written.
 
 ### Known limits
+
+- **Duplicate key in the Live Safety table.** Two issues with the same code and
+  message share a React key, so the dashboard shows a "1 Issue" warning in
+  development. React may then drop or repeat one of those rows on re-render.
 
 - **Fundamentals history starts now.** Stored snapshots exist only from the day
   ingestion first runs; dates before that still get the live answer withheld.
