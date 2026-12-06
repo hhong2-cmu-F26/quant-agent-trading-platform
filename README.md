@@ -129,6 +129,14 @@ to print the sign-in URL instead of opening it. The settings
 `ROBINHOOD_MCP_OAUTH_TOKEN_URL`, `ROBINHOOD_MCP_CLIENT_ID` and
 `ROBINHOOD_MCP_REFRESH_TOKEN` still override the file.
 
+The adapter trades only in the one Robinhood account opened to agents
+(`agentic_allowed` in `get_accounts`); set `ROBINHOOD_MCP_ACCOUNT_NUMBER` to pin it.
+Any `order_checks` alert in Robinhood's review (such as not enough buying power)
+blocks the order. When Robinhood requires customer approval, `place_equity_order`
+sends the order to the Robinhood app to approve; the order sync shows it as pending
+until the approved order appears. Each placement carries the proposal id as
+`ref_id`, so a retried call cannot place twice.
+
 Before trusting the adapter with orders, check that the server offers every
 tool it calls (this lists tools and calls none):
 

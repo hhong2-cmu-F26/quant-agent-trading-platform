@@ -47,5 +47,6 @@ def build_broker_gateway_from_env(store=None) -> BrokerGateway:
                 scope=os.getenv("ROBINHOOD_MCP_OAUTH_SCOPE") or stored.get("scope"),
                 refresh_token_path=refresh_path, resource=stored.get("resource"))
         return RobinhoodMCPGateway(HTTPMCPTransport(endpoint, access_token=token, timeout_seconds=timeout,
-                                                    token_provider=provider))
+                                                    token_provider=provider),
+                                   account_number=os.getenv("ROBINHOOD_MCP_ACCOUNT_NUMBER") or None)
     raise ValueError(f"unsupported broker gateway mode: {mode}")
