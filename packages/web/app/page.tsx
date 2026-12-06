@@ -21,7 +21,7 @@ import {
   WalletCards,
   XCircle
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CAUSE_CATEGORIES,
   askTriage,
@@ -1020,14 +1020,22 @@ function Triage({ data, onError }: { data: DashboardData; onError: (message: str
   const [question, setQuestion] = useState("");
   const [category, setCategory] = useState<string>(CAUSE_CATEGORIES[0]);
   const [cause, setCause] = useState("");
+  // The 30-second poll runs the first render's load(); the ref lets it reload
+  // the incident selected now rather than jumping back to the first one.
+  const selectedId = useRef<string | null>(null);
   const agent = data.agents[0];
+
+  function select(incident: Incident | null) {
+    selectedId.current = incident?.id ?? null;
+    setSelected(incident);
+  }
 
   async function load(keepId?: string) {
     try {
       const next = await loadTriageData();
       setTriage(next);
-      const id = keepId ?? selected?.id ?? next.incidents[0]?.id;
-      setSelected(id ? await loadIncident(id) : null);
+      const id = keepId ?? selectedId.current ?? next.incidents[0]?.id;
+      select(id ? await loadIncident(id) : null);
     } catch (exc) {
       onError(exc instanceof Error ? exc.message : "Unable to load incidents");
     }
@@ -1075,7 +1083,7 @@ function Triage({ data, onError }: { data: DashboardData; onError: (message: str
             onClick={() => act("ask triage", async () => {
               const incident = await askTriage(question.trim(), "");
               setQuestion("");
-              setSelected(incident);
+              select(incident);
             })}>
             {busy === "ask triage" ? "Diagnosing..." : "Ask triage"}
           </button>
@@ -1093,7 +1101,7 @@ function Triage({ data, onError }: { data: DashboardData; onError: (message: str
           <tbody>
             {incidents.map((incident) => (
               <tr key={incident.id} className={incident.id === selected?.id ? "selected" : ""}
-                onClick={() => act("open incident", async () => setSelected(await loadIncident(incident.id)), incident.id)}>
+                onClick={() => act("open incident", async () => select(await loadIncident(incident.id)), incident.id)}>
                 <td>{incident.title}</td>
                 <td>{incident.kind.replaceAll("_", " ")}</td>
                 <td>{incident.occurrences}x, {time(incident.last_seen_at)}</td>

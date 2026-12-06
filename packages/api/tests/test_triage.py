@@ -403,3 +403,28 @@ def test_incident_routes(tmp_path, monkeypatch):
     )  # never diagnosed: nothing to replay
     assert client.post("/incidents", json={"title": " "}).status_code == 400
     assert client.get("/research/evals?suite=triage").json() == {"evals": []}
+
+
+def test_repeats_in_one_scan_share_an_incident_and_resolve_is_final():
+    store = InMemoryStore()
+    failed_task(store)
+    failed_task(store)
+    service = IncidentService(store, auto_diagnose=False)
+    [incident] = service.scan()
+    assert incident.occurrences == 2
+    service.resolve(incident.id, "configuration")
+    with pytest.raises(ValueError, match="already resolved"):
+        service.resolve(incident.id, "code_bug")
+
+
+def test_a_provider_error_is_kept_on_the_incident():
+    store = InMemoryStore()
+    failed_task(store)
+    [incident] = IncidentService(store, auto_diagnose=False).scan()
+
+    def broken():
+        raise RuntimeError("401 invalid api key")
+
+    diagnosed = TriageAgent(store, broken).diagnose(incident.id)
+    assert diagnosed.status == IncidentStatus.OPEN
+    assert diagnosed.diagnosis_error == "RuntimeError: 401 invalid api key"

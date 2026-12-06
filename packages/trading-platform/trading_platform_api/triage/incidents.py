@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 from typing import Any
 
 from ..models import (
@@ -44,6 +45,7 @@ SAFETY_KINDS = {
     "unknown_agent_orders": "unknown_agent_order",
 }
 SCAN_LIMIT = 200
+_AGENT_LOCK = threading.Lock()
 _VOLATILE = re.compile(r"\b[a-z_]+_[0-9a-f]{8,}\b|\b\d+(?:\.\d+)?\b")
 
 
@@ -68,6 +70,8 @@ class IncidentService:
         self.auto_diagnose = (
             auto_diagnose_enabled() if auto_diagnose is None else auto_diagnose
         )
+        # Unresolved incidents, listed once per scan instead of once per candidate.
+        self._unresolved: list[Incident] | None = None
 
     # -- opening -------------------------------------------------------------------
 
@@ -81,11 +85,13 @@ class IncidentService:
     ) -> tuple[Incident, bool]:
         """The open incident for ``fingerprint`` (seen again), or a new one. Returns (incident, created)."""
         now = utc_now()
-        for incident in self.store.list_incidents(limit=10_000):
-            if (
-                incident.fingerprint == fingerprint
-                and incident.status != IncidentStatus.RESOLVED
-            ):
+        unresolved = (
+            self._unresolved
+            if self._unresolved is not None
+            else self._list_unresolved()
+        )
+        for incident in unresolved:
+            if incident.fingerprint == fingerprint:
                 if source and source not in incident.sources:
                     incident.sources.append(source)
                     incident.occurrences += 1
@@ -109,9 +115,18 @@ class IncidentService:
             title=title,
             source=source,
         )
+        if self._unresolved is not None:
+            self._unresolved.append(incident)
         if self.auto_diagnose:
             self.queue_diagnosis(incident.id)
         return incident, True
+
+    def _list_unresolved(self) -> list[Incident]:
+        return [
+            i
+            for i in self.store.list_incidents(limit=100_000)
+            if i.status != IncidentStatus.RESOLVED
+        ]
 
     def on_demand(
         self, title: str, description: str = "", context: dict[str, Any] | None = None
@@ -148,27 +163,31 @@ class IncidentService:
         return task
 
     def triage_agent(self) -> Agent:
-        for agent in self.store.list_agents():
-            if agent.name == TRIAGE_AGENT_NAME:
-                return agent
-        agent = self.store.add_agent(
-            Agent(name=TRIAGE_AGENT_NAME, role=AgentRole.MONITORING)
-        )
-        self.store.audit("agent_registered", agent_id=agent.id, role=agent.role)
-        return agent
+        # The lock stops two threads of one process (API requests, the worker
+        # hook) from each registering a triage agent.
+        with _AGENT_LOCK:
+            for agent in self.store.list_agents():
+                if agent.name == TRIAGE_AGENT_NAME:
+                    return agent
+            agent = self.store.add_agent(
+                Agent(name=TRIAGE_AGENT_NAME, role=AgentRole.MONITORING)
+            )
+            self.store.audit("agent_registered", agent_id=agent.id, role=agent.role)
+            return agent
 
     # -- scanning ------------------------------------------------------------------
 
-    def known_sources(self) -> set[str]:
-        return {
-            s
-            for incident in self.store.list_incidents(limit=100_000)
-            for s in incident.sources
-        }
-
     def scan(self) -> list[Incident]:
         """Open incidents for failed tasks and broker rejections not yet seen. Returns new ones."""
-        seen = self.known_sources()
+        incidents = self.store.list_incidents(limit=100_000)
+        seen = {s for incident in incidents for s in incident.sources}
+        self._unresolved = [i for i in incidents if i.status != IncidentStatus.RESOLVED]
+        try:
+            return self._scan(seen)
+        finally:
+            self._unresolved = None
+
+    def _scan(self, seen: set[str]) -> list[Incident]:
         created: list[Incident] = []
 
         def add(
@@ -283,6 +302,9 @@ class IncidentService:
         incident = self.store.get_incident(incident_id)
         if incident is None:
             raise ValueError("incident not found")
+        if incident.status == IncidentStatus.RESOLVED:
+            # Its triage case already holds the confirmed cause.
+            raise ValueError("incident is already resolved")
         now = utc_now()
         incident = incident.model_copy(
             update={

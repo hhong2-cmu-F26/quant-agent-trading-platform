@@ -438,6 +438,14 @@ class TriageAgent:
                 "evidence": [],
                 "gate": None,
             }
+        except Exception as exc:  # noqa: BLE001 - shown on the incident instead of lost
+            logger.warning("triage of %s failed: %s", incident.id, exc)
+            result = {
+                "diagnosis": None,
+                "error": f"{type(exc).__name__}: {exc}",
+                "evidence": [],
+                "gate": None,
+            }
         finally:
             if guard.calls:
                 self.store.audit(
