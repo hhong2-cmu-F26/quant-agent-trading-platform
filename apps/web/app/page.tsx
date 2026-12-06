@@ -664,6 +664,7 @@ function Research({ data, onRefresh, onError }: { data: DashboardData; onRefresh
               <th>Return</th>
               <th>Holdout</th>
               <th>Drawdown</th>
+              <th title="Directional calls that beat the benchmark (research backtests)">Hit rate</th>
             </tr>
           </thead>
           <tbody>
@@ -676,6 +677,7 @@ function Research({ data, onRefresh, onError }: { data: DashboardData; onRefresh
                 <td>{score.return_pct.toFixed(2)}%</td>
                 <td>{score.out_of_sample_return_pct == null ? "-" : `${score.out_of_sample_return_pct.toFixed(2)}%`}</td>
                 <td>{score.max_drawdown_pct.toFixed(2)}%</td>
+                <td>{score.directional_hit_rate == null ? "-" : `${(score.directional_hit_rate * 100).toFixed(0)}%`}</td>
               </tr>
             ))}
           </tbody>
