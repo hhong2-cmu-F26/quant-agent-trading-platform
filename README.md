@@ -137,6 +137,40 @@ sends the order to the Robinhood app to approve; the order sync shows it as pend
 until the approved order appears. Each placement carries the proposal id as
 `ref_id`, so a retried call cannot place twice.
 
+**Broker-held exits.** When a buy with a protection plan fills, the order sync
+places a one-cancels-the-other exit at the broker: a take-profit limit and a
+stop-loss for the whole filled shares, so the stop keeps working while the
+platform is down. A plan with only a stop gets a take-profit the same distance
+above the fill (`TRADING_PLATFORM_PROTECT_REWARD_RISK`, default 1). Prices are
+checked against Robinhood's OCO rules before sending (take-profit above stop,
+$0.10 apart, each 0.25% from the price). A sell proposal cancels the symbol's
+exits first. Turn this off with `TRADING_PLATFORM_AUTO_PROTECT=false`. The mock
+and paper brokers hold exits too; paper fills them against stored bars.
+See `GET /broker/exits`, `POST /broker/exits/place` and `POST /broker/exits/sync`.
+
+**Approvals and unknown orders.** `GET /broker/approvals` lists orders waiting
+for you in the Robinhood app. The worker task `broker.decline_stale_approvals`
+declines any pending longer than `TRADING_PLATFORM_MAX_APPROVAL_AGE_MINUTES`
+(default 30). Agent-initiated Robinhood orders that no proposal accounts for
+(`GET /broker/agent-orders/unknown`, looking back
+`TRADING_PLATFORM_AGENT_ORDER_LOOKBACK_DAYS`) fail the live safety check.
+
+**Realized results.** `GET /broker/realized-results?refresh=true` (or the
+worker task `broker.realized_results`) pulls realized P&L and closed trades from
+Robinhood and attributes each trade to the strategy whose proposals made it.
+Strategy score cards then show `broker_realized_gain`, `broker_trade_count` and
+`broker_win_rate` next to the backtest numbers; they are reported, not scored.
+
+**Research data.** With a Robinhood sign-in, Robinhood also serves research
+data (switch it off with `TRADING_PLATFORM_DISABLED_VENDORS=robinhood`): daily
+bars as the last OHLCV fallback (index tickers such as `^GSPC` read index
+values), and agent tools for earnings history, reported financials, analyst
+ratings, politician trades and server-side technical indicators. All are
+point-in-time: financials wait 45 (quarterly) or 90 (annual) days after the
+period ends, earnings show results only once reported, politician trades only
+once disclosed, and today-only data (ratings, fundamentals) is withheld for past
+dates.
+
 Before trusting the adapter with orders, check that the server offers every
 tool it calls (this lists tools and calls none):
 

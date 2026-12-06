@@ -153,6 +153,45 @@ class ProtectionPlan(BaseModel):
     notes: str = ""
 
 
+class ProtectiveOrderStatus(str, Enum):
+    """A broker-held exit (one-cancels-the-other take-profit + stop-loss) for a filled entry."""
+
+    ACTIVE = "active"
+    PENDING_APPROVAL = "pending_approval"
+    TAKE_PROFIT_FILLED = "take_profit_filled"
+    STOP_LOSS_FILLED = "stop_loss_filled"
+    CANCELLED = "cancelled"
+    BLOCKED = "blocked"
+    UNSUPPORTED = "unsupported"
+
+
+class ProtectiveOrder(BaseModel):
+    broker_order_id: str | None = None
+    symbol: str
+    quantity: float
+    take_profit_price: float
+    stop_loss_price: float
+    status: ProtectiveOrderStatus
+    reasons: list[str] = Field(default_factory=list)
+    fill_price: float | None = None
+    raw: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+
+class TradeApproval(BaseModel):
+    """An order waiting for the customer to approve or decline it in the broker's app."""
+
+    approval_id: str
+    state: str = "pending"
+    title: str = ""
+    summary_lines: list[str] = Field(default_factory=list)
+    symbol: str | None = None
+    created_at: datetime | None = None
+    expires_at: datetime | None = None
+    raw: dict[str, Any] = Field(default_factory=dict)
+
+
 class ProtectionDecision(BaseModel):
     approved: bool
     reasons: list[str] = Field(default_factory=list)
@@ -305,6 +344,7 @@ class OrderProposal(BaseModel):
     broker_review: BrokerReview | None = None
     execution_policy: ExecutionPolicyDecision | None = None
     execution: ExecutionReceipt | None = None
+    protective_order: ProtectiveOrder | None = None
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
 

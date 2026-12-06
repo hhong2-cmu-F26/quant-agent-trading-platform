@@ -23,7 +23,7 @@ from ..data.errors import NoMarketDataError, VendorError
 from ..data.fallback import first_available
 from ..data.vendors.yahoo_research import YahooResearchVendor
 
-EXTERNAL_VENDORS = ("sec_edgar", "alpha_vantage", "fred", "polymarket", "reddit", "stocktwits")
+EXTERNAL_VENDORS = ("sec_edgar", "alpha_vantage", "fred", "polymarket", "reddit", "stocktwits", "robinhood")
 
 
 @dataclass
@@ -41,6 +41,7 @@ class DataSources:
     alpha_vantage: Any | None = None
     stocktwits: Any | None = None
     reddit: Any | None = None
+    robinhood: Any | None = None
     screen_factory: Callable[[str], Any] | None = None
 
     @classmethod
@@ -75,6 +76,13 @@ class DataSources:
             from ..data.vendors import polymarket
 
             sources.polymarket = polymarket
+        if "robinhood" not in disabled:
+            from ..broker_factory import robinhood_credentials_available
+
+            if robinhood_credentials_available():
+                from ..data.vendors.robinhood import RobinhoodResearchVendor
+
+                sources.robinhood = RobinhoodResearchVendor.from_env()
         return sources
 
     def statement_sources(self, ticker: str, kind: str, freq: str, as_of_date: str | None) -> dict[str, Callable[[], str]]:
@@ -93,10 +101,12 @@ class DataSources:
         return ("alpha_vantage", "yfinance") if is_historical(end_date) else None
 
     def call(self, kind: str, yahoo: Callable[[], str], alpha_vantage: Callable[[], str],
-             order: tuple[str, ...] | None = None) -> str:
+             order: tuple[str, ...] | None = None, robinhood: Callable[[], str] | None = None) -> str:
         sources = {"yfinance": yahoo}
         if self.alpha_vantage is not None:
             sources["alpha_vantage"] = alpha_vantage
+        if self.robinhood is not None and robinhood is not None:
+            sources["robinhood"] = robinhood
         return first_available(kind, sources, order)
 
 
@@ -165,7 +175,20 @@ def build_news_tools(vendor: YahooResearchVendor, sources: DataSources | None = 
         return guarded("get_prediction_markets",
                        lambda: sources.polymarket.get_prediction_markets(topic, limit, trade_date or None))
 
+    @tool
+    def get_politician_trades(
+        curr_date: Annotated[str, "Current date in yyyy-mm-dd format; only trades disclosed by then are shown"],
+        ticker: Annotated[str, InjectedState("company_of_interest")] = "",
+        trade_date: Annotated[str, InjectedState("trade_date")] = "",
+    ) -> str:
+        """Retrieve US politicians' disclosed trades in the instrument under analysis (STOCK Act filings via
+        Tip Ranks): trade and disclosure dates, politician, party, buy/sell and amount range."""
+        date = as_of(curr_date, trade_date) or trade_date
+        return guarded("get_politician_trades", lambda: sources.robinhood.politician_trades(ticker, date or None))
+
     tools = [get_news, get_global_news]
+    if sources.robinhood is not None:
+        tools.append(get_politician_trades)
     if sources.fred is not None:
         tools.append(get_macro_indicators)
     if sources.polymarket is not None:
@@ -186,7 +209,8 @@ def build_fundamentals_tools(vendor: YahooResearchVendor, sources: DataSources |
         date = as_of(curr_date, trade_date)
         return guarded("get_fundamentals", lambda: sources.call(
             "fundamentals", lambda: sources.yahoo.fundamentals(ticker, date),
-            lambda: sources.alpha_vantage.get_fundamentals(ticker, date)))
+            lambda: sources.alpha_vantage.get_fundamentals(ticker, date),
+            robinhood=lambda: sources.robinhood.fundamentals(ticker, date)))
 
     def _statement_tool(kind: str, doc: str):
         def run(
@@ -213,13 +237,74 @@ def build_fundamentals_tools(vendor: YahooResearchVendor, sources: DataSources |
             "insider", lambda: sources.yahoo.insider_transactions(ticker, trade_date or None),
             lambda: sources.alpha_vantage.get_insider_transactions(ticker, trade_date or None)))
 
-    return (
+    @tool
+    def get_earnings_history(
+        curr_date: Annotated[str, "Current date you are trading at, yyyy-mm-dd"],
+        ticker: Annotated[str, InjectedState("company_of_interest")] = "",
+        trade_date: Annotated[str, InjectedState("trade_date")] = "",
+    ) -> str:
+        """Retrieve the company's recent quarterly earnings reports: report date, EPS estimate, EPS actual and
+        surprise, plus the next scheduled report when analysing today."""
+        date = as_of(curr_date, trade_date) or trade_date
+        return guarded("get_earnings_history", lambda: sources.robinhood.earnings(ticker, date))
+
+    @tool
+    def get_reported_financials(
+        freq: Annotated[str, "Reporting frequency: annual or quarterly"] = "quarterly",
+        curr_date: Annotated[str | None, "Current date you are trading at, yyyy-mm-dd"] = None,
+        ticker: Annotated[str, InjectedState("company_of_interest")] = "",
+        trade_date: Annotated[str, InjectedState("trade_date")] = "",
+    ) -> str:
+        """Retrieve reported revenue, gross profit, net income and net margin by fiscal period, for growth and
+        margin trends."""
+        date = as_of(curr_date, trade_date) or trade_date
+        return guarded("get_reported_financials", lambda: sources.robinhood.financials(ticker, freq, date))
+
+    @tool
+    def get_analyst_ratings(
+        curr_date: Annotated[str, "Current date you are trading at, yyyy-mm-dd"],
+        ticker: Annotated[str, InjectedState("company_of_interest")] = "",
+        trade_date: Annotated[str, InjectedState("trade_date")] = "",
+    ) -> str:
+        """Retrieve the analyst Buy/Hold/Sell breakdown and price-target range (today only)."""
+        date = as_of(curr_date, trade_date) or trade_date
+        return guarded("get_analyst_ratings", lambda: sources.robinhood.analyst_ratings(ticker, date or None))
+
+    tools = [
         get_fundamentals,
         _statement_tool("balance_sheet", "Retrieve balance sheet data for the company under analysis."),
         _statement_tool("cashflow", "Retrieve cash flow statement data for the company under analysis."),
         _statement_tool("income_statement", "Retrieve income statement data for the company under analysis."),
         get_insider_transactions,
-    )
+    ]
+    if sources.robinhood is not None:
+        tools += [get_earnings_history, get_reported_financials, get_analyst_ratings]
+    return tuple(tools)
+
+
+def build_robinhood_market_tools(sources: DataSources) -> tuple:
+    """Market Analyst extras that need the Robinhood data source; empty when it is off."""
+    if sources.robinhood is None:
+        return ()
+
+    @tool
+    def get_technical_indicator(
+        indicator: Annotated[str, "One of: ema, sma, rsi, momentum, roc, cci, williams_r, atr, mfi, adx, "
+                                  "donchian_channels, bollinger_bands, macd, keltner_channels, supertrend, vwap, "
+                                  "obv, pivot_points"],
+        curr_date: Annotated[str, "Current date you are trading at, yyyy-mm-dd"],
+        look_back_days: Annotated[int, "How many recent daily values to return"] = 20,
+        period: Annotated[int | None, "Lookback period in bars; omit for the indicator's default"] = None,
+        ticker: Annotated[str, InjectedState("company_of_interest")] = "",
+        trade_date: Annotated[str, InjectedState("trade_date")] = "",
+    ) -> str:
+        """Compute a daily technical indicator over split-adjusted bars ending on the analysis date
+        (server-side, from Robinhood). Use it to cross-check get_indicators, not to replace it."""
+        date = as_of(curr_date, trade_date) or trade_date
+        return guarded("get_technical_indicator", lambda: sources.robinhood.technical_indicator(
+            ticker, indicator, date, min(max(look_back_days, 1), 120), period))
+
+    return (get_technical_indicator,)
 
 
 @dataclass

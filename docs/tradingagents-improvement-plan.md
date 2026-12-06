@@ -228,6 +228,66 @@ These aren't in TradingAgents but block live use:
 - A dry-run drill: 2+ weeks of daily paper cycles with zero safety-check
   blockers before `allow_auto_submit` is even considered.
 
+### Phase I: Robinhood MCP features (after G; checked against robinhood-trading 1.21.1)
+
+The adapter used 9 of the server's ~100 tools. This phase adds the ones that make
+existing orders safer, score strategies on real fills, and feed the research
+agents. The rule from section 2 still holds: the server's tools are data and
+order endpoints; deterministic code decides what to send.
+
+**I.1 Safety for the orders already placed**
+
+- **Stop-losses held at Robinhood.** When a buy proposal with a protection plan
+  fills, place a one-cancels-the-other (OCO) sell for the filled quantity
+  (`review_advanced_order`, then `place_advanced_order` with `ref_id`). Code
+  checks Robinhood's OCO rules first: whole shares, take-profit above stop,
+  each at least 0.25% from market and $0.10 apart. A plan without a take-profit
+  gets one at the same distance above entry as the stop is below (1:1). Any
+  review alert blocks it. A sell proposal cancels the symbol's OCO first
+  (`cancel_advanced_order`), and the sync marks a filled leg.
+- **Pending approvals.** List the orders waiting for the customer in the
+  Robinhood app (`get_trade_approvals`) and whether approvals are on
+  (`get_trade_approval_setting`). A worker task declines approvals older than a
+  configured age (`decline_trade_approval`), so a stale order can't execute at a
+  price the platform no longer wants.
+- **Complete order sync.** List agent-initiated orders since a date
+  (`get_equity_orders`, every page) and flag any that no proposal accounts for,
+  as a live-safety blocker.
+
+**I.2 Real results for the scorecard**
+
+- Pull realized P&L (`get_realized_pnl`) and per-trade history
+  (`get_pnl_trade_history`). Attribute trades to strategies through the
+  proposals they filled, and add realized gain, trade count and win rate to the
+  scorecard next to the backtest numbers. Broker figures are reported, not
+  scored, until enough trades exist.
+
+**I.3 Research data from Robinhood**
+
+- **Prices.** `get_equity_historicals` becomes an OHLCV vendor in the router
+  (`TRADING_PLATFORM_OHLCV_VENDORS`), and `get_index_historicals` supplies index
+  benchmarks (SPX).
+- **Agent tools.** Earnings history with EPS surprises (`get_earnings_results`),
+  reported financials (`get_financials`), analyst ratings and price targets
+  (`get_equity_analyst_ratings`), today's fundamentals
+  (`get_equity_fundamentals`), technical indicators
+  (`get_equity_technical_indicators`) and politician trades
+  (`get_politician_trades`).
+- **Point-in-time rules.** Indicators and bars stop at the as-of date. Earnings
+  show actual EPS only for reports on or before it. Financials show only
+  periods that ended 45 days (quarterly) or 90 days (annual) before it.
+  Politician trades are filtered by disclosure date. Analyst ratings and today's
+  fundamentals exist only live, so they are withheld for past dates.
+
+**Not in this phase:** options, crypto, extended-hours and dollar-amount orders
+(each needs its own risk rules), and the banking and credit-card tools (no
+trading use).
+
+**Done when:** a filled paper or mock buy gets a broker-side OCO, stale
+approvals are declined by the worker, unknown agent orders block live safety,
+the scorecard shows broker-realized results, and a research run can call the
+Robinhood tools with point-in-time filtering.
+
 ## 6. Dashboard additions
 
 - Research runs: list with rating, cost and status. The detail view shows the
@@ -248,6 +308,7 @@ These aren't in TradingAgents but block live use:
 | E Orchestrator | D | medium |
 | F Evaluation | C, E | medium |
 | G Live readiness | E | large |
+| I Robinhood MCP features | G | large |
 
 A and B can run in parallel. D is the most important new code, because it is
 where an LLM's opinion becomes a bounded, reviewable order.

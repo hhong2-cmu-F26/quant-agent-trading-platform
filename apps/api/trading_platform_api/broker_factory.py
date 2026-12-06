@@ -23,30 +23,43 @@ def build_broker_gateway_from_env(store=None) -> BrokerGateway:
         return PaperGateway(store, state_path,
                             starting_cash=float(os.getenv("TRADING_PLATFORM_PAPER_STARTING_CASH", "100000")))
     if mode in {"robinhood_mcp", "mcp", "robinhood"}:
-        endpoint = os.getenv("ROBINHOOD_MCP_ENDPOINT", RobinhoodMCPGateway.MCP_ENDPOINT)
-        token = os.getenv("ROBINHOOD_MCP_TOKEN") or os.getenv("TRADING_PLATFORM_MCP_TOKEN")
-        timeout = float(os.getenv("ROBINHOOD_MCP_TIMEOUT_SECONDS", "30"))
-        provider = None
-        refresh_token = os.getenv("ROBINHOOD_MCP_REFRESH_TOKEN")
-        refresh_path = os.getenv("ROBINHOOD_MCP_REFRESH_TOKEN_PATH")
-        from .mcp_client import DEFAULT_CREDENTIALS_PATH, OAuthRefreshTokenProvider, read_credentials
-
-        if not (token or refresh_token or refresh_path) and DEFAULT_CREDENTIALS_PATH.exists():
-            refresh_path = str(DEFAULT_CREDENTIALS_PATH)  # left there by mcp_login
-        if refresh_token or refresh_path:
-            stored = read_credentials(refresh_path) if refresh_path else {}
-            token_url = os.getenv("ROBINHOOD_MCP_OAUTH_TOKEN_URL") or stored.get("token_url")
-            client_id = os.getenv("ROBINHOOD_MCP_CLIENT_ID") or stored.get("client_id")
-            if not token_url or not client_id:
-                raise ValueError("OAuth refresh needs ROBINHOOD_MCP_OAUTH_TOKEN_URL and ROBINHOOD_MCP_CLIENT_ID "
-                                 "(or a credentials file from python -m trading_platform_api.mcp_login)")
-            if not (refresh_token or stored.get("refresh_token")):
-                raise ValueError(f"no refresh token in {refresh_path}; run python -m trading_platform_api.mcp_login")
-            provider = OAuthRefreshTokenProvider(
-                token_url, client_id, refresh_token or "", client_secret=os.getenv("ROBINHOOD_MCP_CLIENT_SECRET"),
-                scope=os.getenv("ROBINHOOD_MCP_OAUTH_SCOPE") or stored.get("scope"),
-                refresh_token_path=refresh_path, resource=stored.get("resource"))
-        return RobinhoodMCPGateway(HTTPMCPTransport(endpoint, access_token=token, timeout_seconds=timeout,
-                                                    token_provider=provider),
+        return RobinhoodMCPGateway(robinhood_transport_from_env(),
                                    account_number=os.getenv("ROBINHOOD_MCP_ACCOUNT_NUMBER") or None)
     raise ValueError(f"unsupported broker gateway mode: {mode}")
+
+
+def robinhood_credentials_available() -> bool:
+    """Whether a Robinhood MCP token, refresh token or saved sign-in is configured."""
+    from .mcp_client import DEFAULT_CREDENTIALS_PATH
+
+    return bool(os.getenv("ROBINHOOD_MCP_TOKEN") or os.getenv("TRADING_PLATFORM_MCP_TOKEN")
+                or os.getenv("ROBINHOOD_MCP_REFRESH_TOKEN") or os.getenv("ROBINHOOD_MCP_REFRESH_TOKEN_PATH")
+                or DEFAULT_CREDENTIALS_PATH.exists())
+
+
+def robinhood_transport_from_env() -> HTTPMCPTransport:
+    """An MCP transport to Robinhood from ``ROBINHOOD_MCP_*`` or the saved sign-in."""
+    endpoint = os.getenv("ROBINHOOD_MCP_ENDPOINT", RobinhoodMCPGateway.MCP_ENDPOINT)
+    token = os.getenv("ROBINHOOD_MCP_TOKEN") or os.getenv("TRADING_PLATFORM_MCP_TOKEN")
+    timeout = float(os.getenv("ROBINHOOD_MCP_TIMEOUT_SECONDS", "30"))
+    provider = None
+    refresh_token = os.getenv("ROBINHOOD_MCP_REFRESH_TOKEN")
+    refresh_path = os.getenv("ROBINHOOD_MCP_REFRESH_TOKEN_PATH")
+    from .mcp_client import DEFAULT_CREDENTIALS_PATH, OAuthRefreshTokenProvider, read_credentials
+
+    if not (token or refresh_token or refresh_path) and DEFAULT_CREDENTIALS_PATH.exists():
+        refresh_path = str(DEFAULT_CREDENTIALS_PATH)  # left there by mcp_login
+    if refresh_token or refresh_path:
+        stored = read_credentials(refresh_path) if refresh_path else {}
+        token_url = os.getenv("ROBINHOOD_MCP_OAUTH_TOKEN_URL") or stored.get("token_url")
+        client_id = os.getenv("ROBINHOOD_MCP_CLIENT_ID") or stored.get("client_id")
+        if not token_url or not client_id:
+            raise ValueError("OAuth refresh needs ROBINHOOD_MCP_OAUTH_TOKEN_URL and ROBINHOOD_MCP_CLIENT_ID "
+                             "(or a credentials file from python -m trading_platform_api.mcp_login)")
+        if not (refresh_token or stored.get("refresh_token")):
+            raise ValueError(f"no refresh token in {refresh_path}; run python -m trading_platform_api.mcp_login")
+        provider = OAuthRefreshTokenProvider(
+            token_url, client_id, refresh_token or "", client_secret=os.getenv("ROBINHOOD_MCP_CLIENT_SECRET"),
+            scope=os.getenv("ROBINHOOD_MCP_OAUTH_SCOPE") or stored.get("scope"),
+            refresh_token_path=refresh_path, resource=stored.get("resource"))
+    return HTTPMCPTransport(endpoint, access_token=token, timeout_seconds=timeout, token_provider=provider)

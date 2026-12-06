@@ -36,6 +36,7 @@ class LiveSafetyService:
         self._check_market_data_staleness(issues, checks, now)
         self._check_submitted_orders(issues, checks, now)
         await self._check_position_consistency(issues, checks)
+        await self._check_unknown_agent_orders(issues, checks)
 
         report = LiveSafetyReport(
             checked_at=now,
@@ -221,6 +222,21 @@ class LiveSafetyService:
                     severity=SafetySeverity.ERROR,
                     message="local position does not match broker-observed position",
                     details=mismatch,
+                )
+            )
+
+    async def _check_unknown_agent_orders(self, issues: list[LiveSafetyIssue], checks: dict) -> None:
+        from .broker_oversight import BrokerOversightService, OversightConfig
+
+        unknown = await BrokerOversightService(self.store, self.broker, OversightConfig.from_env()).unknown_agent_orders()
+        checks["unknown_agent_order_count"] = None if unknown is None else len(unknown)
+        if unknown:
+            issues.append(
+                LiveSafetyIssue(
+                    code="unknown_agent_orders",
+                    severity=SafetySeverity.ERROR,
+                    message="the broker has agent-initiated orders that no proposal accounts for",
+                    details={"orders": unknown[:20]},
                 )
             )
 

@@ -299,6 +299,81 @@ async def sync_broker_orders(limit: int = 50):
     return await broker_order_sync_service.sync_submitted(limit=limit)
 
 
+def _oversight():
+    from .broker_oversight import BrokerOversightService, OversightConfig
+
+    return BrokerOversightService(repository, order_workflow.broker, OversightConfig.from_env())
+
+
+@app.get("/broker/approvals")
+async def broker_approvals():
+    """Orders waiting for the customer's approval in the broker's app, and whether approvals are on."""
+    return await _oversight().approvals()
+
+
+@app.post("/broker/approvals/{approval_id}/decline")
+async def decline_broker_approval(approval_id: str):
+    try:
+        return await _oversight().decline(approval_id)
+    except NotImplementedError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/broker/approvals/decline-stale")
+async def decline_stale_broker_approvals():
+    return await _oversight().decline_stale()
+
+
+@app.get("/broker/agent-orders/unknown")
+async def unknown_agent_orders():
+    unknown = await _oversight().unknown_agent_orders()
+    return {"supported": unknown is not None, "unknown": unknown or []}
+
+
+@app.get("/broker/exits")
+async def broker_exits(limit: int = 200):
+    """Broker-held exits (OCO take-profit + stop-loss) recorded on filled proposals."""
+    return {"exits": [{"proposal_id": p.id, "strategy_id": p.strategy_id,
+                       **p.protective_order.model_dump(mode="json", exclude={"raw"})}
+                      for p in repository.list_proposals(limit=limit) if p.protective_order]}
+
+
+@app.post("/broker/exits/place")
+async def place_broker_exits():
+    return await order_workflow.protective.protect_filled()
+
+
+@app.post("/broker/exits/sync")
+async def sync_broker_exits():
+    return await order_workflow.protective.sync()
+
+
+@app.post("/orders/proposals/{proposal_id}/protect")
+async def protect_proposal(proposal_id: str):
+    proposal = repository.get_proposal(proposal_id)
+    if not proposal:
+        raise HTTPException(status_code=404, detail="proposal not found")
+    if not order_workflow.protective.needs_exit(proposal):
+        raise HTTPException(status_code=400, detail="only a filled buy with a protection plan and no exit yet")
+    return await order_workflow.protective.protect(proposal)
+
+
+@app.get("/broker/realized-results")
+async def broker_realized_results(days: int = 90, span: str = "3month", refresh: bool = False):
+    """Realized profit and loss at the broker, by strategy. ``refresh`` asks the broker again."""
+    from datetime import date, timedelta
+
+    from .broker_results import RealizedResultsService
+
+    service = RealizedResultsService(repository, order_workflow.broker)
+    if not refresh:
+        latest = service.latest()
+        if latest:
+            return latest
+    end = date.today()
+    return await service.collect(end - timedelta(days=days), end, span=span)
+
+
 @app.post("/live/safety-check")
 async def live_safety_check(request: LiveSafetyRequest | None = None):
     config = LiveSafetyConfig(**(request.model_dump() if request else {}))
@@ -796,7 +871,10 @@ async def score_backtests(request: StrategyScoringRequest):
             train_holdout_gap_penalty=request.train_holdout_gap_penalty,
         )
     )
-    return {"scores": scorer.score(records)}
+    from .broker_results import latest_realized
+    from .scoring import attach_realized
+
+    return {"scores": attach_realized(scorer.score(records), latest_realized(repository))}
 
 
 @app.get("/backtests/{backtest_id}")

@@ -17,6 +17,9 @@ _TOOL_GUIDE = {
     "get_prediction_markets": "get_prediction_markets(topic, limit) for live market-implied probabilities of "
                               "forward-looking events (e.g. 'Fed rate cut', 'recession 2026', geopolitical or "
                               "sector events)",
+    "get_politician_trades": "get_politician_trades(curr_date) for US politicians' disclosed trades in the "
+                             "{asset_label} (historical STOCK Act disclosures that lag by up to 45 days; context, "
+                             "not a signal)",
 }
 
 

@@ -52,7 +52,8 @@ class OHLCVRouter:
 
 
 def default_ohlcv_router() -> OHLCVRouter:
-    """Vendors in ``TRADING_PLATFORM_OHLCV_VENDORS`` order; Alpha Vantage only with a key."""
+    """Vendors in ``TRADING_PLATFORM_OHLCV_VENDORS`` order; Alpha Vantage only with a key, Robinhood only
+    with a Robinhood MCP sign-in."""
     import os
 
     from .config import vendor_order
@@ -67,4 +68,11 @@ def default_ohlcv_router() -> OHLCVRouter:
             from .vendors.alpha_vantage import AlphaVantageOHLCVVendor
 
             vendors.append(AlphaVantageOHLCVVendor())
+        elif name == "robinhood" and name not in disabled:
+            from ..broker_factory import robinhood_credentials_available
+
+            if robinhood_credentials_available():
+                from .vendors.robinhood import RobinhoodResearchVendor
+
+                vendors.append(RobinhoodResearchVendor.from_env())
     return OHLCVRouter(vendors or [YahooOHLCVVendor()])

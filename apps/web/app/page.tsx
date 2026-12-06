@@ -16,10 +16,18 @@ import {
   RefreshCcw,
   ShieldCheck,
   TerminalSquare,
-  WalletCards
+  WalletCards,
+  XCircle
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import {
+  declineStaleApprovals,
+  declineTradeApproval,
+  loadBrokerData,
+  placeBrokerExits,
+  refreshRealizedResults,
+  syncBrokerExits,
+  type BrokerData,
   loadDashboardData,
   approveOrderProposal,
   cancelOrderProposal,
@@ -54,7 +62,7 @@ import {
 
 type DashboardData = Awaited<ReturnType<typeof loadDashboardData>>;
 
-const tabs = ["Operations", "Orders", "AI Desk", "Research", "Audit"] as const;
+const tabs = ["Operations", "Orders", "Broker", "AI Desk", "Research", "Audit"] as const;
 type Tab = (typeof tabs)[number];
 
 export default function DashboardPage() {
@@ -305,6 +313,7 @@ export default function DashboardPage() {
               submittingProposalId={submittingProposalId}
             />
           )}
+          {activeTab === "Broker" && <Broker onError={setError} />}
           {activeTab === "AI Desk" && <AiDesk data={data} onRefresh={refresh} onError={setError} />}
           {activeTab === "Research" && <Research data={data} onRefresh={refresh} onError={setError} />}
           {activeTab === "Audit" && <Audit data={data} />}
@@ -666,6 +675,7 @@ function Research({ data, onRefresh, onError }: { data: DashboardData; onRefresh
               <th>Holdout</th>
               <th>Drawdown</th>
               <th title="Directional calls that beat the benchmark (research backtests)">Hit rate</th>
+              <th title="Realized at the broker for this strategy (reported, not scored)">Realized</th>
             </tr>
           </thead>
           <tbody>
@@ -679,6 +689,9 @@ function Research({ data, onRefresh, onError }: { data: DashboardData; onRefresh
                 <td>{score.out_of_sample_return_pct == null ? "-" : `${score.out_of_sample_return_pct.toFixed(2)}%`}</td>
                 <td>{score.max_drawdown_pct.toFixed(2)}%</td>
                 <td>{score.directional_hit_rate == null ? "-" : `${(score.directional_hit_rate * 100).toFixed(0)}%`}</td>
+                <td title={score.broker_trade_count == null ? "No broker results recorded" : `${score.broker_trade_count} trades, ${score.broker_win_rate == null ? "-" : (score.broker_win_rate * 100).toFixed(0) + "%"} won`}>
+                  {score.broker_realized_gain == null ? "-" : money(score.broker_realized_gain)}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -997,6 +1010,208 @@ function ResearchDetail({ run }: { run: ResearchRun }) {
         </details>
       ))}
     </Panel>
+  );
+}
+
+function Broker({ onError }: { onError: (message: string | null) => void }) {
+  const [broker, setBroker] = useState<BrokerData | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  async function load() {
+    try {
+      setBroker(await loadBrokerData());
+    } catch (exc) {
+      onError(exc instanceof Error ? exc.message : "Unable to load broker data");
+    }
+  }
+
+  useEffect(() => {
+    load();
+    const timer = window.setInterval(load, 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  async function act(label: string, action: () => Promise<unknown>) {
+    setBusy(label);
+    onError(null);
+    try {
+      await action();
+      await load();
+    } catch (exc) {
+      onError(exc instanceof Error ? exc.message : `Unable to ${label}`);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function decline(approvalId: string, title: string) {
+    if (!window.confirm(`Decline "${title || approvalId}"? The order will not execute.`)) return;
+    act("decline approval", () => declineTradeApproval(approvalId));
+  }
+
+  if (!broker) {
+    return <p className="statusText">Loading broker data</p>;
+  }
+  const approvals = broker.approvals;
+  const staleCount = approvals?.approvals.filter((a) => a.stale).length ?? 0;
+  const realized = broker.realized;
+  const strategies = Object.entries(realized?.by_strategy ?? {});
+
+  return (
+    <div className="grid two">
+      {broker.errors.length > 0 && (
+        <p className="errorText fullRow"><AlertTriangle size={16} /> {broker.errors.join("; ")}</p>
+      )}
+      <Panel title="Broker-Held Exits" icon={<ShieldCheck />}>
+        <p className="panelNote">One-cancels-the-other take-profit and stop-loss orders held at the broker for filled entries.</p>
+        <div className="panelActions">
+          <button className="actionButton secondary" onClick={() => act("place exits", placeBrokerExits)} disabled={busy !== null} type="button">
+            <ShieldCheck size={16} />
+            {busy === "place exits" ? "Placing" : "Place Missing Exits"}
+          </button>
+          <button className="actionButton secondary" onClick={() => act("sync exits", syncBrokerExits)} disabled={busy !== null} type="button">
+            <RefreshCw size={16} />
+            {busy === "sync exits" ? "Syncing" : "Sync Exits"}
+          </button>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Symbol</th>
+              <th>Qty</th>
+              <th>Stop</th>
+              <th>Take profit</th>
+              <th>Status</th>
+              <th>Strategy</th>
+              <th>Updated</th>
+            </tr>
+          </thead>
+          <tbody>
+            {broker.exits.length === 0 && (
+              <tr><td colSpan={7}>No exits yet. A filled buy with a protection plan gets one at the next order sync.</td></tr>
+            )}
+            {broker.exits.map((exit) => (
+              <tr key={exit.proposal_id} title={exit.reasons.join("; ")}>
+                <td>{exit.symbol}</td>
+                <td>{number(exit.quantity)}</td>
+                <td>{exit.stop_loss_price ? money(exit.stop_loss_price) : "-"}</td>
+                <td>{exit.take_profit_price ? money(exit.take_profit_price) : "-"}</td>
+                <td>
+                  <Badge value={exit.status} />
+                  {exit.fill_price != null && <small> at {money(exit.fill_price)}</small>}
+                  {exit.reasons.length > 0 && exit.status === "blocked" && <small> {exit.reasons[0]}</small>}
+                </td>
+                <td>{exit.strategy_id ?? "-"}</td>
+                <td>{time(exit.updated_at)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Panel>
+      <Panel title="Pending Approvals" icon={<ClipboardCheck />}>
+        <p className="panelNote">
+          {approvals == null
+            ? "Approvals could not be read."
+            : approvals.approvals_required == null
+              ? "This broker has no approval step."
+              : `Approval in the broker app is ${approvals.approvals_required ? "on" : "off"}. Pending longer than ${approvals.max_age_minutes} minutes counts as stale.`}
+        </p>
+        <div className="panelActions">
+          <button className="actionButton secondary" onClick={() => {
+            if (window.confirm(`Decline ${staleCount} stale approval(s)?`)) act("decline stale", declineStaleApprovals);
+          }} disabled={busy !== null || staleCount === 0} type="button">
+            <XCircle size={16} />
+            {busy === "decline stale" ? "Declining" : `Decline Stale (${staleCount})`}
+          </button>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Order</th>
+              <th>Details</th>
+              <th>State</th>
+              <th>Created</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(approvals?.approvals.length ?? 0) === 0 && <tr><td colSpan={5}>Nothing is waiting for approval.</td></tr>}
+            {approvals?.approvals.map((approval) => (
+              <tr key={approval.approval_id}>
+                <td>{approval.title || approval.symbol || shortId(approval.approval_id)}</td>
+                <td>{approval.summary_lines.join(" · ") || "-"}</td>
+                <td><Badge value={approval.stale ? "stale" : approval.state} /></td>
+                <td>{time(approval.created_at)}</td>
+                <td>
+                  {approval.state === "pending" && (
+                    <button className="tableButton danger" onClick={() => decline(approval.approval_id, approval.title)} disabled={busy !== null} type="button">
+                      <XCircle size={14} />
+                      Decline
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <h3 className="panelNote">Agent orders no proposal accounts for</h3>
+        {broker.unknownOrders == null || !broker.unknownOrders.supported ? (
+          <p className="panelNote">This broker cannot list agent-initiated orders.</p>
+        ) : broker.unknownOrders.unknown.length === 0 ? (
+          <p className="panelNote">None. Every agent order at the broker belongs to a proposal.</p>
+        ) : (
+          <table>
+            <thead>
+              <tr><th>Symbol</th><th>Side</th><th>Qty</th><th>State</th><th>Created</th></tr>
+            </thead>
+            <tbody>
+              {broker.unknownOrders.unknown.map((order) => (
+                <tr key={order.id}>
+                  <td>{order.symbol ?? "-"}</td>
+                  <td>{order.side ?? "-"}</td>
+                  <td>{order.quantity ?? "-"}</td>
+                  <td><Badge value={order.state ?? "unknown"} /></td>
+                  <td>{time(order.created_at)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Panel>
+      <Panel title="Realized Results" icon={<LineChart />}>
+        <p className="panelNote">
+          {realized == null
+            ? "Realized results could not be read."
+            : !realized.supported
+              ? "This broker reports no realized results."
+              : realized.window
+                ? `${realized.start} to ${realized.end}: ${money(realized.window.total)} realized over ${realized.window.trade_count} closing trades${realized.window.rate_pct == null ? "" : ` (${realized.window.rate_pct.toFixed(2)}%)`}.`
+                : "No window total recorded."}
+        </p>
+        <div className="panelActions">
+          <button className="actionButton secondary" onClick={() => act("refresh results", () => refreshRealizedResults(90))} disabled={busy !== null} type="button">
+            <RefreshCw size={16} />
+            {busy === "refresh results" ? "Asking broker" : "Refresh From Broker"}
+          </button>
+        </div>
+        <table>
+          <thead>
+            <tr><th>Strategy</th><th>Realized</th><th>Trades</th><th>Win rate</th></tr>
+          </thead>
+          <tbody>
+            {strategies.length === 0 && <tr><td colSpan={4}>No closed trades in the window.</td></tr>}
+            {strategies.map(([strategy, result]) => (
+              <tr key={strategy}>
+                <td>{strategy}</td>
+                <td>{money(result.realized_gain)}</td>
+                <td>{result.trade_count}</td>
+                <td>{result.win_rate == null ? "-" : `${(result.win_rate * 100).toFixed(0)}%`}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Panel>
+    </div>
   );
 }
 

@@ -27,7 +27,13 @@ from .market_tools import MarketDataToolkit
 from .memory import DecisionMemory, Reflector
 from .portfolio_context import render_portfolio_context
 from .rating import run_rating
-from .research_tools import DataSources, SentimentFeeds, build_fundamentals_tools, build_news_tools
+from .research_tools import (
+    DataSources,
+    SentimentFeeds,
+    build_fundamentals_tools,
+    build_news_tools,
+    build_robinhood_market_tools,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +78,7 @@ class ResearchService:
 
     def tools(self) -> dict[str, tuple]:
         return {
-            "market": self.market_tools.as_tools(),
+            "market": self.market_tools.as_tools() + build_robinhood_market_tools(self.data_sources),
             "news": build_news_tools(self.research_vendor, self.data_sources),
             "fundamentals": build_fundamentals_tools(self.research_vendor, self.data_sources),
             "social": SentimentFeeds(self.data_sources),
