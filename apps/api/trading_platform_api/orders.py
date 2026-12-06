@@ -26,12 +26,25 @@ class OrderWorkflow:
         self.protective = ProtectiveOrderService(store, broker, ProtectiveOrderConfig.from_env())
 
     def create_proposal(self, request: OrderProposalCreate) -> OrderProposal:
+        proposal = self._prepare_proposal(request)
+        self.store.add_proposal(proposal)
+        self.store.audit("order_proposed", proposal_id=proposal.id, agent_id=proposal.agent_id)
+        return proposal
+
+    def record_research_plan(
+        self, run_id: str, request: OrderProposalCreate | None, outcome: str,
+    ) -> tuple[str | None, bool]:
+        proposal = self._prepare_proposal(request) if request is not None else None
+        proposal_id, recorded = self.store.record_research_plan(run_id, proposal, outcome)
+        if recorded and proposal is not None:
+            self.store.audit("order_proposed", proposal_id=proposal.id, agent_id=proposal.agent_id)
+        return proposal_id, recorded
+
+    def _prepare_proposal(self, request: OrderProposalCreate) -> OrderProposal:
         if not self.store.get_agent(request.agent_id):
             raise ValueError("agent not found")
         proposal = OrderProposal(**request.model_dump())
         proposal.symbol = proposal.symbol.strip().upper()
-        self.store.add_proposal(proposal)
-        self.store.audit("order_proposed", proposal_id=proposal.id, agent_id=proposal.agent_id)
         return proposal
 
     def risk_review(self, proposal_id: str) -> OrderProposal:

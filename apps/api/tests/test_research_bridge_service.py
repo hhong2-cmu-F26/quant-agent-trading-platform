@@ -1,4 +1,6 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from threading import Barrier
 
 import pytest
 
@@ -9,12 +11,13 @@ from trading_platform_api.models import AccountState, Agent, AgentRole, AgentTas
 from trading_platform_api.orders import OrderWorkflow
 from trading_platform_api.research.bridge_service import ResearchBridgeService
 from trading_platform_api.risk import RiskEngine
+from trading_platform_api.sqlite_store import SQLiteStore
 from trading_platform_api.store import InMemoryStore
 from trading_platform_api.worker import build_default_worker
 
 
-def setup(rating="Buy", trade_date="2025-01-02"):
-    store = InMemoryStore()
+def setup(rating="Buy", trade_date="2025-01-02", store=None):
+    store = store if store is not None else InMemoryStore()
     agent = AgentOS(store).register_agent(Agent(name="pm", role=AgentRole.MARKET_RESEARCH))
     store.save_price_bars([PriceBar(symbol="AAPL", timestamp=datetime(2025, 1, 1, tzinfo=UTC) + timedelta(days=i),
                                     open=1, high=1, low=1, close=100.0 + i) for i in range(5)])
@@ -87,3 +90,49 @@ def test_bridge_proposal_passes_the_existing_gates():
     asyncio.run(workflow.broker_review(proposal_id))
     with pytest.raises(ValueError, match="manual execution approval required"):
         workflow.approve_for_execution(proposal_id)
+
+
+@pytest.mark.parametrize("use_sqlite", [False, True])
+def test_concurrent_bridge_requests_share_one_proposal(monkeypatch, tmp_path, use_sqlite):
+    path = tmp_path / "shared.db"
+    repository = SQLiteStore(path) if use_sqlite else InMemoryStore()
+    store, _, run, _, first_service = setup(store=repository)
+    second_store = SQLiteStore(path) if use_sqlite else store
+    second_service = ResearchBridgeService(OrderWorkflow(second_store, RiskEngine(), MockRobinhoodGateway()))
+    barrier = Barrier(2, timeout=5)
+
+    def reference_price(symbol, trade_date):
+        barrier.wait()
+        return 101.0, "test"
+
+    services = (first_service, second_service)
+    for service in services:
+        monkeypatch.setattr(service, "reference_price", reference_price)
+    with ThreadPoolExecutor(2) as threads:
+        results = list(threads.map(lambda service: service.propose(run.id), services))
+
+    assert {result["action"] for result in results} == {"buy", "existing"}
+    assert len(store.list_proposals()) == 1
+    assert {result["proposal_id"] for result in results} == {store.get_research_run(run.id).proposal_id}
+    assert sum(event["event_type"] == "order_proposed" for event in store.list_audit_events()) == 1
+
+
+def test_bridge_transaction_rolls_back_proposal_if_run_update_fails(monkeypatch, tmp_path):
+    store, _, run, _, service = setup(store=SQLiteStore(tmp_path / "rollback.db"))
+    write_object = store._write_object
+
+    def reject_run_write(conn, kind, object_id, model):
+        if kind == "research_run":
+            raise RuntimeError("run write failed")
+        return write_object(conn, kind, object_id, model)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "_write_object", reject_run_write)
+        with pytest.raises(RuntimeError, match="run write failed"):
+            service.propose(run.id)
+
+    assert store.list_proposals() == []
+    assert store.get_research_run(run.id).proposal_id is None
+    proposal_id = service.propose(run.id)["proposal_id"]
+    assert store.get_research_run(run.id).proposal_id == proposal_id
+    assert store.get_proposal(proposal_id) is not None

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from threading import Lock
 from typing import Protocol
 
 from .market_data import PriceBar
@@ -70,6 +71,7 @@ class Repository(Protocol):
     def list_parameter_changes(self, strategy_id: str | None = None, status: str | None = None, limit: int = 50) -> list[StrategyParameterChange]: ...
     def save_research_run(self, run: ResearchRun) -> ResearchRun: ...
     def get_research_run(self, run_id: str) -> ResearchRun | None: ...
+    def record_research_plan(self, run_id: str, proposal: OrderProposal | None, outcome: str) -> tuple[str | None, bool]: ...
     def list_research_runs(self, symbol: str | None = None, limit: int = 50) -> list[ResearchRun]: ...
     def save_decision_outcome(self, outcome: DecisionOutcome) -> DecisionOutcome: ...
     def get_decision_outcome(self, research_run_id: str) -> DecisionOutcome | None: ...
@@ -96,6 +98,7 @@ class InMemoryStore:
     research_runs: dict[str, ResearchRun] = field(default_factory=dict)
     decision_outcomes: dict[str, DecisionOutcome] = field(default_factory=dict)
     audit_events: list[dict] = field(default_factory=list)
+    _research_plan_lock: Lock = field(default_factory=Lock, init=False, repr=False, compare=False)
 
     def add_agent(self, agent: Agent) -> Agent:
         self.agents[agent.id] = agent
@@ -287,6 +290,20 @@ class InMemoryStore:
 
     def get_research_run(self, run_id: str) -> ResearchRun | None:
         return self.research_runs.get(run_id)
+
+    def record_research_plan(self, run_id: str, proposal: OrderProposal | None, outcome: str) -> tuple[str | None, bool]:
+        """Store a plan and its optional proposal together, preserving any existing proposal."""
+        with self._research_plan_lock:
+            run = self.research_runs.get(run_id)
+            if run is None:
+                raise ValueError("research run not found")
+            if run.proposal_id:
+                return run.proposal_id, False
+            proposal_id = proposal.id if proposal else None
+            if proposal:
+                self.proposals[proposal.id] = proposal
+            self.research_runs[run_id] = run.model_copy(update={"proposal_id": proposal_id, "bridge_outcome": outcome})
+            return proposal_id, True
 
     def list_research_runs(self, symbol: str | None = None, limit: int = 50) -> list[ResearchRun]:
         runs = list(self.research_runs.values())

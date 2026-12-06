@@ -263,6 +263,22 @@ class SQLiteStore:
     def get_research_run(self, run_id: str) -> ResearchRun | None:
         return self._get("research_run", run_id, ResearchRun)
 
+    def record_research_plan(self, run_id: str, proposal: OrderProposal | None, outcome: str) -> tuple[str | None, bool]:
+        """Store a plan and its optional proposal together, preserving any existing proposal."""
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            run = self._read_object(conn, "research_run", run_id, ResearchRun)
+            if run is None:
+                raise ValueError("research run not found")
+            if run.proposal_id:
+                return run.proposal_id, False
+            run.proposal_id = proposal.id if proposal else None
+            run.bridge_outcome = outcome
+            if proposal:
+                self._write_object(conn, "proposal", proposal.id, proposal)
+            self._write_object(conn, "research_run", run_id, run)
+            return run.proposal_id, True
+
     def list_research_runs(self, symbol: str | None = None, limit: int = 50) -> list[ResearchRun]:
         runs = self._list("research_run", ResearchRun)
         if symbol is not None:
@@ -312,28 +328,31 @@ class SQLiteStore:
 
     def _put(self, kind: str, object_id: str, model: BaseModel) -> None:
         with self._connect() as conn:
-            conn.execute(
-                """
-                INSERT INTO objects (kind, id, payload_json, updated_at)
-                VALUES (?, ?, ?, ?)
-                ON CONFLICT(kind, id) DO UPDATE SET
-                    payload_json = excluded.payload_json,
-                    updated_at = excluded.updated_at
-                """,
-                (
-                    kind,
-                    object_id,
-                    model.model_dump_json(),
-                    utc_now().isoformat(),
-                ),
-            )
+            self._write_object(conn, kind, object_id, model)
+
+    @staticmethod
+    def _write_object(conn: sqlite3.Connection, kind: str, object_id: str, model: BaseModel) -> None:
+        conn.execute(
+            """
+            INSERT INTO objects (kind, id, payload_json, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(kind, id) DO UPDATE SET
+                payload_json = excluded.payload_json,
+                updated_at = excluded.updated_at
+            """,
+            (kind, object_id, model.model_dump_json(), utc_now().isoformat()),
+        )
 
     def _get(self, kind: str, object_id: str, model_type: type[ModelT]) -> ModelT | None:
         with self._connect() as conn:
-            row = conn.execute(
-                "SELECT payload_json FROM objects WHERE kind = ? AND id = ?",
-                (kind, object_id),
-            ).fetchone()
+            return self._read_object(conn, kind, object_id, model_type)
+
+    @staticmethod
+    def _read_object(conn: sqlite3.Connection, kind: str, object_id: str, model_type: type[ModelT]) -> ModelT | None:
+        row = conn.execute(
+            "SELECT payload_json FROM objects WHERE kind = ? AND id = ?",
+            (kind, object_id),
+        ).fetchone()
         if row is None:
             return None
         return model_type.model_validate_json(row["payload_json"])
