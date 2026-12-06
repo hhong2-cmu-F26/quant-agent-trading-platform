@@ -855,7 +855,9 @@ async def run_stored_momentum_backtest(request: StoredMomentumBacktestRequest):
 
 @app.get("/backtests")
 async def list_backtests(symbol: str | None = None, limit: int = 50) -> dict:
-    return {"backtests": repository.list_backtests(symbol=symbol, limit=limit)}
+    from .research.backtest import backtest_for_display
+
+    return {"backtests": [backtest_for_display(record) for record in repository.list_backtests(symbol=symbol, limit=limit)]}
 
 
 @app.post("/backtests/scores")
@@ -879,7 +881,9 @@ async def score_backtests(request: StrategyScoringRequest):
 
 @app.get("/backtests/{backtest_id}")
 async def get_backtest(backtest_id: str):
+    from .research.backtest import backtest_for_display
+
     record = repository.get_backtest(backtest_id)
     if not record:
         raise HTTPException(status_code=404, detail="backtest not found")
-    return record
+    return backtest_for_display(record)

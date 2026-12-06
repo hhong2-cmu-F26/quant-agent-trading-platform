@@ -5,6 +5,7 @@ from datetime import date
 from typing import Any
 
 from .models import BrokerOrderStatus, DailyReviewReport, ObservationStatus
+from .research.bridge import STRATEGY_ID as RESEARCH_STRATEGY_ID
 from .store import Repository
 
 
@@ -89,18 +90,19 @@ class DailyReviewService:
         return self.store.list_tasks(status="failed", limit=limit)
 
     def _performance_summary(self, backtests: list[Any]) -> dict[str, Any]:
-        if not backtests:
+        portfolios = [record for record in backtests if record.strategy_id != RESEARCH_STRATEGY_ID]
+        if not portfolios:
             return {
-                "backtest_count": 0,
+                "backtest_count": len(backtests),
                 "best_return_pct": None,
                 "worst_drawdown_pct": None,
                 "average_return_pct": None,
                 "trade_count": 0,
             }
 
-        returns = [float(record.metrics.get("return_pct", 0.0)) for record in backtests]
-        drawdowns = [float(record.metrics.get("max_drawdown_pct", 0.0)) for record in backtests]
-        trade_count = sum(int(record.metrics.get("trade_count", 0)) for record in backtests)
+        returns = [float(record.metrics.get("return_pct", 0.0)) for record in portfolios]
+        drawdowns = [float(record.metrics.get("max_drawdown_pct", 0.0)) for record in portfolios]
+        trade_count = sum(int(record.metrics.get("trade_count", 0)) for record in portfolios)
         return {
             "backtest_count": len(backtests),
             "best_return_pct": round(max(returns), 4),

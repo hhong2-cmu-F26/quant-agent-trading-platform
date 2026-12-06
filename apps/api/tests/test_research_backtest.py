@@ -15,7 +15,7 @@ def add_spy(store):
                                     low=399, close=400) for i in range(220)])
 
 
-def test_backtest_runs_grid_settles_and_records_scorecard_metrics():
+def test_backtest_runs_grid_settles_and_records_decision_metrics():
     store = InMemoryStore()
     service = make_service(store)
     add_spy(store)
@@ -29,11 +29,11 @@ def test_backtest_runs_grid_settles_and_records_scorecard_metrics():
     metrics = record.metrics
     assert metrics["decision_count"] == 2 and metrics["unsettled_count"] == 0
     assert metrics["by_rating"]["Overweight"]["hit_rate"] == 1.0  # rising AAPL, flat SPY
-    assert metrics["return_pct"] > 0 and metrics["trade_count"] == 2
+    assert "return_pct" not in metrics and "trade_count" not in metrics
     assert store.list_proposals() == []
     assert store.list_backtests()[0].id == record.id
     card = StrategyScorer().score([record])[0]
-    assert card.strategy_id == STRATEGY_ID and card.trade_count == 2 and card.directional_hit_rate == 1.0
+    assert card.strategy_id == STRATEGY_ID and card.rank is None and card.directional_hit_rate == 1.0
     assert backtest_summary(record)["directional_hit_rate"] == 1.0
 
 
@@ -63,4 +63,4 @@ def test_research_backtest_worker_task():
     assert worker.run_once().succeeded == 1
     result = store.list_tasks(status="completed")[0].result
     assert result["strategy_id"] == STRATEGY_ID and result["decision_count"] == 3
-    assert store.get_backtest(result["backtest_id"]).metrics["trade_count"] == 3
+    assert store.get_backtest(result["backtest_id"]).metrics["decision_count"] == 3

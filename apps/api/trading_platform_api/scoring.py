@@ -5,19 +5,20 @@ from dataclasses import dataclass
 from pydantic import BaseModel, Field
 
 from .models import BacktestRecord
+from .research.bridge import STRATEGY_ID as RESEARCH_STRATEGY_ID
 
 
 class StrategyScoreCard(BaseModel):
     backtest_id: str
     strategy_id: str
     symbol: str
-    score: float
-    rank: int = 0
-    return_pct: float = 0.0
-    max_drawdown_pct: float = 0.0
+    score: float | None = None
+    rank: int | None = None
+    return_pct: float | None = None
+    max_drawdown_pct: float | None = None
     out_of_sample_return_pct: float | None = None
-    trade_count: int = 0
-    rejected_trade_count: int = 0
+    trade_count: int | None = None
+    rejected_trade_count: int | None = None
     # Set for research (LLM) backtests: share of Buy/Overweight/Underweight/Sell calls
     # that beat the benchmark in the called direction. Reported, not scored.
     directional_hit_rate: float | None = None
@@ -57,9 +58,24 @@ class StrategyScorer:
         self.config = config or StrategyScoringConfig()
 
     def score(self, records: list[BacktestRecord]) -> list[StrategyScoreCard]:
-        cards = [self._score_record(record) for record in records]
+        cards = [self._score_record(record) for record in records if record.strategy_id != RESEARCH_STRATEGY_ID]
         cards.sort(key=lambda card: (card.score, card.return_pct, -card.max_drawdown_pct), reverse=True)
-        return [card.model_copy(update={"rank": index + 1}) for index, card in enumerate(cards)]
+        ranked = [card.model_copy(update={"rank": index + 1}) for index, card in enumerate(cards)]
+        return ranked + [self._research_card(record) for record in records if record.strategy_id == RESEARCH_STRATEGY_ID]
+
+    def _research_card(self, record: BacktestRecord) -> StrategyScoreCard:
+        hit_rate = record.metrics.get("directional_hit_rate")
+        reasons = ["decision_replay_has_no_portfolio_simulation"]
+        failed = int(self._number(record.metrics.get("failed_count")))
+        if failed:
+            reasons.append(f"failed_research_runs:{failed}")
+        return StrategyScoreCard(
+            backtest_id=record.id,
+            strategy_id=record.strategy_id,
+            symbol=record.symbol,
+            directional_hit_rate=self._number(hit_rate) if hit_rate is not None else None,
+            reasons=reasons,
+        )
 
     def _score_record(self, record: BacktestRecord) -> StrategyScoreCard:
         metrics = record.metrics or {}
@@ -85,9 +101,6 @@ class StrategyScorer:
         if trade_count < self.config.min_trades:
             score -= self.config.low_trade_penalty
             reasons.append("insufficient_trade_count")
-        failed = int(self._number(metrics.get("failed_count")))
-        if failed:
-            reasons.append(f"failed_research_runs:{failed}")
         if max_drawdown_pct:
             reasons.append(f"drawdown_penalty:{max_drawdown_pct * self.config.drawdown_weight:.2f}")
 
@@ -101,8 +114,6 @@ class StrategyScorer:
             out_of_sample_return_pct=out_of_sample_return_pct,
             trade_count=trade_count,
             rejected_trade_count=rejected_trade_count,
-            directional_hit_rate=(None if metrics.get("directional_hit_rate") is None
-                                  else self._number(metrics.get("directional_hit_rate"))),
             reasons=reasons,
         )
 

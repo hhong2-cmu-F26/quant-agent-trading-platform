@@ -281,8 +281,9 @@ python -m trading_platform_api.worker_service --max-iterations 1 --poll-interval
 `symbols`, `start_date`, `end_date`, `every_n_days`, optional `analysts`;
 at most 200 runs), settles each decision against SPY over five trading days,
 and stores a `llm_multi_agent_v1` backtest with per-rating hit rate and alpha.
-`strategy.score_backtests` then ranks it beside momentum. Each cell costs one
-full set of model calls, so start with a small grid.
+`strategy.score_backtests` displays its directional hit rate as an unranked
+entry. Return, drawdown, and rank apply to backtests that simulate a portfolio.
+Each cell costs one full set of model calls, so start with a small grid.
 
 The durable worker understands these task kinds:
 

@@ -1,13 +1,10 @@
 # Adapted from TradingAgents tradingagents/backtest.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform: scores DecisionOutcome records and
-# adds long-only portfolio metrics in the shape StrategyScorer reads.
+# Modified for quant-agent-trading-platform: scores DecisionOutcome records.
 # See third_party/README.md.
-"""Score settled research decisions: per-rating hit rates and alpha, plus a long-only
-equity curve so the LLM strategy ranks beside rule-based backtests."""
+"""Score settled research decisions by directional hit rate and alpha."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -15,8 +12,10 @@ from ..models import DecisionOutcome
 
 # What each rating claims will happen. Hold claims no direction.
 DIRECTION = {"Buy": 1, "Overweight": 1, "Hold": 0, "Underweight": -1, "Sell": -1}
-# Long-only exposure the bridge would take for each rating (fraction of target notional).
-LONG_WEIGHT = {"Buy": 1.0, "Overweight": 0.5}
+DECISION_METRICS_NOTE = (
+    "Scores measure each decision against its benchmark. The replay does not simulate "
+    "a portfolio or allocate capital across overlapping holding windows."
+)
 
 
 def iter_grid(start_date: str, end_date: str, every_n_days: int = 1, today: str | None = None,
@@ -39,15 +38,8 @@ def iter_grid(start_date: str, end_date: str, every_n_days: int = 1, today: str 
     return dates
 
 
-@dataclass
-class RatingScore:
-    count: int
-    hit_rate: float | None
-    mean_alpha: float
-
-
 def summarize(outcomes: list[DecisionOutcome]) -> dict[str, Any]:
-    """Per-rating scores and long-only metrics (``return_pct``, ``max_drawdown_pct``, ``trade_count``)."""
+    """Report per-rating statistics and the combined directional hit rate."""
     ordered = sorted(outcomes, key=lambda o: (o.trade_date, o.symbol))
     by_rating: dict[str, dict[str, Any]] = {}
     for rating in dict.fromkeys(o.rating for o in ordered):
@@ -62,16 +54,6 @@ def summarize(outcomes: list[DecisionOutcome]) -> dict[str, Any]:
     directional = [o for o in ordered if DIRECTION.get(o.rating, 0)]
     hits = sum(o.alpha_return * DIRECTION[o.rating] > 0 for o in directional)
 
-    equity, peak, max_drawdown, trades = 1.0, 1.0, 0.0, 0
-    for o in ordered:
-        weight = LONG_WEIGHT.get(o.rating, 0.0)
-        if not weight:
-            continue
-        trades += 1
-        equity *= 1 + weight * o.raw_return
-        peak = max(peak, equity)
-        max_drawdown = max(max_drawdown, (peak - equity) / peak)
-
     holding = sorted({o.holding_days for o in ordered})
     return {
         "decision_count": len(ordered),
@@ -80,12 +62,6 @@ def summarize(outcomes: list[DecisionOutcome]) -> dict[str, Any]:
         "mean_directional_alpha": (sum(o.alpha_return * DIRECTION[o.rating] for o in directional) / len(directional)
                                    if directional else None),
         "by_rating": by_rating,
-        "return_pct": round((equity - 1) * 100, 4),
-        "max_drawdown_pct": round(max_drawdown * 100, 4),
-        "trade_count": trades,
-        "rejected_trade_count": 0,
         "holding_days": holding,
-        "notes": ("Long-only curve compounds each Buy (full) and Overweight (half) decision's holding-window "
-                  "return in date order; overlapping windows are not netted, and one model sample per cell "
-                  "makes the figures indicative rather than repeatable."),
+        "notes": DECISION_METRICS_NOTE,
     }

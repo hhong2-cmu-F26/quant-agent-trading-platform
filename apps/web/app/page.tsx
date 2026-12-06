@@ -681,13 +681,13 @@ function Research({ data, onRefresh, onError }: { data: DashboardData; onRefresh
           <tbody>
             {data.scores.map((score) => (
               <tr key={score.backtest_id}>
-                <td>{score.rank}</td>
+                <td>{score.rank ?? "Unranked"}</td>
                 <td>{score.strategy_id}</td>
                 <td>{score.symbol}</td>
-                <td>{score.score.toFixed(2)}</td>
-                <td>{score.return_pct.toFixed(2)}%</td>
+                <td>{score.score?.toFixed(2) ?? "-"}</td>
+                <td>{score.return_pct == null ? "-" : `${score.return_pct.toFixed(2)}%`}</td>
                 <td>{score.out_of_sample_return_pct == null ? "-" : `${score.out_of_sample_return_pct.toFixed(2)}%`}</td>
-                <td>{score.max_drawdown_pct.toFixed(2)}%</td>
+                <td>{score.max_drawdown_pct == null ? "-" : `${score.max_drawdown_pct.toFixed(2)}%`}</td>
                 <td>{score.directional_hit_rate == null ? "-" : `${(score.directional_hit_rate * 100).toFixed(0)}%`}</td>
                 <td title={score.broker_trade_count == null ? "No broker results recorded" : `${score.broker_trade_count} trades, ${score.broker_win_rate == null ? "-" : (score.broker_win_rate * 100).toFixed(0) + "%"} won`}>
                   {score.broker_realized_gain == null ? "-" : money(score.broker_realized_gain)}
@@ -714,8 +714,8 @@ function Research({ data, onRefresh, onError }: { data: DashboardData; onRefresh
               <tr key={record.id}>
                 <td>{record.symbol}</td>
                 <td>{record.strategy_id}</td>
-                <td>{metric(record.metrics.trade_count)}</td>
-                <td>{metric(record.metrics.return_pct)}%</td>
+                <td>{record.metrics.trade_count == null ? "-" : metric(record.metrics.trade_count)}</td>
+                <td>{record.metrics.return_pct == null ? "-" : `${metric(record.metrics.return_pct)}%`}</td>
                 <td>{marketRegime(record.metrics.grouped_performance)}</td>
                 <td>{time(record.created_at)}</td>
               </tr>
