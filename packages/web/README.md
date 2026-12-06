@@ -8,8 +8,8 @@ results from the [trading API](../api/README.md).
 Use Node.js 22. From the repository root, run these commands.
 
 ```sh
-npm --prefix apps/web ci
-npm --prefix apps/web run dev
+npm --prefix packages/web ci
+npm --prefix packages/web run dev
 ```
 
 Open http://localhost:3000. The browser calls the API at
@@ -18,6 +18,6 @@ building to change that address. The dashboard stores the API token in the
 browser under `localStorage.tradingPlatformApiToken`.
 
 ```sh
-npm --prefix apps/web run typecheck
-npm --prefix apps/web run build
+npm --prefix packages/web run typecheck
+npm --prefix packages/web run build
 ```

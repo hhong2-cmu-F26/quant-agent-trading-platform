@@ -50,7 +50,7 @@ Concretely:
 | `agents/schemas.py`, `structured.py`, `rating.py` | `research/schemas.py` etc. | Keep the 5-tier rating and `REVIEW`. Add `symbol`, `run_id`, `as_of` fields. |
 | `agents/analysts/*`, `researchers/*`, `trader/`, `risk_mgmt/*`, `managers/*` | `research/agents/` | Prompts unchanged at first. Drop i18n. Replace the portfolio context source (below). |
 | `graph/setup.py`, `conditional_logic.py`, `propagation.py`, `analyst_execution.py` | `research/graph.py` | Keep the analyst subgraphs, tool-round cap and full path maps. |
-| `graph/checkpointer.py` | `research/checkpoint.py` | SQLite checkpoints in `apps/data/cache/checkpoints/`, so a crashed run can resume. |
+| `graph/checkpointer.py` | `research/checkpoint.py` | SQLite checkpoints in `data/cache/checkpoints/`, so a crashed run can resume. |
 | `dataflows/date_window.py`, `symbols.py`, `errors.py` | `market_data/` | These are the point-in-time rules. Required for honest backtests. |
 | `dataflows/router.py` + `vendors/yahoo/*`, `sec_edgar.py`, `fred.py`, `alpha_vantage/*` | `market_data/vendors/` | Every OHLCV fetch also writes to `price_bars` and runs `DataQualityChecker`. |
 | `portfolio.py` (`PortfolioContext`) | `research/portfolio_context.py` | Built from the store's broker-synced `AccountState` and positions, never from a JSON file. |

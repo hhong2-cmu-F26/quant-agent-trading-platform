@@ -20,7 +20,7 @@ USER platform
 VOLUME ["/data"]
 
 FROM platform AS worker
-COPY apps/worker/run.py ./worker.py
+COPY packages/worker/run.py ./worker.py
 CMD ["python", "worker.py", "--schedule"]
 
 FROM platform AS api

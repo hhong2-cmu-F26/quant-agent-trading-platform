@@ -101,7 +101,7 @@ Add Next.js dashboard:
 
 Current status:
 
-- `apps/web` contains the first Next.js operator dashboard
+- `packages/web` contains the first Next.js operator dashboard
 - dashboard sections cover account state, agents, tasks, proposals, broker orders, backtests, strategy scores, and audit events
 - API access is isolated in a typed client so backend contracts stay visible
 

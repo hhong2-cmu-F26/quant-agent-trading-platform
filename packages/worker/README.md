@@ -3,7 +3,7 @@
 The worker processes durable tasks in the API's SQLite database. With the
 scheduler enabled, it also queues research, ingestion, and review jobs on
 trading days. Its entry point is `run.py`, which delegates to the
-[shared Python package](../../packages/trading-platform/README.md).
+[shared Python package](../trading-platform/README.md).
 
 ## Run locally
 
@@ -12,7 +12,7 @@ broker settings as the [API](../api/README.md).
 
 ```sh
 python -m pip install -e ./packages/trading-platform
-python apps/worker/run.py
+python packages/worker/run.py
 ```
 
 Use `--schedule` to enable scheduling or `--tick` to queue due jobs from

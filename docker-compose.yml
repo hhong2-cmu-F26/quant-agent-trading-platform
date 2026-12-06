@@ -27,7 +27,7 @@ services:
     <<: *platform
     build: &python-build
       context: .
-      dockerfile: apps/api/Dockerfile
+      dockerfile: packages/api/Dockerfile
       target: api
     ports:
       - "8000:8000"
@@ -48,7 +48,7 @@ services:
 
   web:
     build:
-      context: ./apps/web
+      context: ./packages/web
       args:
         NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
     ports:
