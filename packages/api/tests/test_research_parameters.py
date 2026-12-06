@@ -26,6 +26,7 @@ def attach_eval(store, change):
             change_id=change.id,
             case_ids=["golden_test"],
             status=EvalRunStatus.COMPLETED,
+            metrics={"case_count": 1, "completed_count": 1, "failed_count": 0},
         )
     )
     change.evidence = {**change.evidence, "eval_run_id": record.id}

@@ -70,6 +70,9 @@ the dashboard type-check and build, and the compose check.
 - **Replays see less than live runs.** They read the copied bars, news and
   fundamentals only; tools backed by other vendors (global news, statements,
   StockTwits, Reddit, FRED, Polymarket, Robinhood) report "unavailable".
+- **Evals share the daily token budget.** A replay is a real model run, so its
+  tokens count against `TRADING_PLATFORM_LLM_DAILY_TOKEN_BUDGET`. A large eval
+  run early in the day can leave too little for the scheduled cycle.
 
 - **Duplicate key in the Live Safety table.** Two issues with the same code and
   message share a React key, so the dashboard shows a "1 Issue" warning in

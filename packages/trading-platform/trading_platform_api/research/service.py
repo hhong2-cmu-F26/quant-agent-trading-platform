@@ -69,6 +69,7 @@ class ResearchService:
         self.settings = settings or LLMSettings.from_env()
         self._models_before_governance: dict[str, str] | None = None
         self.gate_config = GateConfig.from_env()
+        self._custom_llm_factory = llm_factory
         self._llm_factory = llm_factory or (
             lambda: LLMPair.from_settings(self.settings)
         )
@@ -98,6 +99,29 @@ class ResearchService:
             if use_memory
             else None
         )
+
+    def replica(self) -> "ResearchService":
+        """A service with its own model settings and clients, for eval replays.
+
+        A replay switches models to the parameters it tests; doing that on a
+        separate instance keeps live runs on the shared service unaffected.
+        """
+        clone = ResearchService(
+            self.store,
+            llm_factory=self._custom_llm_factory,
+            settings=self.settings,
+            ingestion=self.market_tools.ingestion,
+            research_vendor=self.research_vendor,
+            graph_config=self.graph_config,
+            profile_lookup=self.profile_lookup,
+            use_memory=False,
+            data_sources=self.data_sources,
+        )
+        clone.gate_config = self.gate_config
+        # Governed model switches restore to the models in force before governance.
+        if self._models_before_governance is not None:
+            clone.settings = replace(self.settings, **self._models_before_governance)
+        return clone
 
     @property
     def llms(self) -> LLMPair:

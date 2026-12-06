@@ -272,7 +272,10 @@ alpha per rating, the evidence gate's pass rate and tokens. An eval of a change
 is attached to it; `GET /strategy-parameters/changes/{id}/eval` shows it next to
 the active settings' latest eval, and `GET /research/evals/compare?base=&candidate=`
 lines two evals up case by case. The dashboard's Evals tab does all of this.
-Eval runs are never settled into decision memory or proposed as orders.
+Eval runs are never settled into decision memory or proposed as orders, and
+they are left out of `GET /research/runs` unless `include_evals=true`. Their
+tokens count against the daily token budget like any run, so run a large eval
+after the day's cycle. An eval counts for an approval only if every case ran.
 
 ## Research from the command line
 

@@ -27,6 +27,7 @@ from .execution_policy import ExecutionPolicy, ExecutionPolicyConfig
 from .live_safety import LiveSafetyConfig, LiveSafetyService
 from .market_data import DataQualityChecker, FeatureEngine, PriceBar
 from .models import (
+    is_eval_run,
     AccountState,
     Agent,
     AgentMessage,
@@ -804,9 +805,17 @@ async def run_research(request: ResearchRequest):
 
 
 @app.get("/research/runs")
-async def list_research_runs(symbol: str | None = None, limit: int = 50):
-    """Runs without their evidence text (it can be large); fetch one run for the full text."""
-    runs = repository.list_research_runs(symbol=symbol, limit=limit)
+async def list_research_runs(
+    symbol: str | None = None, limit: int = 50, include_evals: bool = False
+):
+    """Runs without their evidence text (it can be large); fetch one run for the full text.
+
+    Eval replay runs are left out unless ``include_evals`` is set."""
+    runs = repository.list_research_runs(
+        symbol=symbol, limit=limit if include_evals else 10_000
+    )
+    if not include_evals:
+        runs = [run for run in runs if not is_eval_run(run)][:limit]
     return {
         "runs": [
             run.model_copy(

@@ -342,8 +342,8 @@ def test_change_is_approved_only_with_its_eval_and_shows_the_active_one():
     assert view["comparison"]["shared_case_count"] == 3
     approved = governance.approve(change.id)
     assert approved.approved_snapshot_id
-    # The new snapshot has no eval of its own yet.
-    assert approval_view(store, approved)["active_eval"] is None
+    # The eval the change was approved on is the new snapshot's baseline.
+    assert approval_view(store, approved)["active_eval"]["eval_id"] == eval_id
 
 
 def test_eval_with_other_parameters_does_not_count_for_a_change():
@@ -402,3 +402,52 @@ def test_backtest_decisions_become_candidates():
     add_spy(store)
     run_research_backtest(service, ["AAPL"], "2024-12-02", "2024-12-13", every_n_days=7)
     assert mine_golden_cases(store, threshold=0.001)["by_selection"]["clear_win"] == 2
+
+
+def test_an_eval_with_failed_cases_does_not_count_for_a_change():
+    store = approved_set()
+    service = offline_service(store)
+    governance = ParameterGovernanceService(store)
+    change = governance.propose(STRATEGY_ID, {"max_debate_rounds": 2})
+
+    class Failing:
+        def analyze(self, *args, **kwargs):
+            raise RuntimeError("model not found")
+
+    service.replica = lambda: Failing()
+    record = run_golden_eval(service, change_id=change.id)
+    assert record.status == EvalRunStatus.COMPLETED
+    assert (
+        record.metrics["completed_count"] == 0 and record.metrics["failed_count"] == 3
+    )
+    with pytest.raises(ValueError, match="failed case"):
+        governance.approve(change.id)
+
+
+def test_eval_models_do_not_reach_the_shared_service():
+    store = approved_set()
+    service = offline_service(store)
+    record = run_golden_eval(service, parameters={"deep_model": "other-model"})
+    run = store.get_research_run(record.cases[0]["research_run_id"])
+    assert run.deep_model == "other-model"
+    assert service.settings.deep_model != "other-model" and service._llms is None
+
+
+def test_research_runs_route_leaves_out_eval_runs(tmp_path, monkeypatch):
+    import importlib
+
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setenv("TRADING_PLATFORM_DB_PATH", str(tmp_path / "api.db"))
+    import trading_platform_api.main as main
+
+    main = importlib.reload(main)
+    main.repository.save_research_run(
+        ResearchRun(symbol="AAPL", trade_date="2024-12-02")
+    )
+    main.repository.save_research_run(
+        ResearchRun(symbol="AAPL", trade_date="2024-12-02", agent_id="eval:eval_1")
+    )
+    client = TestClient(main.app)
+    assert len(client.get("/research/runs").json()["runs"]) == 1
+    assert len(client.get("/research/runs?include_evals=true").json()["runs"]) == 2

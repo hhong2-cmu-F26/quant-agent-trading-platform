@@ -115,6 +115,9 @@ def run_golden_eval(
 ) -> EvalRun:
     """Replay every approved case with the active parameters, ``parameters``, or a proposed change's."""
     store = service.store
+    # Its own instance: switching models for the tested parameters mustn't reach
+    # live runs on the shared service.
+    replayer = service.replica()
     if parameters is not None and change_id:
         raise ValueError("give parameters or change_id, not both")
     params, snapshot_id, change = _resolve_parameters(store, parameters, change_id)
@@ -161,7 +164,7 @@ def run_golden_eval(
             rows.append(_row(case, error=f"not run: {stopped}"))
             continue
         try:
-            run = service.analyze(
+            run = replayer.analyze(
                 case.symbol,
                 trade_date=case.trade_date,
                 agent_id=f"{EVAL_AGENT_PREFIX}{record.id}",
@@ -329,6 +332,13 @@ def require_eval(store: Repository, change: StrategyParameterChange) -> EvalRun:
         )
     if record.status != EvalRunStatus.COMPLETED or not record.case_ids:
         raise ValueError(f"eval {record.id} did not complete on the golden set")
+    failed = int(record.metrics.get("failed_count") or 0)
+    if failed:
+        raise ValueError(
+            f"eval {record.id} has {failed} failed case(s); rerun it so every case is scored"
+        )
+    if not record.metrics.get("completed_count"):
+        raise ValueError(f"eval {record.id} scored no cases")
     if record.parameters != change.proposed_parameters:
         raise ValueError(
             f"eval {record.id} ran with different parameters than this change"
@@ -337,12 +347,18 @@ def require_eval(store: Repository, change: StrategyParameterChange) -> EvalRun:
 
 
 def active_eval(store: Repository) -> EvalRun | None:
-    """The latest completed eval of the active snapshot (or of the defaults when none is active)."""
+    """The latest completed eval of the active snapshot, including the one its change was approved on
+    (or of the defaults when none is active)."""
     params, snapshot_id = active_research_parameters(store)
+    snapshot = store.get_parameter_snapshot(snapshot_id) if snapshot_id else None
+    approved_change = snapshot.approved_change_id if snapshot else None
     for record in store.list_eval_runs(limit=500):
-        if record.status != EvalRunStatus.COMPLETED or record.change_id:
+        if record.status != EvalRunStatus.COMPLETED or record.parameters != params:
             continue
-        if record.parameter_snapshot_id == snapshot_id and record.parameters == params:
+        if record.change_id is None and record.parameter_snapshot_id == snapshot_id:
+            return record
+        # The eval that justified the active snapshot's approval ran on its parameters.
+        if record.change_id is not None and record.change_id == approved_change:
             return record
     return None
 
