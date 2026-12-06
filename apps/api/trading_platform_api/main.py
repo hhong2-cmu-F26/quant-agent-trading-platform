@@ -53,7 +53,7 @@ agent_os = AgentOS(repository)
 order_workflow = OrderWorkflow(
     repository,
     PortfolioRiskEngine(repository),
-    build_broker_gateway_from_env(),
+    build_broker_gateway_from_env(repository),
     ExecutionPolicy(ExecutionPolicyConfig(allow_auto_submit=True)),
 )
 feature_engine = FeatureEngine()

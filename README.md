@@ -96,6 +96,20 @@ set ROBINHOOD_MCP_ENDPOINT=https://agent.robinhood.com/mcp/trading
 set ROBINHOOD_MCP_TOKEN=your_token_here
 ```
 
+For a dry-run drill, the paper gateway fills orders against stored daily bars
+(ingest them with `market_data.ingest_bars`) and keeps its book in a JSON file
+next to the database:
+
+```bash
+set TRADING_PLATFORM_BROKER_GATEWAY=paper
+set TRADING_PLATFORM_PAPER_STARTING_CASH=100000
+```
+
+A buy limit fills on the first bar dated on or after the order day whose low
+reaches the limit, at the lower of the open and the limit (sells mirror this);
+an order that does not fill on that bar expires. Fills ignore volume and queue
+position, so treat paper results as optimistic.
+
 ## Research LLM
 
 The research agents (adapted from TradingAgents) use Anthropic models by default:
