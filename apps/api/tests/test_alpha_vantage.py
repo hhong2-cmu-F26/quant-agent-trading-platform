@@ -178,11 +178,27 @@ def test_ohlcv_vendor_parses_and_never_serves_past_end():
 def test_default_router_adds_alpha_vantage_only_with_a_key(monkeypatch):
     from trading_platform_api.data.router import default_ohlcv_router
 
+    monkeypatch.setenv("TRADING_PLATFORM_OHLCV_VENDORS", "yfinance,alpha_vantage")
     monkeypatch.setenv("TRADING_PLATFORM_DISABLED_VENDORS", "")
     monkeypatch.delenv("ALPHA_VANTAGE_API_KEY", raising=False)
     assert [v.name for v in default_ohlcv_router().vendors] == ["yahoo"]  # no key, no fallback
     monkeypatch.setenv("ALPHA_VANTAGE_API_KEY", "k")
     assert [v.name for v in default_ohlcv_router().vendors] == ["yahoo", "alpha_vantage"]
+
+
+@pytest.mark.parametrize(("order", "disabled"), [
+    ("yfinance,alpha_vantage,robinhood", "yfinance,alpha_vantage,robinhood"),
+    ("alpha_vantage", ""),
+])
+def test_default_router_reports_an_empty_configured_chain(monkeypatch, order, disabled):
+    from trading_platform_api.data.errors import VendorNotConfiguredError
+    from trading_platform_api.data.router import default_ohlcv_router
+
+    monkeypatch.setenv("TRADING_PLATFORM_OHLCV_VENDORS", order)
+    monkeypatch.setenv("TRADING_PLATFORM_DISABLED_VENDORS", disabled)
+    monkeypatch.delenv("ALPHA_VANTAGE_API_KEY", raising=False)
+    with pytest.raises(VendorNotConfiguredError, match="no configured OHLCV vendor"):
+        default_ohlcv_router()
 
 
 def test_historical_news_reads_the_alpha_vantage_archive_first():

@@ -8,7 +8,7 @@ import logging
 from typing import Protocol
 
 from ..market_data import PriceBar
-from .errors import NoMarketDataError, VendorError, VendorUnavailableError
+from .errors import NoMarketDataError, VendorError, VendorNotConfiguredError, VendorUnavailableError
 
 logger = logging.getLogger(__name__)
 
@@ -75,4 +75,6 @@ def default_ohlcv_router() -> OHLCVRouter:
                 from .vendors.robinhood import RobinhoodResearchVendor
 
                 vendors.append(RobinhoodResearchVendor.from_env())
-    return OHLCVRouter(vendors or [YahooOHLCVVendor()])
+    if not vendors:
+        raise VendorNotConfiguredError("no configured OHLCV vendor is enabled and available")
+    return OHLCVRouter(vendors)
