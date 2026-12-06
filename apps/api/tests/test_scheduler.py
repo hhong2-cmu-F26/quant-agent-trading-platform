@@ -23,10 +23,11 @@ def test_jobs_queue_once_after_their_time():
     assert first[0].payload == {"watchlist": ["AAPL", "MSFT"], "analysts": ["market"], "schedule_job": "pre_open_cycle",
                                 "schedule_date": "2025-03-03", "trade_date": "2025-03-03"}
     assert scheduler.tick(at(3, 12, 0)) == []
-    assert sorted(t.kind for t in scheduler.tick(at(3, 17, 0))) == ["daily_review.generate",
-                                                                    "research.settle_decisions"]
+    assert sorted(t.kind for t in scheduler.tick(at(3, 17, 0))) == [
+        "daily_review.generate", "market_data.ingest_fundamentals", "market_data.ingest_news",
+        "research.settle_decisions"]
     assert scheduler.tick(at(3, 18, 0)) == []
-    assert len(scheduler.tick(at(4, 17, 0))) == 3
+    assert len(scheduler.tick(at(4, 17, 0))) == 5
 
 
 def test_weekend_and_empty_watchlist():

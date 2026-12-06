@@ -5,10 +5,12 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import asyncio
+import os
 from datetime import datetime, timedelta
 
 from .backtest import MomentumBacktestConfig, MomentumBacktestEngine, backtest_record_from_result
 from .broker_order_sync import BrokerOrderSyncService
+from .data.documents import DocumentIngestionService
 from .data.ingestion import BarIngestionService
 from .daily_review import DailyReviewService
 from .live_safety import LiveSafetyConfig, LiveSafetyService
@@ -28,6 +30,25 @@ if TYPE_CHECKING:
 from .strategy import MomentumStrategy, MomentumStrategyConfig
 
 TaskHandler = Callable[[AgentTask], dict[str, Any]]
+
+
+def sec_statements():
+    """Quarterly statements as filed (SEC EDGAR) for fundamentals snapshots; None when disabled."""
+    disabled = {v.strip().lower() for v in os.getenv("TRADING_PLATFORM_DISABLED_VENDORS", "").split(",")}
+    if "sec_edgar" in disabled:
+        return None
+    from .data.vendors import sec_edgar
+
+    def fetch(symbol: str) -> dict[str, str]:
+        out = {}
+        for kind in ("balance_sheet", "income_statement", "cashflow"):
+            try:
+                out[kind] = getattr(sec_edgar, f"get_{kind}")(symbol, "quarterly", None)
+            except Exception:  # noqa: BLE001 - not every symbol files with the SEC
+                continue
+        return out
+
+    return fetch
 
 
 @dataclass
@@ -129,11 +150,13 @@ class QuantTaskHandlers:
 
 
 class MarketDataTaskHandlers:
-    def __init__(self, store: Repository, workflow: OrderWorkflow, ingestion: BarIngestionService | None = None):
+    def __init__(self, store: Repository, workflow: OrderWorkflow, ingestion: BarIngestionService | None = None,
+                 documents: DocumentIngestionService | None = None):
         self.store = store
         self.workflow = workflow
         self.quality_checker = DataQualityChecker()
         self.ingestion = ingestion or BarIngestionService(store)
+        self._documents = documents
 
     def ingest_bars(self, task: AgentTask) -> dict[str, Any]:
         return self.ingestion.ingest(
@@ -142,6 +165,17 @@ class MarketDataTaskHandlers:
             end=task.payload.get("end"),
             lookback_days=int(task.payload.get("lookback_days", 365)),
         )
+
+    def documents(self) -> DocumentIngestionService:
+        if self._documents is None:
+            self._documents = DocumentIngestionService(self.store, statements=sec_statements())
+        return self._documents
+
+    def ingest_news(self, task: AgentTask) -> dict[str, Any]:
+        return {"results": [self.documents().ingest_news(symbol) for symbol in self._symbols(task)]}
+
+    def ingest_fundamentals(self, task: AgentTask) -> dict[str, Any]:
+        return {"results": [self.documents().ingest_fundamentals(symbol) for symbol in self._symbols(task)]}
 
     def quality_check(self, task: AgentTask) -> dict[str, Any]:
         symbol = str(task.payload.get("symbol") or "").strip()
@@ -497,6 +531,8 @@ def build_default_worker(
     parameter_handlers = ParameterGovernanceTaskHandlers(store)
     worker.register("quant.momentum_proposal", quant_handlers.momentum_proposal)
     worker.register("market_data.ingest_bars", market_data_handlers.ingest_bars)
+    worker.register("market_data.ingest_news", market_data_handlers.ingest_news)
+    worker.register("market_data.ingest_fundamentals", market_data_handlers.ingest_fundamentals)
     worker.register("market_data.quality_check", market_data_handlers.quality_check)
     worker.register("market_data.quote_snapshot", market_data_handlers.quote_snapshot)
     worker.register("market_data.tradability_check", market_data_handlers.tradability_check)

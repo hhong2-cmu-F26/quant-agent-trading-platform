@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from threading import Lock
 from typing import Protocol
 
 from .market_data import PriceBar
-from .models import AccountState, Agent, AgentMessage, AgentTask, BacktestRecord, BrokerOrderSnapshot, DailyReviewReport, ObservationRecord, OrderProposal, PortfolioPosition, StrategyParameterChange, StrategyParameterSnapshot, ResearchRun, DecisionOutcome
+from .models import AccountState, Agent, AgentMessage, AgentTask, BacktestRecord, BrokerOrderSnapshot, DailyReviewReport, ObservationRecord, OrderProposal, PortfolioPosition, StrategyParameterChange, StrategyParameterSnapshot, ResearchRun, DecisionOutcome, ResearchDocument
 
 
 def _aware(value: datetime) -> datetime:
@@ -97,9 +97,33 @@ class Repository(Protocol):
     def save_decision_outcome(self, outcome: DecisionOutcome) -> DecisionOutcome: ...
     def get_decision_outcome(self, research_run_id: str) -> DecisionOutcome | None: ...
     def list_decision_outcomes(self, symbol: str | None = None, limit: int = 500) -> list[DecisionOutcome]: ...
+    def save_research_documents(self, documents: list[ResearchDocument]) -> int: ...
+    def list_research_documents(self, symbol: str, kind: str, as_of: datetime | None = None,
+                                since: datetime | None = None, limit: int = 50) -> list[ResearchDocument]: ...
     def audit(self, event_type: str, **payload) -> None: ...
     def list_audit_events(self) -> list[dict]: ...
 
+
+
+def document_id(kind: str, symbol: str, key: str) -> str:
+    """Stable id: the same article or snapshot fetched twice is stored once."""
+    import hashlib
+
+    return f"{kind}:{symbol.strip().upper()}:{hashlib.sha256(key.encode('utf-8')).hexdigest()[:20]}"
+
+
+def filter_documents(documents, symbol: str, kind: str, as_of: datetime | None, since: datetime | None,
+                     limit: int) -> list[ResearchDocument]:
+    """Point-in-time read: documents of the symbol and kind published in [since, as_of], newest first."""
+    symbol = symbol.strip().upper()
+
+    def aware(value: datetime) -> datetime:
+        return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+    kept = [d for d in documents if d.symbol == symbol and d.kind == kind
+            and (as_of is None or aware(d.published_at) <= aware(as_of))
+            and (since is None or aware(d.published_at) >= aware(since))]
+    return sorted(kept, key=lambda d: aware(d.published_at), reverse=True)[:limit]
 
 @dataclass
 class InMemoryStore:
@@ -118,6 +142,7 @@ class InMemoryStore:
     parameter_changes: dict[str, StrategyParameterChange] = field(default_factory=dict)
     research_runs: dict[str, ResearchRun] = field(default_factory=dict)
     decision_outcomes: dict[str, DecisionOutcome] = field(default_factory=dict)
+    research_documents: dict[str, ResearchDocument] = field(default_factory=dict)
     audit_events: list[dict] = field(default_factory=list)
     _research_plan_lock: Lock = field(default_factory=Lock, init=False, repr=False, compare=False)
     _price_bar_lock: Lock = field(default_factory=Lock, init=False, repr=False, compare=False)
@@ -347,6 +372,16 @@ class InMemoryStore:
         if symbol is not None:
             outcomes = [o for o in outcomes if o.symbol == symbol.strip().upper()]
         return sorted(outcomes, key=lambda o: (o.resolution_date, o.trade_date), reverse=True)[:limit]
+
+    def save_research_documents(self, documents: list[ResearchDocument]) -> int:
+        new = [d for d in documents if d.id not in self.research_documents]
+        for document in new:
+            self.research_documents[document.id] = document
+        return len(new)
+
+    def list_research_documents(self, symbol: str, kind: str, as_of: datetime | None = None,
+                                since: datetime | None = None, limit: int = 50) -> list[ResearchDocument]:
+        return filter_documents(self.research_documents.values(), symbol, kind, as_of, since, limit)
 
     def audit(self, event_type: str, **payload) -> None:
         self.audit_events.append(

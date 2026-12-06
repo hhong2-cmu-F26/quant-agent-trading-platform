@@ -19,9 +19,11 @@ from langchain_core.tools import tool
 from langgraph.prebuilt import InjectedState
 
 from ..data.date_window import as_of, as_of_window, is_historical
+from ..data.documents import stored_fundamentals, stored_news
 from ..data.errors import NoMarketDataError, VendorError
 from ..data.fallback import first_available
 from ..data.vendors.yahoo_research import YahooResearchVendor
+from ..store import Repository
 
 EXTERNAL_VENDORS = ("sec_edgar", "alpha_vantage", "fred", "polymarket", "reddit", "stocktwits", "robinhood")
 
@@ -119,7 +121,9 @@ def guarded(name: str, call: Callable[[], str]) -> str:
         return f"<{name}: data vendor unavailable ({exc}); do not infer anything from its absence>"
 
 
-def build_news_tools(vendor: YahooResearchVendor, sources: DataSources | None = None) -> tuple:
+def build_news_tools(vendor: YahooResearchVendor, sources: DataSources | None = None,
+                     store: Repository | None = None) -> tuple:
+    """News tools. With a ``store``, articles ingested earlier are served first."""
     sources = sources or DataSources(yahoo=vendor)
 
     @tool
@@ -131,6 +135,9 @@ def build_news_tools(vendor: YahooResearchVendor, sources: DataSources | None = 
     ) -> str:
         """Retrieve recent news articles about the instrument under analysis."""
         start, end = as_of_window(start_date, end_date, trade_date)
+        stored = stored_news(store, ticker, start, end) if store is not None else None
+        if stored:
+            return stored
         return guarded("get_news", lambda: sources.call(
             "news", lambda: sources.yahoo.news(ticker, start, end),
             lambda: sources.alpha_vantage.get_news(ticker, start, end), sources.news_order("news", end)))
@@ -196,7 +203,9 @@ def build_news_tools(vendor: YahooResearchVendor, sources: DataSources | None = 
     return tuple(tools)
 
 
-def build_fundamentals_tools(vendor: YahooResearchVendor, sources: DataSources | None = None) -> tuple:
+def build_fundamentals_tools(vendor: YahooResearchVendor, sources: DataSources | None = None,
+                             store: Repository | None = None) -> tuple:
+    """Fundamentals tools. With a ``store``, a past date reads the snapshot ingested by then."""
     sources = sources or DataSources(yahoo=vendor)
 
     @tool
@@ -207,6 +216,10 @@ def build_fundamentals_tools(vendor: YahooResearchVendor, sources: DataSources |
     ) -> str:
         """Retrieve a company fundamentals overview (valuation, margins, balance-sheet ratios)."""
         date = as_of(curr_date, trade_date)
+        if store is not None and date and is_historical(date):
+            stored = stored_fundamentals(store, ticker, date)
+            if stored:
+                return stored
         return guarded("get_fundamentals", lambda: sources.call(
             "fundamentals", lambda: sources.yahoo.fundamentals(ticker, date),
             lambda: sources.alpha_vantage.get_fundamentals(ticker, date),

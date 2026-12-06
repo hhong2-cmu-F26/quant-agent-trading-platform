@@ -80,11 +80,15 @@ class YahooResearchVendor:
     global_news_lookback_days: int = 7
     global_news_queries: tuple[str, ...] = field(default=DEFAULT_GLOBAL_QUERIES)
 
-    def news(self, ticker: str, start_date: str, end_date: str) -> str:
+    def news_articles(self, ticker: str) -> list[dict]:
+        """The ticker's recent articles as served, flattened; ``pub_date`` may be None."""
         canonical = normalize_symbol(ticker)
         raw = yf_retry(lambda: self.ticker_factory(canonical).get_news(count=self.news_article_limit)) or []
+        return [extract_article(a) for a in raw]
+
+    def news(self, ticker: str, start_date: str, end_date: str) -> str:
         start_dt, end_dt = (datetime.strptime(d, "%Y-%m-%d") for d in (start_date, end_date))
-        articles = [extract_article(a) for a in raw]
+        articles = self.news_articles(ticker)
         kept = [a for a in articles if in_window(a["pub_date"], start_dt, end_dt)]
         if not kept:
             gap = coverage_gap((a["pub_date"] for a in articles), start_date, end_date,

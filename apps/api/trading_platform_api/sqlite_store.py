@@ -9,8 +9,8 @@ from typing import TypeVar
 from pydantic import BaseModel
 
 from .market_data import PriceBar
-from .store import bars_as_of, prepare_price_bar_batch
-from .models import AccountState, Agent, AgentMessage, AgentTask, BacktestRecord, BrokerOrderSnapshot, DailyReviewReport, ObservationRecord, OrderProposal, PortfolioPosition, StrategyParameterChange, StrategyParameterSnapshot, ResearchRun, DecisionOutcome, utc_now
+from .store import bars_as_of, filter_documents, prepare_price_bar_batch
+from .models import AccountState, Agent, AgentMessage, AgentTask, BacktestRecord, BrokerOrderSnapshot, DailyReviewReport, ObservationRecord, OrderProposal, PortfolioPosition, StrategyParameterChange, StrategyParameterSnapshot, ResearchRun, DecisionOutcome, ResearchDocument, utc_now
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
 
@@ -309,6 +309,24 @@ class SQLiteStore:
         if symbol is not None:
             outcomes = [o for o in outcomes if o.symbol == symbol.strip().upper()]
         return sorted(outcomes, key=lambda o: (o.resolution_date, o.trade_date), reverse=True)[:limit]
+
+    def save_research_documents(self, documents: list[ResearchDocument]) -> int:
+        saved = 0
+        with self._connect() as conn:
+            for document in documents:
+                cursor = conn.execute(
+                    "INSERT OR IGNORE INTO objects (kind, id, payload_json, updated_at) VALUES (?, ?, ?, ?)",
+                    ("research_document", document.id, document.model_dump_json(), utc_now().isoformat()))
+                saved += cursor.rowcount
+        return saved
+
+    def list_research_documents(self, symbol: str, kind: str, as_of: datetime | None = None,
+                                since: datetime | None = None, limit: int = 50) -> list[ResearchDocument]:
+        with self._connect() as conn:
+            rows = conn.execute("SELECT payload_json FROM objects WHERE kind = ? AND id LIKE ?",
+                                ("research_document", f"{kind}:{symbol.strip().upper()}:%")).fetchall()
+        documents = [ResearchDocument.model_validate_json(row["payload_json"]) for row in rows]
+        return filter_documents(documents, symbol, kind, as_of, since, limit)
 
     def audit(self, event_type: str, **payload) -> None:
         with self._connect() as conn:

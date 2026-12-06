@@ -52,6 +52,12 @@ class ScheduleConfig:
             if self.analysts:
                 payload["analysts"] = list(self.analysts)
             jobs.append(ScheduledJob("pre_open_cycle", self.pre_open, "pipeline.run_cycle", payload))
+        if self.watchlist:
+            # Build the news and fundamentals history later replays read point-in-time.
+            symbols = {"symbols": list(self.watchlist)}
+            jobs.append(ScheduledJob("ingest_news", self.post_close, "market_data.ingest_news", symbols))
+            jobs.append(ScheduledJob("ingest_fundamentals", self.post_close, "market_data.ingest_fundamentals",
+                                     symbols))
         jobs.append(ScheduledJob("settle_decisions", self.post_close, "research.settle_decisions"))
         jobs.append(ScheduledJob("daily_review", self.post_close, "daily_review.generate"))
         return jobs

@@ -399,6 +399,24 @@ class ResearchRun(BaseModel):
     parameter_snapshot_id: str | None = None
 
 
+class ResearchDocument(BaseModel):
+    """A stored news article or fundamentals snapshot, readable only from ``published_at`` on.
+
+    News carries the article's publication time. A fundamentals snapshot is what the
+    vendor served when it was fetched, so its ``published_at`` is the fetch time.
+    """
+
+    id: str
+    kind: str  # "news" or "fundamentals"
+    symbol: str
+    title: str = ""
+    body: str = ""
+    source: str = ""
+    url: str = ""
+    published_at: datetime
+    fetched_at: datetime = Field(default_factory=utc_now)
+
+
 class DecisionOutcome(BaseModel):
     """A research decision scored once its holding window has traded."""
 
