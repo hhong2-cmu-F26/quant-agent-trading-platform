@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 
 from .backtest import MomentumBacktestConfig, MomentumBacktestEngine, backtest_record_from_result
 from .broker_order_sync import BrokerOrderSyncService
+from .data.ingestion import BarIngestionService
 from .daily_review import DailyReviewService
 from .live_safety import LiveSafetyConfig, LiveSafetyService
 from .market_data import DataQualityChecker, FeatureEngine, PriceBar
@@ -123,10 +124,19 @@ class QuantTaskHandlers:
 
 
 class MarketDataTaskHandlers:
-    def __init__(self, store: Repository, workflow: OrderWorkflow):
+    def __init__(self, store: Repository, workflow: OrderWorkflow, ingestion: BarIngestionService | None = None):
         self.store = store
         self.workflow = workflow
         self.quality_checker = DataQualityChecker()
+        self.ingestion = ingestion or BarIngestionService(store)
+
+    def ingest_bars(self, task: AgentTask) -> dict[str, Any]:
+        return self.ingestion.ingest(
+            self._symbols(task),
+            start=task.payload.get("start"),
+            end=task.payload.get("end"),
+            lookback_days=int(task.payload.get("lookback_days", 365)),
+        )
 
     def quality_check(self, task: AgentTask) -> dict[str, Any]:
         symbol = str(task.payload.get("symbol") or "").strip()
@@ -362,10 +372,14 @@ class ParameterGovernanceTaskHandlers:
         }
 
 
-def build_default_worker(store: Repository, workflow: OrderWorkflow) -> AgentTaskWorker:
+def build_default_worker(
+    store: Repository,
+    workflow: OrderWorkflow,
+    ingestion: BarIngestionService | None = None,
+) -> AgentTaskWorker:
     worker = AgentTaskWorker(store)
     quant_handlers = QuantTaskHandlers(workflow)
-    market_data_handlers = MarketDataTaskHandlers(store, workflow)
+    market_data_handlers = MarketDataTaskHandlers(store, workflow, ingestion)
     backtest_handlers = BacktestTaskHandlers(store)
     scoring_handlers = StrategyScoringTaskHandlers(store)
     portfolio_handlers = PortfolioTaskHandlers(workflow)
@@ -376,6 +390,7 @@ def build_default_worker(store: Repository, workflow: OrderWorkflow) -> AgentTas
     daily_review_handlers = DailyReviewTaskHandlers(store)
     parameter_handlers = ParameterGovernanceTaskHandlers(store)
     worker.register("quant.momentum_proposal", quant_handlers.momentum_proposal)
+    worker.register("market_data.ingest_bars", market_data_handlers.ingest_bars)
     worker.register("market_data.quality_check", market_data_handlers.quality_check)
     worker.register("market_data.quote_snapshot", market_data_handlers.quote_snapshot)
     worker.register("market_data.tradability_check", market_data_handlers.tradability_check)
