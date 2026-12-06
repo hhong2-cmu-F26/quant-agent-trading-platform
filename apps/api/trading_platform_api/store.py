@@ -8,6 +8,23 @@ from .market_data import PriceBar
 from .models import AccountState, Agent, AgentMessage, AgentTask, BacktestRecord, BrokerOrderSnapshot, DailyReviewReport, ObservationRecord, OrderProposal, PortfolioPosition, StrategyParameterChange, StrategyParameterSnapshot
 
 
+def _aware(value: datetime) -> datetime:
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+
+
+def bars_as_of(bars: list[PriceBar], as_of: datetime | None) -> list[PriceBar]:
+    """Bars sorted by time, keeping only those stamped at or before ``as_of``.
+
+    The point-in-time rule for every stored-bar read: a run dated ``as_of``
+    never sees a later bar. Naive timestamps are treated as UTC.
+    """
+    ordered = sorted(bars, key=lambda bar: _aware(bar.timestamp))
+    if as_of is None:
+        return ordered
+    cutoff = _aware(as_of)
+    return [bar for bar in ordered if _aware(bar.timestamp) <= cutoff]
+
+
 class Repository(Protocol):
     def add_agent(self, agent: Agent) -> Agent: ...
     def get_agent(self, agent_id: str) -> Agent | None: ...
@@ -35,7 +52,7 @@ class Repository(Protocol):
     def save_account_state(self, account: AccountState) -> AccountState: ...
     def get_account_state(self) -> AccountState | None: ...
     def save_price_bars(self, bars: list[PriceBar]) -> list[PriceBar]: ...
-    def list_price_bars(self, symbol: str, limit: int = 200) -> list[PriceBar]: ...
+    def list_price_bars(self, symbol: str, limit: int = 200, as_of: datetime | None = None) -> list[PriceBar]: ...
     def save_backtest(self, record: BacktestRecord) -> BacktestRecord: ...
     def get_backtest(self, backtest_id: str) -> BacktestRecord | None: ...
     def list_backtests(self, symbol: str | None = None, limit: int = 50) -> list[BacktestRecord]: ...
@@ -180,10 +197,10 @@ class InMemoryStore:
             normalized.append(saved)
         return normalized
 
-    def list_price_bars(self, symbol: str, limit: int = 200) -> list[PriceBar]:
+    def list_price_bars(self, symbol: str, limit: int = 200, as_of: datetime | None = None) -> list[PriceBar]:
         normalized_symbol = symbol.strip().upper()
         bars = [bar for (bar_symbol, _), bar in self.price_bars.items() if bar_symbol == normalized_symbol]
-        return sorted(bars, key=lambda bar: bar.timestamp)[-limit:]
+        return bars_as_of(bars, as_of)[-limit:]
 
     def save_backtest(self, record: BacktestRecord) -> BacktestRecord:
         self.backtests[record.id] = record

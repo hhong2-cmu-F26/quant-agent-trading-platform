@@ -1,0 +1,48 @@
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from trading_platform_api.data.date_window import as_of, as_of_window, in_window, is_historical
+from trading_platform_api.data.errors import NoMarketDataError, VendorError, VendorUnavailableError
+from trading_platform_api.data.symbols import normalize_symbol, safe_ticker_component
+
+
+def test_as_of_clamps_future_dates_to_trade_date():
+    assert as_of("2025-03-10", "2025-03-05") == "2025-03-05"
+    assert as_of("2025-03-01", "2025-03-05") == "2025-03-01"
+    assert as_of("not-a-date", "2025-03-05") == "2025-03-05"
+    assert as_of("2025-03-10", "") == "2025-03-10"
+
+
+def test_as_of_window_moves_future_window_back_keeping_length():
+    assert as_of_window("2025-03-10", "2025-03-20", "2025-03-05") == ("2025-02-23", "2025-03-05")
+    assert as_of_window("2025-02-01", "2025-03-20", "2025-03-05") == ("2025-02-01", "2025-03-05")
+
+
+def test_in_window_is_half_open_and_drops_undated_items_from_past_windows():
+    start = datetime(2025, 3, 1, tzinfo=UTC)
+    end = datetime(2025, 3, 5, tzinfo=UTC)
+    assert in_window(datetime(2025, 3, 5, 23, 59, tzinfo=UTC), start, end)
+    assert not in_window(datetime(2025, 3, 6, tzinfo=UTC), start, end)
+    assert not in_window(None, start, end)
+    assert in_window(None, start, datetime.now(UTC))
+
+
+def test_is_historical():
+    assert is_historical("2000-01-01")
+    assert not is_historical((datetime.now(UTC) + timedelta(days=2)).strftime("%Y-%m-%d"))
+
+
+def test_error_hierarchy():
+    assert issubclass(NoMarketDataError, VendorError)
+    assert issubclass(VendorUnavailableError, VendorError)
+    assert "queried as" in str(NoMarketDataError("spx", "^GSPC"))
+
+
+def test_symbol_normalization_and_safety():
+    assert normalize_symbol(" aapl ") == "AAPL"
+    assert normalize_symbol("SPX500") == "^GSPC"
+    assert safe_ticker_component("BRK.B") == "BRK.B"
+    for bad in ("../etc", "a/b", ""):
+        with pytest.raises(ValueError):
+            safe_ticker_component(bad)

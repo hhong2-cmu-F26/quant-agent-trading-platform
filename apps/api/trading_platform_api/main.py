@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import os
+from datetime import datetime
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -11,6 +13,7 @@ from .agent_os import AgentOS
 from .backtest import MomentumBacktestConfig, MomentumBacktestEngine, backtest_record_from_result
 from .broker_factory import build_broker_gateway_from_env
 from .broker_order_sync import BrokerOrderSyncService
+from .data.ingestion import BarIngestionService
 from .daily_review import DailyReviewService
 from .execution_policy import ExecutionPolicy, ExecutionPolicyConfig
 from .live_safety import LiveSafetyConfig, LiveSafetyService
@@ -53,6 +56,7 @@ order_workflow = OrderWorkflow(
 )
 feature_engine = FeatureEngine()
 quality_checker = DataQualityChecker()
+bar_ingestion = BarIngestionService(repository)
 paper_engine = PaperTradingEngine()
 reconciliation_service = ReconciliationService(repository)
 observation_service = ObservationService(repository)
@@ -60,7 +64,7 @@ portfolio_sync_service = PortfolioSyncService(repository, order_workflow.broker)
 broker_order_sync_service = BrokerOrderSyncService(repository, order_workflow.broker)
 daily_review_service = DailyReviewService(repository)
 parameter_governance_service = ParameterGovernanceService(repository)
-task_worker = build_default_worker(repository, order_workflow)
+task_worker = build_default_worker(repository, order_workflow, bar_ingestion)
 
 
 class FeatureRequest(BaseModel):
@@ -564,9 +568,26 @@ async def save_price_bars(request: PriceBarsRequest):
     return {"bars": bars, "count": len(bars)}
 
 
+class IngestBarsRequest(BaseModel):
+    symbols: list[str]
+    start: str | None = None
+    end: str | None = None
+    lookback_days: int = 365
+
+
+@app.post("/market-data/ingest")
+async def ingest_price_bars(request: IngestBarsRequest):
+    try:
+        return await asyncio.to_thread(
+            bar_ingestion.ingest, request.symbols, request.start, request.end, request.lookback_days,
+        )
+    except ValueError as exc:
+        raise bad_request(exc) from exc
+
+
 @app.get("/market-data/bars/{symbol}")
-async def list_price_bars(symbol: str, limit: int = 200):
-    return {"bars": repository.list_price_bars(symbol, limit=limit)}
+async def list_price_bars(symbol: str, limit: int = 200, as_of: datetime | None = None):
+    return {"bars": repository.list_price_bars(symbol, limit=limit, as_of=as_of)}
 
 
 @app.post("/market-data/quality")
