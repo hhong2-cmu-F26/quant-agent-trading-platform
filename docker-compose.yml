@@ -1,0 +1,56 @@
+# API, worker and dashboard sharing one SQLite database volume.
+#
+#   set TRADING_PLATFORM_API_TOKEN=<a long random string>
+#   docker compose up --build
+#
+# Defaults to the paper broker. Settings come from .env next to this file (see
+# README.md); the Robinhood sign-in is mounted read-write from your home folder
+# because refresh tokens rotate.
+name: quant-agent-trading-platform
+
+x-platform: &platform
+  build: ./apps/api
+  env_file:
+    - path: .env
+      required: false
+  environment:
+    TRADING_PLATFORM_DB_PATH: /data/platform.db
+    TRADING_PLATFORM_BROKER_GATEWAY: ${TRADING_PLATFORM_BROKER_GATEWAY:-paper}
+    TRADING_PLATFORM_API_TOKEN: ${TRADING_PLATFORM_API_TOKEN:?set TRADING_PLATFORM_API_TOKEN}
+    ROBINHOOD_MCP_REFRESH_TOKEN_PATH: /home/platform/.quant-agent-trading-platform/robinhood_mcp.json
+  volumes:
+    - platform-data:/data
+    - ${HOME:-${USERPROFILE}}/.quant-agent-trading-platform:/home/platform/.quant-agent-trading-platform
+  restart: unless-stopped
+
+services:
+  api:
+    <<: *platform
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/dashboard/summary')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  worker:
+    <<: *platform
+    command: ["python", "-m", "trading_platform_api.worker_service", "--schedule"]
+    depends_on:
+      api:
+        condition: service_started
+
+  web:
+    build:
+      context: ./apps/web
+      args:
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
+    ports:
+      - "3000:3000"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  platform-data:
