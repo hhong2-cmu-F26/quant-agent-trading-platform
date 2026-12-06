@@ -1,0 +1,68 @@
+"""Apply the bridge to a stored research run and create the order proposal it plans."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from ..data.date_window import is_historical
+from ..orders import OrderWorkflow
+from .bridge import BridgeAction, BridgeConfig, BridgePlan, plan_order
+
+
+class ResearchBridgeService:
+    def __init__(self, workflow: OrderWorkflow, config: BridgeConfig | None = None):
+        self.workflow = workflow
+        self.store = workflow.store
+        self.config = config or BridgeConfig()
+
+    def reference_price(self, symbol: str, trade_date: str) -> tuple[float | None, str]:
+        """Price to size against: a live broker quote for today's runs, else the stored close."""
+        if not is_historical(trade_date):
+            try:
+                quotes = asyncio.run(self.workflow.broker.get_equity_quotes([symbol]))
+            except Exception:  # noqa: BLE001 - fall back to stored bars
+                quotes = []
+            for quote in quotes:
+                for value, source in ((quote.last_trade_price, "broker_last"), (quote.ask_price, "broker_ask"),
+                                      (quote.bid_price, "broker_bid")):
+                    if value and value > 0:
+                        return float(value), source
+        cutoff = datetime.strptime(trade_date, "%Y-%m-%d").replace(tzinfo=UTC) + timedelta(days=1, microseconds=-1)
+        bars = self.store.list_price_bars(symbol, limit=1, as_of=cutoff)
+        if bars:
+            return bars[-1].close, f"stored_close_{bars[-1].timestamp.date().isoformat()}"
+        return None, "none"
+
+    def propose(self, research_run_id: str, agent_id: str | None = None) -> dict[str, Any]:
+        run = self.store.get_research_run(research_run_id)
+        if run is None:
+            raise ValueError("research run not found")
+        if run.proposal_id:
+            return {"research_run_id": run.id, "proposal_id": run.proposal_id, "action": "existing",
+                    "reason": "proposal already created for this run"}
+        agent_id = agent_id or run.agent_id
+        if not agent_id:
+            raise ValueError("agent_id is required (the run has none)")
+
+        price, price_source = self.reference_price(run.symbol, run.trade_date)
+        position = self.store.get_position(run.symbol)
+        account = self.store.get_account_state()
+        plan: BridgePlan = plan_order(
+            run, agent_id=agent_id, reference_price=price,
+            position_quantity=position.quantity if position else 0.0,
+            buying_power=account.buying_power if account else None, config=self.config,
+        )
+        proposal_id = None
+        if plan.action != BridgeAction.NONE and plan.request is not None:
+            proposal_id = self.workflow.create_proposal(plan.request).id
+        run.proposal_id = proposal_id
+        run.bridge_outcome = plan.reason
+        self.store.save_research_run(run)
+        self.store.audit("research_bridge_planned", research_run_id=run.id, symbol=run.symbol, rating=plan.rating,
+                         action=plan.action.value, reason=plan.reason, proposal_id=proposal_id,
+                         reference_price=price, price_source=price_source, notes=plan.notes)
+        return {"research_run_id": run.id, "proposal_id": proposal_id, "action": plan.action.value,
+                "reason": plan.reason, "rating": plan.rating, "reference_price": price,
+                "price_source": price_source, "notes": plan.notes}
