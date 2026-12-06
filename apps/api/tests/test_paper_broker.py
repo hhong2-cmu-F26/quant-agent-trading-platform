@@ -105,3 +105,30 @@ def test_factory_builds_paper_gateway_beside_the_database(tmp_path, monkeypatch)
     assert isinstance(gateway, PaperGateway) and gateway.state_path == tmp_path / "x.paper.json"
     with pytest.raises(ValueError):
         build_broker_gateway_from_env()
+
+
+def test_paper_fill_reconciles_through_the_order_workflow(setup):
+    from trading_platform_api.agent_os import AgentOS
+    from trading_platform_api.broker_order_sync import BrokerOrderSyncService
+    from trading_platform_api.execution_policy import ExecutionPolicy, ExecutionPolicyConfig
+    from trading_platform_api.models import Agent, AgentRole, OrderProposalCreate
+    from trading_platform_api.orders import OrderWorkflow
+    from trading_platform_api.risk import RiskEngine
+
+    store, gateway, _ = setup
+    workflow = OrderWorkflow(store, RiskEngine(), gateway, ExecutionPolicy(ExecutionPolicyConfig(allow_auto_submit=True)))
+    agent = AgentOS(store).register_agent(Agent(name="paper", role=AgentRole.EXECUTION))
+    proposal = workflow.create_proposal(OrderProposalCreate(
+        agent_id=agent.id, symbol="AAPL", side=OrderSide.BUY, quantity=2, order_type=OrderType.LIMIT, limit_price=99))
+    workflow.risk_review(proposal.id)
+    run(workflow.broker_review(proposal.id))
+    workflow.approve_for_execution(proposal.id)
+    run(workflow.submit(proposal.id))
+    sync = BrokerOrderSyncService(store, gateway)
+    run(sync.sync_submitted())
+    assert store.get_proposal(proposal.id).status == "submitted"  # no bar on or after the order day yet
+
+    store.save_price_bars([bar(3, 98.5, 99.5, 98, 99)])
+    run(sync.sync_submitted())
+    assert store.get_proposal(proposal.id).status == "filled"
+    assert store.get_position("AAPL").quantity == 2 and store.get_position("AAPL").average_price == 98.5
