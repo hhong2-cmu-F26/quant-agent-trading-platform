@@ -90,3 +90,17 @@ def test_research_run_receives_lessons(tmp_path):
     assert "Earlier lesson." in run.past_context
     pm_prompt = next(c["prompt"] for c in service.llms.deep.calls if c.get("schema") == "PortfolioDecision")
     assert "Earlier lesson." in pm_prompt
+
+
+def test_benchmark_follows_the_exchange_suffix(monkeypatch):
+    from trading_platform_api.research.memory import resolve_benchmark
+
+    monkeypatch.delenv("TRADING_PLATFORM_BENCHMARK", raising=False)
+    assert resolve_benchmark("AAPL") == "SPY"
+    assert resolve_benchmark("BRK.B") == "SPY"
+    assert resolve_benchmark("7203.T") == "^N225"
+    assert resolve_benchmark("2330.TW") == "^TWII" and resolve_benchmark("6488.TWO") == "^TWII"
+    assert resolve_benchmark("SHOP.TO") == "^GSPTSE"
+    assert resolve_benchmark("SHOP.TO", explicit="qqq") == "QQQ"
+    monkeypatch.setenv("TRADING_PLATFORM_BENCHMARK", "IWM")
+    assert resolve_benchmark("7203.T") == "IWM"

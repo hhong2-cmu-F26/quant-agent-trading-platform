@@ -84,7 +84,10 @@ class PipelineService:
         return summary
 
     def _ingest(self, symbols: list[str], trade_date: str) -> dict[str, Any]:
-        result = self.ingestion.ingest([*symbols, self.config.benchmark], end=trade_date,
+        memory = getattr(self.research, "memory", None)
+        benchmarks = ({memory.benchmark_for(s) for s in symbols} if memory is not None else set()) or {
+            self.config.benchmark}
+        result = self.ingestion.ingest(list(dict.fromkeys([*symbols, *sorted(benchmarks)])), end=trade_date,
                                        lookback_days=self.config.ingest_lookback_days)
         return {"succeeded": result["succeeded"], "failed": result["failed"]}
 

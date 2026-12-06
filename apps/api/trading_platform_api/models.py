@@ -346,6 +346,8 @@ class ResearchRun(BaseModel):
     error: str | None = None
     created_at: datetime = Field(default_factory=utc_now)
     completed_at: datetime | None = None
+    # Set when the run continued a checkpoint left by an interrupted attempt.
+    resumed_from_step: int | None = None
     # Token totals and per-call digests from research/budget.RunGuard.
     usage: dict[str, Any] = Field(default_factory=dict)
     duration_seconds: float | None = None
