@@ -5,9 +5,10 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
+from ..data.date_window import market_today
 from ..data.ingestion import BarIngestionService
 from ..data.symbols import normalize_symbol
 from ..data.vendors.yahoo_research import YahooResearchVendor
@@ -66,7 +67,7 @@ class ResearchService:
                 agent_id: str | None = None, portfolio_context: str | None = None,
                 past_context: str | None = None) -> ResearchRun:
         symbol = normalize_symbol(symbol)
-        trade_date = trade_date or datetime.now(UTC).strftime("%Y-%m-%d")
+        trade_date = trade_date or market_today()
         datetime.strptime(trade_date, "%Y-%m-%d")  # validate
         if portfolio_context is None:
             portfolio_context = render_portfolio_context(self.store, symbol)

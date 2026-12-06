@@ -33,6 +33,17 @@ def in_window(pub_dt: datetime | None, start_dt: datetime, end_dt: datetime) -> 
     return end >= datetime.now(UTC) - timedelta(days=1)
 
 
+def market_today() -> str:
+    """Today's date on the US equity market's clock (New York), YYYY-MM-DD.
+
+    The default trade date for runs and cycles: after 8 PM New York time the UTC
+    date is already tomorrow, which has no session yet.
+    """
+    from zoneinfo import ZoneInfo
+
+    return datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
+
+
 def get_current_date() -> str:
     """Today's date, YYYY-MM-DD."""
     return date.today().strftime("%Y-%m-%d")

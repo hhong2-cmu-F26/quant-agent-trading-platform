@@ -14,10 +14,10 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from typing import Any
 
 from ..broker_order_sync import BrokerOrderSyncService
+from ..data.date_window import market_today
 from ..data.ingestion import BarIngestionService
 from ..live_safety import LiveSafetyService
 from ..orders import OrderWorkflow
@@ -56,7 +56,7 @@ class PipelineService:
             raise ValueError("watchlist is empty")
         if len(symbols) > self.config.max_symbols:
             raise ValueError(f"watchlist has {len(symbols)} symbols; the limit is {self.config.max_symbols}")
-        trade_date = trade_date or datetime.now(UTC).strftime("%Y-%m-%d")
+        trade_date = trade_date or market_today()
         summary: dict[str, Any] = {"trade_date": trade_date, "symbols": symbols, "steps": {}, "results": []}
         self.store.audit("pipeline_cycle_started", trade_date=trade_date, symbols=symbols)
 
