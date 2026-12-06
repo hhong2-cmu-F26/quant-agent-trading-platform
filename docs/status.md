@@ -1,12 +1,12 @@
 # Status: what's built and what's missing
 
-As of `main` at `d5d0832` (2026-12-06), after PRs #1–#11. The plan this tracks is
+As of branch `phase/j-hardening` (2026-12-06), on top of PRs #1–#13. The plan this tracks is
 [tradingagents-improvement-plan.md](tradingagents-improvement-plan.md); the older
 build plans are [execution-plan.md](execution-plan.md) and
 [step-by-step-implementation-plan.md](step-by-step-implementation-plan.md).
 
-547 API tests pass offline (one Bedrock test is skipped without `langchain_aws`).
-The web dashboard type-checks.
+595 API tests pass offline (one Bedrock test is skipped without `langchain_aws`).
+The web dashboard type-checks and builds. Ruff and Pylint pass the CI checks.
 
 ## Built
 
@@ -25,6 +25,9 @@ The web dashboard type-checks.
 | H. Upstream parity | SEC EDGAR, FRED, Polymarket, Alpha Vantage, sentiment analyst (news, StockTwits, Reddit), checkpoint resume, per-exchange benchmarks, Google/Azure/Bedrock/OpenAI-compatible providers, markdown reports and research CLI | #9 |
 | Robinhood sign-in | `python -m trading_platform_api.mcp_login` (OAuth with PKCE, saved refresh token), gateway matched to the live tools, `mcp_check` | #10 |
 | I. Robinhood features | Exit orders held at Robinhood (take-profit + stop, one cancels the other); stale approvals declined; unknown agent orders block live safety; realized P&L by strategy on the scorecard; Robinhood bars, index values and research tools with point-in-time filtering; Broker tab | #11 |
+| Review fixes | Exits rechecked after partial fills, research replays reported without synthetic portfolio rankings, consistent price basis for ingested bars | #12 |
+| CI | GitHub Actions: ruff format and lint, Pylint errors, offline tests with a dashboard build, TypeScript checks | #13 |
+| J. Closing the gaps | Research settings under parameter approval; stored news and fundamentals read point-in-time; daily review with realized gain and LLM costs; NYSE holidays and `worker_service --tick` for an outside scheduler; refresh token in the OS keychain; Dockerfiles and compose; compose check in CI | this branch |
 
 ## Missing
 
@@ -40,30 +43,24 @@ The web dashboard type-checks.
   asks for ten trading days of paper cycles with no safety-check errors, then
   a week of manual small live orders, before auto-submit is considered.
 
-### Plan items not done
+### Not verified in this environment
 
-- **Research settings under parameter approval** (Phase F). Models, debate
-  rounds, analyst set and the rating → size map come from env settings. They
-  don't go through the propose/approve flow that momentum parameters use.
-- **Fundamentals and news ingestion tasks** (Phase A). The plan named
-  `market_data.ingest_fundamentals` and `market_data.ingest_news` with
-  `fundamental_snapshots` and `news_items` tables. Agents fetch these live
-  through point-in-time tools instead; nothing stores them.
-- **Daily review placeholders.** `realized_pnl` and `costs` in the daily
-  review's trade summary are still `None`. Realized results from the broker
-  (Phase I) and LLM token costs exist but aren't fed in.
+- **The Docker images haven't been built.** The Docker daemon wasn't running
+  here. The compose file validates, and the dashboard's production build
+  passes locally, but `docker compose up --build` is untested.
+- **The OS keychain** is tested with a stand-in. `keyring` itself isn't
+  installed in the project's environment, so no real keychain has been written.
 
-### Hardening (step 13 of the original plan)
+### Known limits
 
-- **No CI.** The repository has no GitHub Actions workflow, so PRs merge with
-  no checks.
-- **No deployment.** No Dockerfile, compose file or process manager config for
-  the API, worker and dashboard.
-- **Secrets** are read from env vars and the Robinhood refresh token sits in a
-  file under the user's home folder (`chmod 600`). There's no vault or OS
-  keychain.
-- **External scheduler.** The scheduler runs inside the worker process, so a
-  stopped worker misses its cycles.
+- **Fundamentals history starts now.** Stored snapshots exist only from the day
+  ingestion first runs; dates before that still get the live answer withheld.
+- **Early closes** (the day after Thanksgiving, Christmas Eve) aren't modelled;
+  the scheduler's times fall before them, so nothing is missed.
+- **The LLM cost** in the daily review uses one blended rate per million tokens,
+  not each model's input and output prices.
+- **Secrets inside containers** stay in the mounted credentials file; the
+  keychain option doesn't reach into containers.
 
 ### Left out on purpose
 
