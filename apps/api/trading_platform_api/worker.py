@@ -359,6 +359,22 @@ class ResearchTaskHandlers:
         return {"settled": len(settled),
                 "outcomes": [o.model_dump(mode="json", exclude={"reflection"}) for o in settled]}
 
+    def backtest(self, task: AgentTask) -> dict[str, Any]:
+        from .research.backtest import backtest_summary, run_research_backtest
+
+        payload = task.payload
+        symbols = payload.get("symbols") or payload.get("watchlist")
+        if not isinstance(symbols, list) or not symbols:
+            raise ValueError("payload.symbols must be a non-empty list of symbols")
+        if not payload.get("start_date") or not payload.get("end_date"):
+            raise ValueError("payload.start_date and payload.end_date are required (YYYY-MM-DD)")
+        analysts = payload.get("analysts")
+        record = run_research_backtest(
+            self.research, [str(s) for s in symbols], str(payload["start_date"]), str(payload["end_date"]),
+            every_n_days=int(payload.get("every_n_days", 5)), analysts=list(analysts) if analysts else None,
+        )
+        return backtest_summary(record)
+
     def propose(self, task: AgentTask) -> dict[str, Any]:
         run_id = str(task.payload.get("research_run_id") or "").strip()
         if not run_id:
@@ -469,6 +485,7 @@ def build_default_worker(
     worker.register("research.analyze", research_handlers.analyze)
     worker.register("research.propose", research_handlers.propose)
     worker.register("research.settle_decisions", research_handlers.settle_decisions)
+    worker.register("research.backtest", research_handlers.backtest)
     from .research.pipeline import PipelineService
 
     pipeline = PipelineService(workflow, research, market_data_handlers.ingestion, research_handlers.bridge)

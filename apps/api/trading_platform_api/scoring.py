@@ -18,6 +18,9 @@ class StrategyScoreCard(BaseModel):
     out_of_sample_return_pct: float | None = None
     trade_count: int = 0
     rejected_trade_count: int = 0
+    # Set for research (LLM) backtests: share of Buy/Overweight/Underweight/Sell calls
+    # that beat the benchmark in the called direction. Reported, not scored.
+    directional_hit_rate: float | None = None
     reasons: list[str] = Field(default_factory=list)
 
 
@@ -66,6 +69,9 @@ class StrategyScorer:
         if trade_count < self.config.min_trades:
             score -= self.config.low_trade_penalty
             reasons.append("insufficient_trade_count")
+        failed = int(self._number(metrics.get("failed_count")))
+        if failed:
+            reasons.append(f"failed_research_runs:{failed}")
         if max_drawdown_pct:
             reasons.append(f"drawdown_penalty:{max_drawdown_pct * self.config.drawdown_weight:.2f}")
 
@@ -79,6 +85,8 @@ class StrategyScorer:
             out_of_sample_return_pct=out_of_sample_return_pct,
             trade_count=trade_count,
             rejected_trade_count=rejected_trade_count,
+            directional_hit_rate=(None if metrics.get("directional_hit_rate") is None
+                                  else self._number(metrics.get("directional_hit_rate"))),
             reasons=reasons,
         )
 
