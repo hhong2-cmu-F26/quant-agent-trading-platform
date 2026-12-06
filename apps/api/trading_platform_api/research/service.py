@@ -17,6 +17,7 @@ from .context import build_instrument_context, resolve_instrument_identity
 from .graph import DEFAULT_ANALYSTS, ResearchGraphConfig, build_research_graph, initial_state
 from .llm import LLMPair, LLMSettings
 from .market_tools import MarketDataToolkit
+from .portfolio_context import render_portfolio_context
 from .rating import run_rating
 from .research_tools import build_fundamentals_tools, build_news_tools
 
@@ -59,8 +60,11 @@ class ResearchService:
         }
 
     def analyze(self, symbol: str, trade_date: str | None = None, analysts: list[str] | None = None,
-                agent_id: str | None = None, portfolio_context: str = "", past_context: str = "") -> ResearchRun:
+                agent_id: str | None = None, portfolio_context: str | None = None,
+                past_context: str = "") -> ResearchRun:
         symbol = normalize_symbol(symbol)
+        if portfolio_context is None:
+            portfolio_context = render_portfolio_context(self.store, symbol)
         trade_date = trade_date or datetime.now(UTC).strftime("%Y-%m-%d")
         datetime.strptime(trade_date, "%Y-%m-%d")  # validate
         config = self.graph_config
