@@ -11,7 +11,7 @@ def normalize_content(response):
     Downstream agents expect response.content to be a string. This extracts
     and joins the text blocks, discarding reasoning/metadata blocks.
     """
-    content = response.content
+    content = getattr(response, "content", None)
     if isinstance(content, list):
         texts = [
             item.get("text", "")

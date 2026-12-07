@@ -7,6 +7,9 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from ...core.env import env_float, env_int
+from .clients.base_client import normalize_content
+
 DEFAULT_DEEP_MODEL = "claude-opus-5-5"
 DEFAULT_QUICK_MODEL = "claude-sonnet-5-5"
 
@@ -21,37 +24,6 @@ def supports_effort(model: str) -> bool:
         return False
     version = (int(match.group(2)), int(match.group(3) or 0))
     return version >= _EFFORT_MIN_VERSION[match.group(1)]
-
-
-def normalize_content(response):
-    """Join a response's text blocks into one string, dropping thinking/tool blocks."""
-    content = getattr(response, "content", None)
-    if isinstance(content, list):
-        texts = [
-            item.get("text", "")
-            if isinstance(item, dict) and item.get("type") == "text"
-            else item
-            if isinstance(item, str)
-            else ""
-            for item in content
-        ]
-        response.content = "\n".join(t for t in texts if t)
-    return response
-
-
-def _env_int(name: str, default: int | None) -> int | None:
-    raw = os.getenv(name)
-    if raw is None or raw == "":
-        return default
-    value = int(raw)
-    if value < 0:
-        raise ValueError(f"{name} must be >= 0")
-    return value
-
-
-def _env_float(name: str, default: float | None) -> float | None:
-    raw = os.getenv(name)
-    return default if raw is None or raw == "" else float(raw)
 
 
 @dataclass(frozen=True)
@@ -77,14 +49,14 @@ class LLMSettings:
             provider=os.getenv(prefix + "PROVIDER", "anthropic").lower(),
             deep_model=os.getenv(prefix + "DEEP_MODEL", DEFAULT_DEEP_MODEL),
             quick_model=os.getenv(prefix + "QUICK_MODEL", DEFAULT_QUICK_MODEL),
-            max_tokens=_env_int(prefix + "MAX_TOKENS", 8_000),
-            temperature=_env_float(prefix + "TEMPERATURE", None),
-            max_retries=_env_int(prefix + "MAX_RETRIES", 2),
-            timeout_seconds=_env_float(prefix + "TIMEOUT_SECONDS", 120.0),
+            max_tokens=env_int(prefix + "MAX_TOKENS", 8_000),
+            temperature=env_float(prefix + "TEMPERATURE", None),
+            max_retries=env_int(prefix + "MAX_RETRIES", 2),
+            timeout_seconds=env_float(prefix + "TIMEOUT_SECONDS", 120.0),
             effort=os.getenv(prefix + "EFFORT") or None,
             base_url=os.getenv(prefix + "BASE_URL") or None,
-            daily_token_budget=_env_int(prefix + "DAILY_TOKEN_BUDGET", None),
-            max_run_seconds=_env_float(prefix + "MAX_RUN_SECONDS", 1_800.0),
+            daily_token_budget=env_int(prefix + "DAILY_TOKEN_BUDGET", None),
+            max_run_seconds=env_float(prefix + "MAX_RUN_SECONDS", 1_800.0),
         )
 
 

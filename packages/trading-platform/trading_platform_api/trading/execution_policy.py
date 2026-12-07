@@ -4,6 +4,7 @@ import os
 from dataclasses import dataclass
 from datetime import UTC
 
+from ..core.env import env_flag
 from ..core.models import ExecutionPolicyDecision, OrderProposal, OrderSide, utc_now
 
 
@@ -30,16 +31,12 @@ class ExecutionPolicyConfig:
         """
         broker = os.getenv("TRADING_PLATFORM_BROKER_GATEWAY", "mock").strip().lower()
         simulated = broker in {"", "mock", "mock_robinhood", "paper"}
-        raw = os.getenv("TRADING_PLATFORM_ALLOW_AUTO_SUBMIT", "").strip().lower()
-        allow = simulated if not raw else raw in {"1", "true", "yes", "on"}
+        allow = env_flag("TRADING_PLATFORM_ALLOW_AUTO_SUBMIT", simulated)
         return cls(
             allow_auto_submit=allow,
-            block_broker_warnings=os.getenv(
-                "TRADING_PLATFORM_BLOCK_BROKER_WARNINGS", "true"
-            )
-            .strip()
-            .lower()
-            not in {"0", "false", "no", "off"},
+            block_broker_warnings=env_flag(
+                "TRADING_PLATFORM_BLOCK_BROKER_WARNINGS", True
+            ),
             max_reviewed_notional=float(
                 os.getenv("TRADING_PLATFORM_MAX_REVIEWED_NOTIONAL", "1000")
             ),

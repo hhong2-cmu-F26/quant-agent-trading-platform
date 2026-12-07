@@ -18,11 +18,11 @@ Nothing here changes an order, a task or a setting.
 
 from __future__ import annotations
 
-import os
 import re
 import threading
 from typing import Any
 
+from ...core.env import env_flag
 from ...core.models import (
     CAUSE_CATEGORIES,
     Agent,
@@ -50,8 +50,7 @@ _VOLATILE = re.compile(r"\b[a-z_]+_[0-9a-f]{8,}\b|\b\d+(?:\.\d+)?\b")
 
 
 def auto_diagnose_enabled() -> bool:
-    raw = os.getenv("TRADING_PLATFORM_TRIAGE_AUTO", "true").strip().lower()
-    return raw not in {"0", "false", "no", "off"}
+    return env_flag("TRADING_PLATFORM_TRIAGE_AUTO", True)
 
 
 def error_signature(error: str | None) -> str:

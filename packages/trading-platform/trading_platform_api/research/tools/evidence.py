@@ -28,6 +28,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ...core.env import env_flag
+
 EVIDENCE_ID = re.compile(r"\[?\bE(\d+)\b\]?")
 # A date, also as the start of an ISO timestamp (2026-12-07T04:09:51).
 DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}(?:\b|(?=T))")
@@ -265,9 +267,8 @@ class GateConfig:
 
     @classmethod
     def from_env(cls) -> "GateConfig":
-        raw = os.getenv("TRADING_PLATFORM_EVIDENCE_GATE", "true").strip().lower()
         return cls(
-            enabled=raw not in {"0", "false", "no", "off"},
+            enabled=env_flag("TRADING_PLATFORM_EVIDENCE_GATE", True),
             min_cited_share=float(
                 os.getenv("TRADING_PLATFORM_EVIDENCE_MIN_CITED_SHARE", "0.8")
             ),
