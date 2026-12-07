@@ -67,18 +67,9 @@ class ProtectionService:
         if plan.stop_loss_price is None and plan.max_loss_pct is None:
             reasons.append("protection plan requires stop_loss_price or max_loss_pct")
         if plan.stop_loss_price is not None:
-            checks["stop_loss_price"] = plan.stop_loss_price
-            if plan.stop_loss_price <= 0:
-                reasons.append("stop loss price must be positive")
-            elif plan.stop_loss_price >= reference_price:
-                reasons.append("buy stop loss must be below entry reference price")
-            else:
-                entry_loss_pct = (
-                    (reference_price - plan.stop_loss_price) / reference_price
-                ) * 100
-                checks["entry_loss_pct"] = entry_loss_pct
-                if entry_loss_pct > self.config.max_entry_loss_pct:
-                    reasons.append("entry loss exceeds configured protection limit")
+            reasons += self._stop_loss_reasons(
+                plan.stop_loss_price, reference_price, checks
+            )
         if plan.max_loss_pct is not None:
             checks["max_loss_pct"] = plan.max_loss_pct
             if plan.max_loss_pct <= 0:
@@ -91,6 +82,21 @@ class ProtectionService:
                 reasons.append("buy take profit must be above entry reference price")
 
         return ProtectionDecision(approved=not reasons, reasons=reasons, checks=checks)
+
+    def _stop_loss_reasons(
+        self, stop_loss_price: float, reference_price: float, checks: dict
+    ) -> list[str]:
+        """A buy's stop must sit below the entry, within the entry loss limit."""
+        checks["stop_loss_price"] = stop_loss_price
+        if stop_loss_price <= 0:
+            return ["stop loss price must be positive"]
+        if stop_loss_price >= reference_price:
+            return ["buy stop loss must be below entry reference price"]
+        entry_loss_pct = ((reference_price - stop_loss_price) / reference_price) * 100
+        checks["entry_loss_pct"] = entry_loss_pct
+        if entry_loss_pct > self.config.max_entry_loss_pct:
+            return ["entry loss exceeds configured protection limit"]
+        return []
 
     def _review_sell(self, proposal: OrderProposal) -> ProtectionDecision:
         reasons: list[str] = []

@@ -632,11 +632,7 @@ async def propose_parameter_change(
 ) -> StrategyParameterChange:
     try:
         return parameter_governance_service.propose(
-            request.strategy_id,
-            request.proposed_parameters,
-            rationale=request.rationale,
-            evidence=request.evidence,
-            proposed_by=request.proposed_by,
+            StrategyParameterChange(**request.model_dump())
         )
     except ValueError as exc:
         raise bad_request(exc) from exc

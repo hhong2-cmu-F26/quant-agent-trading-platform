@@ -5,6 +5,7 @@ import pytest
 from test_research_golden import approved_set, offline_service
 from test_research_graph import scripted_pair
 from test_research_service import make_service
+from trading_platform_api.core.models import StrategyParameterChange
 from trading_platform_api.core.models import EvalRun, EvalRunStatus, ResearchDocument
 from trading_platform_api.strategies.parameter_governance import (
     ParameterGovernanceService,
@@ -178,7 +179,12 @@ def test_dynamic_selection_is_approved_only_if_it_beats_the_fixed_graph():
     store = approved_set()
     service = offline_service(store)
     governance = ParameterGovernanceService(store)
-    change = governance.propose(STRATEGY_ID, {"analyst_selection": "dynamic"})
+    change = governance.propose(
+        StrategyParameterChange(
+            strategy_id=STRATEGY_ID,
+            proposed_parameters={"analyst_selection": "dynamic"},
+        )
+    )
     run_golden_eval(service, change_id=change.id)
     change = store.get_parameter_change(change.id)
 
@@ -203,7 +209,12 @@ def test_other_changes_need_no_comparison_once_dynamic_is_active():
     store = approved_set()
     service = offline_service(store)
     governance = ParameterGovernanceService(store)
-    change = governance.propose(STRATEGY_ID, {"analyst_selection": "dynamic"})
+    change = governance.propose(
+        StrategyParameterChange(
+            strategy_id=STRATEGY_ID,
+            proposed_parameters={"analyst_selection": "dynamic"},
+        )
+    )
     record = run_golden_eval(service, change_id=change.id)
     # Make the dynamic eval clearly better than a fixed baseline on the same cases.
     baseline = run_golden_eval(service)
@@ -214,7 +225,13 @@ def test_other_changes_need_no_comparison_once_dynamic_is_active():
     assert governance.approve(change.id).approved_snapshot_id
 
     follow_up = governance.propose(
-        STRATEGY_ID, {"analyst_selection": "dynamic", "max_debate_rounds": 2}
+        StrategyParameterChange(
+            strategy_id=STRATEGY_ID,
+            proposed_parameters={
+                "analyst_selection": "dynamic",
+                "max_debate_rounds": 2,
+            },
+        )
     )
     run_golden_eval(service, change_id=follow_up.id)
     assert governance.approve(follow_up.id).approved_snapshot_id

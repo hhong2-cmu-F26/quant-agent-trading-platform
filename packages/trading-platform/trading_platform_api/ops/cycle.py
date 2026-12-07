@@ -46,14 +46,14 @@ class PipelineService:
         research: ResearchService,
         ingestion: BarIngestionService,
         bridge: ResearchBridgeService | None = None,
-        config: PipelineConfig | None = None,
     ):
         self.workflow = workflow
         self.store = workflow.store
         self.research = research
         self.ingestion = ingestion
         self.bridge = bridge or ResearchBridgeService(workflow)
-        self.config = config or PipelineConfig()
+        # Defaults; a caller tunes a service by replacing it after construction.
+        self.config = PipelineConfig()
         self.portfolio_sync = PortfolioSyncService(self.store, workflow.broker)
         self.order_sync = BrokerOrderSyncService(self.store, workflow.broker)
         self.safety = LiveSafetyService(self.store, workflow.broker)

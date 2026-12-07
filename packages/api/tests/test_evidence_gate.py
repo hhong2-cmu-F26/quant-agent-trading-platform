@@ -4,6 +4,7 @@ from test_research_bridge_service import setup as bridge_setup
 from test_research_graph import TOOLS, scripted_pair
 from test_research_parameters import attach_eval
 from test_research_service import make_service
+from trading_platform_api.core.models import StrategyParameterChange
 from trading_platform_api.strategies.parameter_governance import (
     ParameterGovernanceService,
 )
@@ -203,8 +204,18 @@ def test_the_minimum_cited_share_goes_through_parameter_approval():
     store, agent, _, _, _ = bridge_setup()
     governance = ParameterGovernanceService(store)
     with pytest.raises(ValueError):
-        governance.propose("llm_multi_agent_v1", {"evidence_min_cited_share": 1.5})
-    change = governance.propose("llm_multi_agent_v1", {"evidence_min_cited_share": 0.4})
+        governance.propose(
+            StrategyParameterChange(
+                strategy_id="llm_multi_agent_v1",
+                proposed_parameters={"evidence_min_cited_share": 1.5},
+            )
+        )
+    change = governance.propose(
+        StrategyParameterChange(
+            strategy_id="llm_multi_agent_v1",
+            proposed_parameters={"evidence_min_cited_share": 0.4},
+        )
+    )
     attach_eval(store, change)
     governance.approve(change.id)
 

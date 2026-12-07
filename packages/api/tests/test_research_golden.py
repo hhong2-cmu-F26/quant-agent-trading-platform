@@ -5,6 +5,7 @@ import pytest
 from test_research_backtest import add_spy
 from test_research_graph import scripted_pair
 from test_research_service import _Ticker, make_service
+from trading_platform_api.core.models import StrategyParameterChange
 from trading_platform_api.ops.agent_os import AgentOS
 from trading_platform_api.broker.gateway import MockRobinhoodGateway
 from trading_platform_api.data.vendors.yahoo_research import YahooResearchVendor
@@ -315,7 +316,11 @@ def test_change_is_approved_only_with_its_eval_and_shows_the_active_one():
     service = offline_service(store)
     governance = ParameterGovernanceService(store)
     baseline = run_golden_eval(service)
-    change = governance.propose(STRATEGY_ID, {"max_debate_rounds": 2})
+    change = governance.propose(
+        StrategyParameterChange(
+            strategy_id=STRATEGY_ID, proposed_parameters={"max_debate_rounds": 2}
+        )
+    )
 
     view = approval_view(store, change)
     assert (
@@ -356,7 +361,11 @@ def test_eval_with_other_parameters_does_not_count_for_a_change():
     store = approved_set()
     service = offline_service(store)
     governance = ParameterGovernanceService(store)
-    change = governance.propose(STRATEGY_ID, {"max_debate_rounds": 2})
+    change = governance.propose(
+        StrategyParameterChange(
+            strategy_id=STRATEGY_ID, proposed_parameters={"max_debate_rounds": 2}
+        )
+    )
     other = run_golden_eval(service, parameters={"max_debate_rounds": 3})
     change.evidence = {"eval_run_id": other.id}
     store.save_parameter_change(change)
@@ -414,7 +423,11 @@ def test_an_eval_with_failed_cases_does_not_count_for_a_change():
     store = approved_set()
     service = offline_service(store)
     governance = ParameterGovernanceService(store)
-    change = governance.propose(STRATEGY_ID, {"max_debate_rounds": 2})
+    change = governance.propose(
+        StrategyParameterChange(
+            strategy_id=STRATEGY_ID, proposed_parameters={"max_debate_rounds": 2}
+        )
+    )
 
     class Failing:
         def analyze(self, *args, **kwargs):

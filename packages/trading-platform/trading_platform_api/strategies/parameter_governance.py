@@ -31,7 +31,6 @@ class ParameterGovernanceService:
         *,
         source: str = "manual",
         active: bool = False,
-        approved_change_id: str | None = None,
     ) -> StrategyParameterSnapshot:
         strategy_id = self._strategy_id(strategy_id)
         cleaned = self._validate_parameters(parameters, strategy_id)
@@ -47,7 +46,6 @@ class ParameterGovernanceService:
                 parameters=cleaned,
                 source=source,
                 active=active,
-                approved_change_id=approved_change_id,
             )
         )
         self.store.audit(
@@ -58,24 +56,18 @@ class ParameterGovernanceService:
         )
         return snapshot
 
-    def propose(
-        self,
-        strategy_id: str,
-        proposed_parameters: dict[str, Any],
-        *,
-        rationale: str = "",
-        evidence: dict[str, Any] | None = None,
-        proposed_by: str | None = None,
-    ) -> StrategyParameterChange:
-        strategy_id = self._strategy_id(strategy_id)
-        cleaned = self._validate_parameters(proposed_parameters, strategy_id)
+    def propose(self, draft: StrategyParameterChange) -> StrategyParameterChange:
+        """Validate and save a proposed change: its strategy, parameters, rationale,
+        evidence and proposer; it is saved as proposed whatever status it carries."""
+        strategy_id = self._strategy_id(draft.strategy_id)
+        cleaned = self._validate_parameters(draft.proposed_parameters, strategy_id)
         change = self.store.save_parameter_change(
-            StrategyParameterChange(
-                strategy_id=strategy_id,
-                proposed_parameters=cleaned,
-                rationale=rationale,
-                evidence=evidence or {},
-                proposed_by=proposed_by,
+            draft.model_copy(
+                update={
+                    "strategy_id": strategy_id,
+                    "proposed_parameters": cleaned,
+                    "status": ParameterChangeStatus.PROPOSED,
+                }
             )
         )
         self.store.audit(

@@ -3,6 +3,7 @@ import pytest
 from test_research_bridge_service import setup as bridge_setup
 from test_research_graph import scripted_pair
 from test_research_service import make_service
+from trading_platform_api.core.models import StrategyParameterChange
 from trading_platform_api.core.models import EvalRun, EvalRunStatus
 from trading_platform_api.strategies.parameter_governance import (
     ParameterGovernanceService,
@@ -38,7 +39,11 @@ def attach_eval(store, change):
 
 def approve(store, params):
     service = ParameterGovernanceService(store)
-    change = service.propose(RESEARCH, params, rationale="test")
+    change = service.propose(
+        StrategyParameterChange(
+            strategy_id=RESEARCH, proposed_parameters=params, rationale="test"
+        )
+    )
     attach_eval(store, change)
     return service.approve(change.id).approved_snapshot_id
 
@@ -78,13 +83,21 @@ def test_research_parameters_need_an_approved_change():
     with pytest.raises(ValueError, match="approved change"):
         service.create_snapshot(RESEARCH, {"target_notional": 500}, active=True)
     with pytest.raises(ValueError, match="unknown research parameters"):
-        service.propose(RESEARCH, {"min_momentum": 1})
+        service.propose(
+            StrategyParameterChange(
+                strategy_id=RESEARCH, proposed_parameters={"min_momentum": 1}
+            )
+        )
     service.create_snapshot(
         RESEARCH, {"target_notional": 500}
     )  # inactive drafts are fine
     assert active_research_parameters(store) == ({}, None)
 
-    change = service.propose(RESEARCH, {"target_notional": 500})
+    change = service.propose(
+        StrategyParameterChange(
+            strategy_id=RESEARCH, proposed_parameters={"target_notional": 500}
+        )
+    )
     assert active_research_parameters(store) == ({}, None)  # proposed is not active
     with pytest.raises(ValueError, match="golden-set eval"):
         service.approve(change.id)

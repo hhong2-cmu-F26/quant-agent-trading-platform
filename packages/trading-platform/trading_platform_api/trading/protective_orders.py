@@ -346,37 +346,9 @@ class ProtectiveOrderService:
                 continue
             broker_id = await self._resolve_broker_id(proposal, order)
             if broker_id:
-                update = await self._cancel_broker_exit(proposal, order, broker_id)
-                order.broker_order_id = broker_id
-                if update.status in FILLED or order.status in FILLED | {
-                    ProtectiveOrderStatus.PARTIALLY_FILLED
-                }:
-                    self._invalidate_sell_review(sell)
-                    order.status = update.status
-                    order.fill_price = (
-                        update.fill_price
-                        if update.fill_price is not None
-                        else order.fill_price
-                    )
-                    order.raw = update.raw
-                    self._record(proposal, order, event="protective_order_updated")
-                    raise ValueError(
-                        f"{order.symbol} protective exit filled; refresh positions and review the sell again"
-                    )
+                await self._cancel_exit_for(sell, proposal, broker_id)
             else:
-                approval_id = order.raw.get("approval_id")
-                approval_state = (
-                    await self.broker.trade_approval_state(approval_id)
-                    if approval_id
-                    else None
-                )
-                if approval_state == "pending":
-                    await self.broker.decline_trade_approval(approval_id)
-                    approval_state = await self.broker.trade_approval_state(approval_id)
-                if approval_state not in {"declined", "expired"}:
-                    raise ValueError(
-                        f"{order.symbol} protective exit approval is unresolved; sell remains blocked"
-                    )
+                await self._decline_exit_approval(order)
             order.status = ProtectiveOrderStatus.CANCELLED
             order.reasons = [
                 reason for reason in order.reasons if reason != LEGACY_CANCEL_REASON
@@ -385,6 +357,41 @@ class ProtectiveOrderService:
             self._record(proposal, order, event="protective_order_cancelled")
             cancelled.append(order.broker_order_id or proposal.id)
         return cancelled
+
+    async def _cancel_exit_for(
+        self, sell: OrderProposal, proposal: OrderProposal, broker_id: str
+    ) -> None:
+        """Cancel an exit at the broker; one that filled first blocks the sell."""
+        order = proposal.protective_order
+        update = await self._cancel_broker_exit(proposal, order, broker_id)
+        order.broker_order_id = broker_id
+        if update.status in FILLED or order.status in FILLED | {
+            ProtectiveOrderStatus.PARTIALLY_FILLED
+        }:
+            self._invalidate_sell_review(sell)
+            order.status = update.status
+            order.fill_price = (
+                update.fill_price if update.fill_price is not None else order.fill_price
+            )
+            order.raw = update.raw
+            self._record(proposal, order, event="protective_order_updated")
+            raise ValueError(
+                f"{order.symbol} protective exit filled; refresh positions and review the sell again"
+            )
+
+    async def _decline_exit_approval(self, order: ProtectiveOrder) -> None:
+        """An exit the broker never placed is gone once its approval is declined or expired."""
+        approval_id = order.raw.get("approval_id")
+        approval_state = (
+            await self.broker.trade_approval_state(approval_id) if approval_id else None
+        )
+        if approval_state == "pending":
+            await self.broker.decline_trade_approval(approval_id)
+            approval_state = await self.broker.trade_approval_state(approval_id)
+        if approval_state not in {"declined", "expired"}:
+            raise ValueError(
+                f"{order.symbol} protective exit approval is unresolved; sell remains blocked"
+            )
 
     def _invalidate_sell_review(self, sell: OrderProposal) -> None:
         sell.status = ProposalStatus.PROPOSED

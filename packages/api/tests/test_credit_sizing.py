@@ -13,6 +13,7 @@ from trading_platform_api.trading.execution_policy import (
     ExecutionPolicyConfig,
 )
 from trading_platform_api.core.models import (
+    StrategyParameterChange,
     BrokerReview,
     CreditTierState,
     OrderProposal,
@@ -248,7 +249,11 @@ def test_turning_sizing_on_needs_the_history():
     store = approved_set()
     service = offline_service(store)
     governance = ParameterGovernanceService(store)
-    change = governance.propose(STRATEGY_ID, {"credit_mode": "size"})
+    change = governance.propose(
+        StrategyParameterChange(
+            strategy_id=STRATEGY_ID, proposed_parameters={"credit_mode": "size"}
+        )
+    )
     run_golden_eval(service, change_id=change.id)
     run_golden_eval(service)
     with pytest.raises(ValueError, match="40 trading days of credit history"):

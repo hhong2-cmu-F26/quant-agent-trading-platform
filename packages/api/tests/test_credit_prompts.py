@@ -6,7 +6,11 @@ from test_agent_credit import add_run
 from test_research_golden import approved_set, offline_service
 from test_research_planner import eval_run
 from test_research_service import make_service
-from trading_platform_api.core.models import CreditEntry, ResearchRun
+from trading_platform_api.core.models import (
+    CreditEntry,
+    ResearchRun,
+    StrategyParameterChange,
+)
 from trading_platform_api.strategies.parameter_governance import (
     ParameterGovernanceService,
 )
@@ -226,7 +230,11 @@ def test_turning_records_on_needs_a_comparison_kept_with_the_approval():
     store = approved_set()
     service = offline_service(store)
     governance = ParameterGovernanceService(store)
-    change = governance.propose(STRATEGY_ID, {"credit_mode": "prompt"})
+    change = governance.propose(
+        StrategyParameterChange(
+            strategy_id=STRATEGY_ID, proposed_parameters={"credit_mode": "prompt"}
+        )
+    )
     run_golden_eval(service, change_id=change.id)
     with pytest.raises(ValueError, match="without records"):
         governance.approve(change.id)

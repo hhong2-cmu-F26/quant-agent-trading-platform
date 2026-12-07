@@ -20,7 +20,13 @@ from ..data.ingestion import BarIngestionService
 from .daily_review import DailyReviewService
 from ..trading.live_safety import LiveSafetyConfig, LiveSafetyService
 from ..core.market_data import DataQualityChecker, FeatureEngine, PriceBar
-from ..core.models import AgentTask, ObservationRecord, ObservationStatus, utc_now
+from ..core.models import (
+    AgentTask,
+    ObservationRecord,
+    ObservationStatus,
+    StrategyParameterChange,
+    utc_now,
+)
 from .observations import ObservationService
 from ..trading.orders import OrderWorkflow
 from ..strategies.parameter_governance import ParameterGovernanceService
@@ -113,47 +119,15 @@ class AgentTaskWorker:
     def register(self, kind: str, handler: TaskHandler) -> None:
         self.handlers[kind] = handler
 
+    def register_all(self, routes: dict[str, TaskHandler]) -> None:
+        for kind, handler in routes.items():
+            self.register(kind, handler)
+
     def run_once(self, limit: int = 10) -> TaskRunSummary:
         pending = self.store.list_tasks(status="pending", limit=limit)
-        succeeded = 0
-        failed = 0
-
-        for task in pending:
-            handler = self.handlers.get(task.kind)
-            task.status = "running"
-            task.started_at = utc_now()
-            self.store.save_task(task)
-
-            try:
-                if handler is None:
-                    raise ValueError(
-                        f"no handler registered for task kind: {task.kind}"
-                    )
-                task.result = handler(task)
-                task.status = "completed"
-                task.completed_at = utc_now()
-                task.error = None
-                succeeded += 1
-                self.store.audit(
-                    "agent_task_completed", task_id=task.id, kind=task.kind
-                )
-            except Exception as exc:
-                task.status = "failed"
-                task.completed_at = utc_now()
-                task.error = str(exc)
-                failed += 1
-                logger.warning("task %s (%s) failed: %s", task.id, task.kind, exc)
-                self.store.audit(
-                    "agent_task_failed",
-                    task_id=task.id,
-                    kind=task.kind,
-                    error=task.error,
-                )
-            finally:
-                self.store.save_task(task)
-
+        succeeded = sum(self._run(task) for task in pending)
         summary = TaskRunSummary(
-            processed=len(pending), succeeded=succeeded, failed=failed
+            processed=len(pending), succeeded=succeeded, failed=len(pending) - succeeded
         )
         if pending and self.after_batch is not None:
             try:
@@ -161,6 +135,36 @@ class AgentTaskWorker:
             except Exception:  # noqa: BLE001 - a hook must not stop the worker
                 logger.exception("after-batch hook failed")
         return summary
+
+    def _run(self, task: AgentTask) -> bool:
+        """Run one task through its handler and save the outcome; True when it succeeded."""
+        handler = self.handlers.get(task.kind)
+        task.status = "running"
+        task.started_at = utc_now()
+        self.store.save_task(task)
+        try:
+            if handler is None:
+                raise ValueError(f"no handler registered for task kind: {task.kind}")
+            task.result = handler(task)
+            task.status = "completed"
+            task.completed_at = utc_now()
+            task.error = None
+            self.store.audit("agent_task_completed", task_id=task.id, kind=task.kind)
+            return True
+        except Exception as exc:
+            task.status = "failed"
+            task.completed_at = utc_now()
+            task.error = str(exc)
+            logger.warning("task %s (%s) failed: %s", task.id, task.kind, exc)
+            self.store.audit(
+                "agent_task_failed",
+                task_id=task.id,
+                kind=task.kind,
+                error=task.error,
+            )
+            return False
+        finally:
+            self.store.save_task(task)
 
 
 class QuantTaskHandlers:
@@ -789,13 +793,15 @@ class ParameterGovernanceTaskHandlers:
         if not isinstance(parameters, dict):
             raise ValueError("payload.proposed_parameters must be an object")
         change = self.service.propose(
-            strategy_id,
-            parameters,
-            rationale=str(task.payload.get("rationale") or ""),
-            evidence=task.payload.get("evidence")
-            if isinstance(task.payload.get("evidence"), dict)
-            else {},
-            proposed_by=task.agent_id,
+            StrategyParameterChange(
+                strategy_id=strategy_id,
+                proposed_parameters=parameters,
+                rationale=str(task.payload.get("rationale") or ""),
+                evidence=task.payload.get("evidence")
+                if isinstance(task.payload.get("evidence"), dict)
+                else {},
+                proposed_by=task.agent_id,
+            )
         )
         return {"change": change.model_dump(mode="json")}
 
@@ -818,78 +824,91 @@ def build_default_worker(
     research: "ResearchService | None" = None,
 ) -> AgentTaskWorker:
     worker = AgentTaskWorker(store)
-    quant_handlers = QuantTaskHandlers(workflow)
-    market_data_handlers = MarketDataTaskHandlers(store, workflow, ingestion)
-    backtest_handlers = BacktestTaskHandlers(store)
-    scoring_handlers = StrategyScoringTaskHandlers(store)
-    portfolio_handlers = PortfolioTaskHandlers(workflow)
-    broker_handlers = BrokerTaskHandlers(workflow)
-    protection_handlers = ProtectionTaskHandlers(workflow)
-    observation_handlers = ObservationTaskHandlers(store)
-    live_safety_handlers = LiveSafetyTaskHandlers(workflow)
-    daily_review_handlers = DailyReviewTaskHandlers(store)
-    parameter_handlers = ParameterGovernanceTaskHandlers(store)
-    worker.register("quant.momentum_proposal", quant_handlers.momentum_proposal)
-    worker.register("market_data.ingest_bars", market_data_handlers.ingest_bars)
-    worker.register("market_data.ingest_news", market_data_handlers.ingest_news)
-    worker.register(
-        "market_data.ingest_fundamentals", market_data_handlers.ingest_fundamentals
-    )
-    worker.register(
-        "market_data.ingest_relations", market_data_handlers.ingest_relations
-    )
-    worker.register("market_data.quality_check", market_data_handlers.quality_check)
-    worker.register("market_data.quote_snapshot", market_data_handlers.quote_snapshot)
-    worker.register(
-        "market_data.tradability_check", market_data_handlers.tradability_check
-    )
-    worker.register("backtest.momentum", backtest_handlers.momentum)
-    worker.register("strategy.score_backtests", scoring_handlers.score_backtests)
-    worker.register("portfolio.sync", portfolio_handlers.sync)
-    worker.register("broker.reconcile_submitted", broker_handlers.reconcile_submitted)
-    worker.register("protection.review", protection_handlers.review)
-    oversight_handlers = BrokerOversightTaskHandlers(workflow)
-    worker.register("protection.place_exits", oversight_handlers.place_exits)
-    worker.register("protection.sync_exits", oversight_handlers.sync_exits)
-    worker.register(
-        "broker.decline_stale_approvals", oversight_handlers.decline_stale_approvals
-    )
-    worker.register("broker.audit_agent_orders", oversight_handlers.audit_agent_orders)
-    worker.register("broker.realized_results", oversight_handlers.realized_results)
-    worker.register("observation.record", observation_handlers.record)
-    worker.register("observation.update", observation_handlers.update)
-    worker.register("live.safety_check", live_safety_handlers.check)
-    worker.register("daily_review.generate", daily_review_handlers.generate)
-    worker.register("parameters.propose_change", parameter_handlers.propose)
-    worker.register("parameters.approve_change", parameter_handlers.approve)
+    market_data = MarketDataTaskHandlers(store, workflow, ingestion)
+    worker.register_all(_operations_routes(store, workflow, market_data))
     if research is None:
         from ..research.service import ResearchService
 
-        research = ResearchService(store, ingestion=market_data_handlers.ingestion)
-    from ..research.bridge.service import ResearchBridgeService
-
-    research_handlers = ResearchTaskHandlers(research, ResearchBridgeService(workflow))
-    worker.register("research.analyze", research_handlers.analyze)
-    worker.register("research.propose", research_handlers.propose)
-    worker.register("research.settle_decisions", research_handlers.settle_decisions)
-    worker.register("research.backtest", research_handlers.backtest)
-    worker.register("research.mine_golden_cases", research_handlers.mine_golden_cases)
-    worker.register("research.eval", research_handlers.eval)
-    from .cycle import PipelineService
-
-    pipeline = PipelineService(
-        workflow, research, market_data_handlers.ingestion, research_handlers.bridge
-    )
-    worker.register("pipeline.run_cycle", PipelineTaskHandlers(pipeline).run_cycle)
+        research = ResearchService(store, ingestion=market_data.ingestion)
+    worker.register_all(_research_routes(workflow, research, market_data.ingestion))
 
     from ..assistants.triage.incidents import IncidentService
 
     triage = TriageTaskHandlers(store, build_triage_agent(store, workflow, research))
-    worker.register("triage.scan", triage.scan)
-    worker.register("triage.diagnose", triage.diagnose)
-    worker.register("triage.eval", triage.eval)
+    worker.register_all(
+        {
+            "triage.scan": triage.scan,
+            "triage.diagnose": triage.diagnose,
+            "triage.eval": triage.eval,
+        }
+    )
     worker.after_batch = lambda summary: IncidentService(store).scan()
     return worker
+
+
+def _operations_routes(
+    store: Repository, workflow: OrderWorkflow, market_data: "MarketDataTaskHandlers"
+) -> dict[str, TaskHandler]:
+    """Task kinds for data, strategies, the broker and daily operations."""
+    quant = QuantTaskHandlers(workflow)
+    backtest = BacktestTaskHandlers(store)
+    scoring = StrategyScoringTaskHandlers(store)
+    portfolio = PortfolioTaskHandlers(workflow)
+    broker = BrokerTaskHandlers(workflow)
+    protection = ProtectionTaskHandlers(workflow)
+    oversight = BrokerOversightTaskHandlers(workflow)
+    observation = ObservationTaskHandlers(store)
+    live_safety = LiveSafetyTaskHandlers(workflow)
+    daily_review = DailyReviewTaskHandlers(store)
+    parameters = ParameterGovernanceTaskHandlers(store)
+    return {
+        "quant.momentum_proposal": quant.momentum_proposal,
+        "market_data.ingest_bars": market_data.ingest_bars,
+        "market_data.ingest_news": market_data.ingest_news,
+        "market_data.ingest_fundamentals": market_data.ingest_fundamentals,
+        "market_data.ingest_relations": market_data.ingest_relations,
+        "market_data.quality_check": market_data.quality_check,
+        "market_data.quote_snapshot": market_data.quote_snapshot,
+        "market_data.tradability_check": market_data.tradability_check,
+        "backtest.momentum": backtest.momentum,
+        "strategy.score_backtests": scoring.score_backtests,
+        "portfolio.sync": portfolio.sync,
+        "broker.reconcile_submitted": broker.reconcile_submitted,
+        "protection.review": protection.review,
+        "protection.place_exits": oversight.place_exits,
+        "protection.sync_exits": oversight.sync_exits,
+        "broker.decline_stale_approvals": oversight.decline_stale_approvals,
+        "broker.audit_agent_orders": oversight.audit_agent_orders,
+        "broker.realized_results": oversight.realized_results,
+        "observation.record": observation.record,
+        "observation.update": observation.update,
+        "live.safety_check": live_safety.check,
+        "daily_review.generate": daily_review.generate,
+        "parameters.propose_change": parameters.propose,
+        "parameters.approve_change": parameters.approve,
+    }
+
+
+def _research_routes(
+    workflow: OrderWorkflow,
+    research: "ResearchService",
+    ingestion: BarIngestionService,
+) -> dict[str, TaskHandler]:
+    """Task kinds for research runs, their evaluation and the trading cycle."""
+    from ..research.bridge.service import ResearchBridgeService
+    from .cycle import PipelineService
+
+    handlers = ResearchTaskHandlers(research, ResearchBridgeService(workflow))
+    pipeline = PipelineService(workflow, research, ingestion, handlers.bridge)
+    return {
+        "research.analyze": handlers.analyze,
+        "research.propose": handlers.propose,
+        "research.settle_decisions": handlers.settle_decisions,
+        "research.backtest": handlers.backtest,
+        "research.mine_golden_cases": handlers.mine_golden_cases,
+        "research.eval": handlers.eval,
+        "pipeline.run_cycle": PipelineTaskHandlers(pipeline).run_cycle,
+    }
 
 
 def build_triage_agent(
