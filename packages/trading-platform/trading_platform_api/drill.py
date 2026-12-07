@@ -40,7 +40,9 @@ from .store import Repository
 NEW_YORK = ZoneInfo("America/New_York")
 REQUIRED_DAYS = 10
 LIMIT_ERRORS = ("BudgetExceeded",)
-MAX_RUN_SCAN = 10_000
+MAX_RUN_SCAN = 100_000
+# Broker statuses after which an order is closed.
+TERMINAL = {"filled", "cancelled", "canceled", "failed"}
 
 
 def _time(value: Any) -> datetime | None:
@@ -110,6 +112,16 @@ def judge_days(
         "research_run_failed", "research_run_id"
     )
     planned_ids = ids("research_bridge_planned", "proposal_id")
+    # when each order closed, from the audit log: updated_at moves on later saves
+    closed: dict[str, tuple[datetime, str]] = {}
+    for e in by_type.get("order_reconciled", []) + by_type.get("order_cancelled", []):
+        raw_status = e.get("broker_status") or ""
+        status = str(getattr(raw_status, "value", raw_status)).lower()
+        if e["_type"] == "order_cancelled":
+            status = "cancelled"
+        pid = str(e.get("proposal_id"))
+        if status in TERMINAL and (pid not in closed or e["_at"] < closed[pid][0]):
+            closed[pid] = (e["_at"], status)
 
     cycle_days = sorted(starts)
     days = []
@@ -127,6 +139,7 @@ def judge_days(
                     started_ids,
                     finished_ids,
                     planned_ids,
+                    closed,
                     today,
                 )
             )
@@ -144,6 +157,7 @@ def _judge(
     started_ids,
     finished_ids,
     planned_ids,
+    closed,
     today,
 ) -> dict[str, Any]:
     key = day.isoformat()
@@ -176,6 +190,11 @@ def _judge(
     elif outcome["_type"] == "pipeline_cycle_aborted":
         issues = ", ".join(outcome.get("issues") or []) or "no issues listed"
         row["failures"].append(f"the cycle aborted: {outcome.get('reason')} ({issues})")
+    elif "safety_passed" not in outcome:
+        row["failures"].append(
+            "the cycle recorded no safety result (it ran before the drill report "
+            "existed); count the drill with --since from a later day"
+        )
     elif outcome.get("safety_passed") is False:
         issues = ", ".join(outcome.get("safety_issues") or [])
         row["failures"].append(f"the live safety check reported errors: {issues}")
@@ -200,6 +219,17 @@ def _judge(
             row["failures"].append(
                 f"run {run.id} is missing its started/finished audit events"
             )
+
+    researched = {r.symbol for r in mine}
+    missing = sorted(
+        s for s in ((outcome or {}).get("ratings") or {}) if s not in researched
+    )
+    if missing:
+        row["review"].append(
+            "no research run was saved for: "
+            + ", ".join(missing)
+            + " (it failed before the run started; see the cycle's task result)"
+        )
 
     made = [str(p) for p in (outcome or {}).get("proposals") or []]
     row["proposals"] = len(made)
@@ -227,10 +257,21 @@ def _judge(
         proposal = proposals.get(str(e.get("proposal_id")))
         if proposal is None:
             continue
-        settled = proposal.status in (ProposalStatus.FILLED, ProposalStatus.CANCELLED)
-        if not settled or (next_start and _time(proposal.updated_at) > next_start):
+        when, status = closed.get(proposal.id, (None, None))
+        if when is None and proposal.status in (
+            ProposalStatus.FILLED,
+            ProposalStatus.CANCELLED,
+            ProposalStatus.FAILED,
+        ):
+            # closed without an audit event saying when (older records)
+            when, status = _time(proposal.updated_at), proposal.status.value
+        if when is None or (next_start is not None and when > next_start):
             open_orders.append(
                 f"{proposal.symbol} ({proposal.id}, {proposal.status.value})"
+            )
+        elif status == "failed":
+            row["review"].append(
+                f"{proposal.symbol} ({proposal.id}) was rejected by the broker: why?"
             )
     if open_orders:
         if next_start is None:

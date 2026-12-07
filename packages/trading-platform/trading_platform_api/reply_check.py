@@ -6,13 +6,14 @@ look at. This module records the replies the live server actually sends and
 checks each one for the fields the parser relies on.
 
 * ``ReplyJournal`` is attached to the gateway when it is built with a store. For
-  each tool in ``CHECKS`` it records a reply the first time its shape is seen,
-  and every reply the check finds a problem with, as a ``broker_reply_recorded``
-  audit event. Polling the same shape again records nothing.
+  each tool in ``CHECKS`` it records a reply's shape (its keys, never its values)
+  the first time the shape is seen, and every reply the check finds a problem
+  with, as a ``broker_reply_recorded`` audit event. Polling the same shape again
+  records nothing.
 * ``report`` sums the recorded replies per tool: how many shapes were seen, the
   problems found, and which tools still have no real reply.
 
-    python -m trading_platform_api.reply_check
+    python -m trading_platform_api.reply_check [--since YYYY-MM-DD]
 
 Exit code 0 when every checked tool has a recorded reply without problems, 1
 otherwise. Run it after the week of small live orders.
@@ -23,6 +24,7 @@ from __future__ import annotations
 import json
 import sys
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any
 
 from .broker import advanced_order_legs
@@ -30,7 +32,7 @@ from .broker_results import _when, realized_gain
 from .store import Repository
 
 EVENT = "broker_reply_recorded"
-# A recorded reply is cut to this many characters of JSON.
+# A recorded shape is cut to this many characters of JSON.
 MAX_REPLY_CHARS = 20_000
 # Items of a list reply that are checked.
 MAX_ITEMS = 20
@@ -199,20 +201,25 @@ class ReplyJournal:
             if not problems and (tool, signature) in self._seen:
                 return
             self._seen.add((tool, signature))
-            text = json.dumps(data, default=str)
+            # Only the shape is kept, never the values: replies carry account
+            # numbers, and the desk and triage agents read the audit log.
             self.store.audit(
                 EVENT,
                 tool=tool,
                 problems=problems,
                 shape=signature[:MAX_REPLY_CHARS],
-                reply=text[:MAX_REPLY_CHARS],
-                truncated=len(text) > MAX_REPLY_CHARS,
+                truncated=len(signature) > MAX_REPLY_CHARS,
             )
         except Exception:  # noqa: BLE001 - recording must never break a broker call
             return
 
 
-def report(store: Repository) -> dict[str, Any]:
+def report(store: Repository, since: datetime | None = None) -> dict[str, Any]:
+    """The recorded replies per tool; with ``since``, only those recorded from then on.
+
+    Pass ``since`` after fixing the parser, so problems found in older replies no
+    longer count.
+    """
     tools: dict[str, dict[str, Any]] = {
         name: {"replies": 0, "shapes": 0, "problems": [], "last_seen": None}
         for name in CHECKS
@@ -221,6 +228,10 @@ def report(store: Repository) -> dict[str, Any]:
     for event in store.list_audit_events():
         if event.get("event_type") != EVENT:
             continue
+        if since is not None:
+            when = _created(event.get("created_at"))
+            if when is None or when < since:
+                continue
         payload = event.get("payload") or {}
         name = payload.get("tool")
         if name not in tools:
@@ -252,8 +263,26 @@ def repository_from_env() -> Repository:
     return SQLiteStore(os.getenv("TRADING_PLATFORM_DB_PATH", str(default_db_path())))
 
 
-def main() -> int:
-    result = report(repository_from_env())
+def _created(value: Any) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Check the recorded broker replies.")
+    parser.add_argument(
+        "--since", help="only replies recorded on or after this date (YYYY-MM-DD)"
+    )
+    args = parser.parse_args(argv)
+    since = (
+        datetime.fromisoformat(args.since).replace(tzinfo=UTC) if args.since else None
+    )
+    result = report(repository_from_env(), since)
     for name, row in result["tools"].items():
         state = (
             "NO REPLY YET"

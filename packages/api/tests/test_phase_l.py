@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 from langchain_core.messages import AIMessage
 
@@ -451,3 +451,70 @@ def test_live_routes(tmp_path, monkeypatch):
         client.get("/live/model-checks?since=2025-03-01").json()["research"]["runs"]
         == 0
     )
+
+
+# -- review fixes ---------------------------------------------------------------------
+
+
+def test_order_close_time_comes_from_the_audit_log_not_updated_at():
+    store = InMemoryStore()
+    # filled Monday, but its exit order was synced during Tuesday's cycle
+    filled = proposal(store, 3, ProposalStatus.FILLED, 4)
+    cycle(store, 3, proposals=[filled.id])
+    event(store, "order_submitted", at(3, 15), proposal_id=filled.id)
+    event(
+        store,
+        "order_reconciled",
+        at(3, 20),
+        proposal_id=filled.id,
+        broker_status="filled",
+    )
+    # rejected by the broker Monday: closed, but listed for review
+    rejected = proposal(store, 3, ProposalStatus.FAILED, 3)
+    event(store, "order_submitted", at(3, 16), proposal_id=rejected.id)
+    event(
+        store,
+        "order_reconciled",
+        at(3, 17),
+        proposal_id=rejected.id,
+        broker_status="failed",
+    )
+    cycle(store, 4)
+    days = {d["date"]: d for d in judge_days(store, now=at(4, 20))["days"]}
+    assert days["2025-03-03"]["verdict"] == "pass", days["2025-03-03"]
+    assert any("rejected by the broker" in r for r in days["2025-03-03"]["review"])
+
+
+def test_a_cycle_without_a_safety_result_does_not_pass():
+    store = InMemoryStore()
+    event(store, "pipeline_cycle_started", at(3, 13), trade_date="2025-03-03")
+    event(store, "pipeline_cycle_completed", at(3, 14), trade_date="2025-03-03")
+    (day,) = judge_days(store, now=at(3, 20))["days"]
+    assert day["verdict"] == "fail" and "no safety result" in day["failures"][0]
+
+
+def test_symbols_without_a_saved_run_are_listed():
+    store = InMemoryStore()
+    event(store, "pipeline_cycle_started", at(3, 13), trade_date="2025-03-03")
+    run(store, 3)
+    event(
+        store,
+        "pipeline_cycle_completed",
+        at(3, 14),
+        trade_date="2025-03-03",
+        safety_passed=True,
+        ratings={"AAPL": "Buy", "MSFT": None},
+        proposals=[],
+    )
+    (day,) = judge_days(store, now=at(3, 20))["days"]
+    assert any("MSFT" in r and "AAPL" not in r for r in day["review"])
+
+
+def test_journal_keeps_shapes_not_values_and_report_can_start_later():
+    store = InMemoryStore()
+    ReplyJournal(store)("place_equity_order", {"account_number": "5QR123", "ok": True})
+    (recorded,) = [e for e in store.list_audit_events() if e["event_type"] == EVENT]
+    assert "5QR123" not in str(recorded)
+    assert reply_report(store)["with_problems"] == ["place_equity_order"]
+    later = datetime.now(UTC) + timedelta(days=1)
+    assert reply_report(store, since=later)["with_problems"] == []

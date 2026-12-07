@@ -898,11 +898,13 @@ async def live_drill(since: str | None = None):
 
 
 @app.get("/live/replies")
-async def live_replies():
+async def live_replies(since: str | None = None):
     """The live broker replies recorded so far, checked against what the parser expects."""
     from .reply_check import report
 
-    return report(repository)
+    day = _day_param(since, "since")
+    start = datetime.combine(day, datetime.min.time(), tzinfo=UTC) if day else None
+    return report(repository, start)
 
 
 @app.get("/live/model-checks")

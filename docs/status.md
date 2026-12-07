@@ -6,7 +6,7 @@ PR #25, the entity graph in PR #26 and the Phase L tooling in PR #27 (all open).
 
 CI runs on every PR: format, lint, pylint, the offline API tests, the
 dashboard type-check and build, and the compose check. On the PR #27 branch
-717 tests pass locally (one test is skipped on Windows, and one Bedrock test is
+721 tests pass locally (one test is skipped on Windows, and one Bedrock test is
 skipped without `langchain_aws`).
 
 ## Summary
