@@ -87,7 +87,7 @@ def _clean(text: str) -> str:
 
 def _groups(groups: dict[str, dict[str, Any]]) -> str:
     return ", ".join(
-        f"{name} {row['reliability']:+.2f} ({row['decisions']})"
+        f"{_clean(name)} {row['reliability']:+.2f} ({row['decisions']})"
         for name, row in groups.items()
     )
 
@@ -103,7 +103,8 @@ def _summary(rec: Record) -> list[str]:
     if rec.hold_rate is not None:
         rates.append(f"Hold on {rec.hold_rate:.0%} of decisions")
     if rates:
-        lines.append(f"- {'; '.join(rates).capitalize()}.")
+        joined = "; ".join(rates)
+        lines.append(f"- {joined[:1].upper()}{joined[1:]}.")
     if rec.by_regime:
         lines.append(f"- By market regime: {_groups(rec.by_regime)}.")
     if rec.by_sector:

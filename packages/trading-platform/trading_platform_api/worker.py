@@ -621,7 +621,9 @@ class ResearchTaskHandlers:
 
                 # Costly losses become golden candidates for an operator to review.
                 golden = mine_golden_cases(
-                    self.research.store, selections=("costly_loss",)
+                    self.research.store,
+                    selections=("costly_loss",),
+                    audit_empty=False,
                 )["added"]
         except Exception as exc:  # noqa: BLE001 - mining retries next time
             golden = {"error": f"{type(exc).__name__}: {exc}"}

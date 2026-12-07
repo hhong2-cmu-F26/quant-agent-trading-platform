@@ -228,11 +228,12 @@ def mine_golden_cases(
     threshold: float = DEFAULT_THRESHOLD,
     per_selection: int = DEFAULT_PER_SELECTION,
     selections: tuple[str, ...] = SELECTIONS,
+    audit_empty: bool = True,
 ) -> dict[str, Any]:
     """Add candidate cases for decisions not yet considered. Returns what was added and skipped.
 
     ``selections`` limits which kinds are added: the settle task adds only costly
-    losses on its own.
+    losses on its own, and with ``audit_empty`` off it audits only when it adds one.
     """
     if threshold <= 0:
         raise ValueError("threshold must be positive")
@@ -307,7 +308,8 @@ def mine_golden_cases(
         "skipped": skipped,
         "threshold": threshold,
     }
-    store.audit("golden_cases_mined", **result)
+    if added or audit_empty:
+        store.audit("golden_cases_mined", **result)
     return result
 
 

@@ -167,8 +167,8 @@ def run_golden_eval(
             rows.append(_row(case, error=f"not run: {stopped}"))
             continue
         data = case_store(case)
-        original = store.get_research_run(case.research_run_id)
         try:
+            original = store.get_research_run(case.research_run_id)
             run = replayer.analyze(
                 case.symbol,
                 trade_date=case.trade_date,
