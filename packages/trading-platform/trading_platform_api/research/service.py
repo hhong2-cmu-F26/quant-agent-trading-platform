@@ -11,7 +11,7 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
-from .leans import run_leans
+from .leans import missing_leans, run_leans
 from ..data.date_window import market_today
 from ..data.ingestion import BarIngestionService
 from ..data.files import locked
@@ -328,6 +328,7 @@ class ResearchService:
             trade_date=trade_date,
             rating=run.rating,
             evidence_gate_passed=gate["passed"],
+            missing_leans=missing_leans(run.reports, run.analyst_leans),
             duration_seconds=run.duration_seconds,
             total_tokens=guard.total_tokens,
             call_count=len(guard.calls),

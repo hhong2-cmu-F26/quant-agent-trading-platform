@@ -270,7 +270,9 @@ Each stage is an approved change.
   - `research/leans.py` reads it in code, and the run stores it as `analyst_leans`.
   - It's scored like a rating: a high-confidence lean counts as Buy or Sell, a lower
     one as Overweight or Underweight, and Neutral as Hold. A report without a lean
-    isn't scored.
+    isn't scored, and nor is one that copies the template back (more than one
+    direction or confidence). The `research_run_completed` audit event lists the
+    reports that had no lean.
   - **Done when:** every analyst on a completed run has a lean, and the leaderboard
     shows analysts.
 - **M.3 Records in prompts (`credit_mode = prompt`).**

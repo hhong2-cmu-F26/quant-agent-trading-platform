@@ -8,7 +8,12 @@ from trading_platform_api.research.agents.fundamentals_analyst import (
     create_fundamentals_analyst,
 )
 from trading_platform_api.research.credit import calls
-from trading_platform_api.research.leans import LEAN_INSTRUCTION, parse_lean, run_leans
+from trading_platform_api.research.leans import (
+    LEAN_INSTRUCTION,
+    missing_leans,
+    parse_lean,
+    run_leans,
+)
 from trading_platform_api.research.schemas import (
     SentimentReport,
     render_sentiment_report,
@@ -131,3 +136,40 @@ def test_the_analyst_prompt_asks_for_a_lean():
     prompt = llm.calls[-1]["prompt"]
     assert "**Lean:** Bullish | Neutral | Bearish" in prompt
     assert LEAN_INSTRUCTION.strip().splitlines()[0] in prompt
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "**Lean:** Bullish | Neutral | Bearish (Confidence: Low | Medium | High)",
+        "**Lean:** Bullish or Bearish (Confidence: High)",
+        "**Lean:** Bearish (Confidence: Low / High)",
+    ],
+)
+def test_the_template_copied_back_is_not_a_lean(line):
+    assert parse_lean("market_report", line) is None
+
+
+def test_words_after_the_confidence_dont_make_a_lean_ambiguous():
+    lean = parse_lean(
+        "market_report", "**Lean:** Bearish (Confidence: High), despite bullish news"
+    )
+    assert lean["rating"] == "Sell"
+
+
+def test_the_free_text_sentiment_fields_give_a_lean():
+    text = "Sentiment for AAPL\n\n- **overall_band**: Mildly Bearish\n- overall_score: 4\n- **confidence**: high\n\nNarrative"
+    assert parse_lean("sentiment_report", text)["rating"] == "Underweight"
+
+
+def test_a_report_that_cant_be_read_has_no_lean_and_fails_nothing():
+    leans = run_leans(
+        {
+            "market_report": [{"type": "text", "text": "**Lean:** Bullish"}],
+            "news_report": "**Lean:** Bullish (Confidence: High)",
+        }
+    )
+    assert set(leans) == {"news_report"}
+    assert missing_leans({"market_report": "body", "news_report": "x"}, leans) == [
+        "market_report"
+    ]
