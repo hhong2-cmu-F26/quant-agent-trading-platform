@@ -1,11 +1,5 @@
 import asyncio
-import sys
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
-
-API_DIR = Path(__file__).resolve().parents[1]
-if str(API_DIR) not in sys.path:
-    sys.path.insert(0, str(API_DIR))
 
 from trading_platform_api.broker.gateway import MockRobinhoodGateway
 from trading_platform_api.trading.live_safety import LiveSafetyConfig, LiveSafetyService

@@ -41,10 +41,10 @@ submits. The phases built so far, and what is still open, are in
 
 Every package lives under [packages/](packages/README.md), each with its own README:
 
-- [API](packages/api/README.md) serves the HTTP API and houses the backend tests.
-- The worker runs durable tasks and the scheduler from the shared package; see [Run Worker](#run-worker).
+- [Trading platform package](packages/trading-platform/README.md) is all the Python:
+  the API, the worker (see [Run Worker](#run-worker)), the shared implementation, the
+  tests and the Dockerfile for both services.
 - [Dashboard](packages/web/README.md) is the Next.js operator interface.
-- [Trading platform package](packages/trading-platform/README.md) contains the shared Python implementation.
 - [Design and operations docs](docs/) cover the platform as a whole.
 
 The plan is [docs/implementation-plan.md](docs/implementation-plan.md), and
@@ -58,7 +58,7 @@ Requires Python 3.11 or newer (the research layer uses `datetime.UTC` and `StrEn
 py -3.13 -m venv .venv
 .venv\Scripts\activate
 python -m pip install -e "./packages/trading-platform[test]"
-python -m pytest packages/api
+python -m pytest packages/trading-platform
 python -m uvicorn trading_platform_api.main:app --reload
 ```
 

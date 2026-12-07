@@ -36,3 +36,11 @@ keyring = ["keyring>=25"]
 
 [tool.setuptools.packages.find]
 include = ["trading_platform_api*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = '-ra --strict-markers -m "not integration" -p no:cacheprovider --basetemp=.pytest_tmp'
+markers = [
+    "integration: tests that call real LLM providers or data vendors; run with -m integration",
+    "unit: fast offline test (ported upstream marker)",
+]

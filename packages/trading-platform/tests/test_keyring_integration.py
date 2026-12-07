@@ -1,6 +1,6 @@
 """The refresh token through the real OS keychain, not a stand-in.
 
-Run with ``pytest -m integration packages/api/tests/test_keyring_integration.py``
+Run with ``pytest -m integration packages/trading-platform/tests/test_keyring_integration.py``
 after ``pip install keyring``. It writes one throwaway entry under the platform's
 keychain service and deletes it afterwards.
 """
