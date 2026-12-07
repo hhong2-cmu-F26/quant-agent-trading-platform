@@ -33,13 +33,16 @@ def main() -> int:
     if not isinstance(gateway, RobinhoodMCPGateway):
         print("TRADING_PLATFORM_BROKER_GATEWAY is not robinhood_mcp; nothing to check.")
         return 1
+    transport = gateway.transport
     try:
-        tools = asyncio.run(gateway.transport.list_tools())
+        tools = asyncio.run(transport.list_tools())
     except (MCPTransportError, MCPProtocolError) as exc:
         print(f"Could not list the server's tools: {exc}")
+        transport.close()
         return 2
-    transport = gateway.transport
-    print(f"server: {transport.server_info or 'unnamed'}; protocol {transport.protocol_version}")
+    print(
+        f"server: {transport.server_info or 'unnamed'}; protocol {transport.protocol_version}"
+    )
     missing, extra = compare([t.get("name", "") for t in tools])
     for name in RobinhoodMCPGateway.TOOL_NAMES:
         print(f"  {'MISSING' if name in missing else 'ok':8} {name}")

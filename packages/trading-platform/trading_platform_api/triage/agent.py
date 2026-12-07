@@ -36,6 +36,7 @@ from ..readonly_agent import opening_with_evidence, run_readonly_agent
 from ..research.budget import (
     TRIAGE_USAGE_EVENT,
     BudgetExceeded,
+    budget_day,
     RunGuard,
     tokens_spent_today,
 )
@@ -414,7 +415,7 @@ class TriageAgent:
         if incident is None:
             raise ValueError("incident not found")
         guard = self.guard()
-        budget_date = datetime.now(UTC).date().isoformat()
+        budget_date = budget_day()
         try:
             result = self.run(
                 incident.kind,

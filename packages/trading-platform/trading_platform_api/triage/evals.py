@@ -10,7 +10,6 @@ cases (research/golden.py) keeps a wrong confirmation from becoming ground truth
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from typing import Any
 
 from ..models import (
@@ -21,7 +20,7 @@ from ..models import (
     TriageCase,
     utc_now,
 )
-from ..research.budget import TRIAGE_USAGE_EVENT, BudgetExceeded
+from ..research.budget import TRIAGE_USAGE_EVENT, BudgetExceeded, budget_day
 from ..store import Repository
 from .agent import RecordedResults, TriageAgent
 
@@ -110,7 +109,7 @@ def run_triage_eval(agent: TriageAgent, label: str = "") -> EvalRun:
             rows.append(_row(case, error=f"not run: {stopped}"))
             continue
         guard = agent.guard()
-        budget_date = datetime.now(UTC).date().isoformat()
+        budget_date = budget_day()
         try:
             result = agent.run(
                 case.kind,

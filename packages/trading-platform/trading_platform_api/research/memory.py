@@ -10,13 +10,19 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from ..data.symbols import normalize_symbol
-from ..models import DecisionOutcome, ResearchRun, ResearchRunStatus, is_eval_run
+from ..models import (
+    DecisionOutcome,
+    ResearchRun,
+    ResearchRunStatus,
+    is_backtest_run,
+    is_eval_run,
+)
 from ..store import Repository
-from .budget import REFLECTION_USAGE_EVENT, BudgetExceeded, RunGuard
+from .budget import REFLECTION_USAGE_EVENT, BudgetExceeded, RunGuard, budget_day
 from .market_tools import MarketDataToolkit
 
 logger = logging.getLogger(__name__)
@@ -197,7 +203,7 @@ class DecisionMemory:
     ) -> list[DecisionOutcome]:
         if guard is not None or self._guard_factory is None:
             return self._settle_pending(symbol, guard)
-        budget_date = datetime.now(UTC).date().isoformat()
+        budget_date = budget_day()
         standalone_guard = self._guard_factory()
         try:
             return self._settle_pending(symbol, standalone_guard)
@@ -263,10 +269,25 @@ class DecisionMemory:
 
     # -- recall -------------------------------------------------------------------
 
+    def _lesson_visible(self, outcome: DecisionOutcome, agent_id: str | None) -> bool:
+        run = self.store.get_research_run(outcome.research_run_id)
+        if run is None or not is_backtest_run(run):
+            return True
+        return run.agent_id == agent_id
+
     def past_context(
-        self, symbol: str, as_of: str | None = None, n_same: int = 5, n_cross: int = 3
+        self,
+        symbol: str,
+        as_of: str | None = None,
+        n_same: int = 5,
+        n_cross: int = 3,
+        agent_id: str | None = None,
     ) -> str:
-        """Lessons whose outcome was known by ``as_of``: same-symbol decisions in full, others' reflections."""
+        """Lessons whose outcome was known by ``as_of``: same-symbol decisions in full, others' reflections.
+
+        A backtest's simulated decisions teach only that backtest's later cells
+        (``agent_id``), never a live run or another backtest.
+        """
         outcomes = self.store.list_decision_outcomes(limit=10_000)
         if as_of is not None:
             outcomes = [o for o in outcomes if o.resolution_date <= as_of]
@@ -274,6 +295,8 @@ class DecisionMemory:
         for outcome in outcomes:  # newest resolution first
             key = (outcome.symbol, outcome.trade_date)
             if key in seen:
+                continue
+            if not self._lesson_visible(outcome, agent_id):
                 continue
             seen.add(key)
             if outcome.symbol == symbol.upper() and len(same) < n_same:

@@ -515,6 +515,16 @@ def is_eval_run(run: ResearchRun) -> bool:
     return bool(run.agent_id) and run.agent_id.startswith(EVAL_AGENT_PREFIX)
 
 
+# Research runs made by a research backtest (research/backtest.py) carry this prefix and
+# the backtest id. Decision memory settles them for the backtest's score, but their
+# lessons stay inside that backtest, and the bridge won't propose them as orders.
+BACKTEST_AGENT_PREFIX = "backtest:"
+
+
+def is_backtest_run(run: ResearchRun) -> bool:
+    return bool(run.agent_id) and run.agent_id.startswith(BACKTEST_AGENT_PREFIX)
+
+
 class IncidentStatus(str, Enum):
     OPEN = "open"
     DIAGNOSED = "diagnosed"

@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import time
 from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 from typing import Any
 
 from langchain_core.callbacks import BaseCallbackHandler
@@ -18,6 +19,7 @@ from langchain_core.callbacks import BaseCallbackHandler
 from ..store import Repository
 
 
+MARKET_TZ = ZoneInfo("America/New_York")
 REFLECTION_USAGE_EVENT = "research_reflection_usage"
 # Token use of the triage agent (triage/agent.py), counted in the same daily budget.
 TRIAGE_USAGE_EVENT = "triage_usage"
@@ -41,12 +43,22 @@ def _digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()
 
 
+def budget_day(moment: datetime | None = None) -> str:
+    """The budget's day: the market date (New York), the same day the scheduler and trade
+    dates use, so the budget doesn't reset in the middle of the post-close jobs."""
+    moment = moment or datetime.now(UTC)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment.astimezone(MARKET_TZ).date().isoformat()
+
+
 def tokens_spent_today(store: Repository, today: str | None = None) -> int:
-    """Tokens recorded on research runs, standalone settlements and triage for a UTC date."""
-    today = today or datetime.now(UTC).strftime("%Y-%m-%d")
+    """Tokens recorded on research runs, standalone settlements, triage and desk answers for a
+    market date (``budget_day``)."""
+    today = today or budget_day()
     total = 0
     for run in store.list_research_runs(limit=10_000):
-        if run.created_at.strftime("%Y-%m-%d") == today:
+        if budget_day(run.created_at) == today:
             total += int((run.usage or {}).get("total_tokens", 0))
     for event in store.list_audit_events():
         if (

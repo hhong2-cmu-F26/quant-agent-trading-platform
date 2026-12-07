@@ -24,6 +24,7 @@ from .store import Repository
 
 NEW_YORK = ZoneInfo("America/New_York")
 SCHEDULER_AGENT_NAME = "scheduler"
+MARKET_CLOSE = time(16, 0)
 
 
 @dataclass(frozen=True)
@@ -32,6 +33,9 @@ class ScheduledJob:
     at: time  # New York wall-clock time
     kind: str
     payload: dict = field(default_factory=dict)
+    # Not queued at or after this New York time: a job whose moment has passed (a pre-open
+    # cycle when the worker starts after the close) is skipped for the day, not run late.
+    until: time | None = None
 
 
 @dataclass(frozen=True)
@@ -72,7 +76,11 @@ class ScheduleConfig:
                 payload["analysts"] = list(self.analysts)
             jobs.append(
                 ScheduledJob(
-                    "pre_open_cycle", self.pre_open, "pipeline.run_cycle", payload
+                    "pre_open_cycle",
+                    self.pre_open,
+                    "pipeline.run_cycle",
+                    payload,
+                    until=MARKET_CLOSE,
                 )
             )
         if self.watchlist:
@@ -107,6 +115,7 @@ class Scheduler:
         self.store = store
         self.config = config or ScheduleConfig.from_env()
         self.agent_os = AgentOS(store)
+        self._skipped: set[tuple[str, str]] = set()
 
     def agent_id(self) -> str:
         for agent in self.store.list_agents():
@@ -131,6 +140,16 @@ class Scheduler:
         created = []
         for job in self.config.jobs():
             if local.time() < job.at or job.name in queued_today:
+                continue
+            if job.until is not None and local.time() >= job.until:
+                if (job.name, day) not in self._skipped:
+                    self._skipped.add((job.name, day))
+                    self.store.audit(
+                        "schedule_job_skipped",
+                        job=job.name,
+                        date=day,
+                        reason=f"past {job.until.isoformat('minutes')} New York time",
+                    )
                 continue
             payload = {**job.payload, "schedule_job": job.name, "schedule_date": day}
             if job.kind == "pipeline.run_cycle":

@@ -13,9 +13,12 @@ Early closes aren't modelled: the scheduler's times are before them.
 
 from __future__ import annotations
 
+import logging
 import os
 from datetime import date, timedelta
 from functools import lru_cache
+
+logger = logging.getLogger(__name__)
 
 
 def easter(year: int) -> date:
@@ -72,8 +75,21 @@ def nyse_holidays(year: int) -> frozenset[date]:
 
 
 def extra_closures() -> set[date]:
+    """The closures listed in the environment; an entry that isn't a date is logged and skipped,
+    so one typo can't stop every scheduler tick."""
     raw = os.getenv("TRADING_PLATFORM_MARKET_CLOSED_DATES", "")
-    return {date.fromisoformat(part.strip()) for part in raw.split(",") if part.strip()}
+    closed = set()
+    for part in raw.split(","):
+        if not part.strip():
+            continue
+        try:
+            closed.add(date.fromisoformat(part.strip()))
+        except ValueError:
+            logger.warning(
+                "TRADING_PLATFORM_MARKET_CLOSED_DATES: %r is not a YYYY-MM-DD date; ignored",
+                part.strip(),
+            )
+    return closed
 
 
 def is_trading_day(day: date) -> bool:

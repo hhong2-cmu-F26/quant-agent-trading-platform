@@ -105,7 +105,11 @@ def write_credentials(path: str | Path, credentials: dict[str, Any]) -> None:
         )
         on_disk[KEYRING_MARKER] = "keyring"
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(on_disk, indent=2), encoding="utf-8")
+    tmp.unlink(missing_ok=True)
+    # Created owner-only, so the refresh token is never readable by others, even briefly.
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(json.dumps(on_disk, indent=2))
     try:
         os.chmod(tmp, 0o600)
     except OSError:

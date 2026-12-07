@@ -35,21 +35,35 @@ class ProtectiveOrderUpdate:
     raw: dict[str, Any] = field(default_factory=dict)
 
 
-_TERMINAL_ADVANCED_ORDER_STATES = {"filled", "cancelled", "canceled", "failed", "rejected", "voided"}
-_TERMINAL_ADVANCED_LEG_STATES = _TERMINAL_ADVANCED_ORDER_STATES | {"partially_filled_rest_cancelled"}
+_TERMINAL_ADVANCED_ORDER_STATES = {
+    "filled",
+    "cancelled",
+    "canceled",
+    "failed",
+    "rejected",
+    "voided",
+}
+_TERMINAL_ADVANCED_LEG_STATES = _TERMINAL_ADVANCED_ORDER_STATES | {
+    "partially_filled_rest_cancelled"
+}
 
 
 def advanced_order_legs(group: dict) -> list[dict]:
-    return [link.get("order") if isinstance(link.get("order"), dict) else link
-            for link in group.get("advanced_order_links") or [] if isinstance(link, dict)]
+    return [
+        link.get("order") if isinstance(link.get("order"), dict) else link
+        for link in group.get("advanced_order_links") or []
+        if isinstance(link, dict)
+    ]
 
 
 def advanced_order_is_open(group: dict) -> bool:
     if str(group.get("state", "")).lower() in _TERMINAL_ADVANCED_ORDER_STATES:
         return False
     legs = advanced_order_legs(group)
-    return len(legs) < 2 or any(str(leg.get("state", "")).lower() not in _TERMINAL_ADVANCED_LEG_STATES
-                               for leg in legs)
+    return len(legs) < 2 or any(
+        str(leg.get("state", "")).lower() not in _TERMINAL_ADVANCED_LEG_STATES
+        for leg in legs
+    )
 
 
 class BrokerGateway(ABC):
@@ -66,7 +80,9 @@ class BrokerGateway(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    async def get_equity_tradability(self, symbols: list[str]) -> list[EquityTradability]:
+    async def get_equity_tradability(
+        self, symbols: list[str]
+    ) -> list[EquityTradability]:
         raise NotImplementedError
 
     @abstractmethod
@@ -90,12 +106,23 @@ class BrokerGateway(ABC):
     #: Whether the broker can hold a one-cancels-the-other exit (take-profit + stop-loss).
     supports_protective_orders = False
 
-    async def review_protective_order(self, symbol: str, quantity: float, take_profit_price: float,
-                                      stop_loss_price: float) -> BrokerReview:
+    async def review_protective_order(
+        self,
+        symbol: str,
+        quantity: float,
+        take_profit_price: float,
+        stop_loss_price: float,
+    ) -> BrokerReview:
         raise NotImplementedError("this broker holds no protective orders")
 
-    async def place_protective_order(self, symbol: str, quantity: float, take_profit_price: float,
-                                     stop_loss_price: float, ref_id: str) -> ExecutionReceipt:
+    async def place_protective_order(
+        self,
+        symbol: str,
+        quantity: float,
+        take_profit_price: float,
+        stop_loss_price: float,
+        ref_id: str,
+    ) -> ExecutionReceipt:
         raise NotImplementedError("this broker holds no protective orders")
 
     async def cancel_protective_order(self, broker_order_id: str) -> ExecutionReceipt:
@@ -104,7 +131,9 @@ class BrokerGateway(ABC):
     async def get_protective_order(self, broker_order_id: str) -> ProtectiveOrderUpdate:
         raise NotImplementedError("this broker holds no protective orders")
 
-    async def find_protective_order(self, since: datetime, ref_ids: set[str]) -> str | None:
+    async def find_protective_order(
+        self, since: datetime, ref_ids: set[str]
+    ) -> str | None:
         """Broker ID of an exit matching one of the submitted references."""
         return None
 
@@ -143,7 +172,9 @@ class MockRobinhoodGateway(BrokerGateway):
         positions: list[PortfolioPosition] | None = None,
         order_snapshots: dict[str, BrokerOrderSnapshot] | None = None,
     ):
-        self.account = account or AccountState(buying_power=100_000, cash=100_000, equity=100_000)
+        self.account = account or AccountState(
+            buying_power=100_000, cash=100_000, equity=100_000
+        )
         self.positions = positions or []
         self.order_snapshots = order_snapshots or {}
         self.placed: list[dict[str, Any]] = []
@@ -168,11 +199,15 @@ class MockRobinhoodGateway(BrokerGateway):
             for symbol in self._normalize_symbols(symbols)
         ]
 
-    async def get_equity_tradability(self, symbols: list[str]) -> list[EquityTradability]:
+    async def get_equity_tradability(
+        self, symbols: list[str]
+    ) -> list[EquityTradability]:
         return [
             EquityTradability(
                 symbol=symbol,
-                state=TradabilityState.NOT_TRADABLE if symbol in {"ZZZZ"} else TradabilityState.TRADABLE,
+                state=TradabilityState.NOT_TRADABLE
+                if symbol in {"ZZZZ"}
+                else TradabilityState.TRADABLE,
                 reason="mock unavailable symbol" if symbol in {"ZZZZ"} else None,
                 raw={"adapter": "mock_robinhood"},
             )
@@ -194,9 +229,16 @@ class MockRobinhoodGateway(BrokerGateway):
         )
 
     async def place_equity_order(self, proposal: OrderProposal) -> ExecutionReceipt:
-        self.placed.append({"id": f"mock_{proposal.id}", "symbol": proposal.symbol.upper(),
-                            "side": proposal.side.value, "quantity": str(proposal.quantity), "state": "confirmed",
-                            "created_at": datetime.now(UTC).isoformat()})
+        self.placed.append(
+            {
+                "id": f"mock_{proposal.id}",
+                "symbol": proposal.symbol.upper(),
+                "side": proposal.side.value,
+                "quantity": str(proposal.quantity),
+                "state": "confirmed",
+                "created_at": datetime.now(UTC).isoformat(),
+            }
+        )
         return ExecutionReceipt(
             broker_order_id=f"mock_{proposal.id}",
             status="submitted",
@@ -229,24 +271,43 @@ class MockRobinhoodGateway(BrokerGateway):
 
     supports_protective_orders = True
 
-    async def review_protective_order(self, symbol, quantity, take_profit_price, stop_loss_price) -> BrokerReview:
+    async def review_protective_order(
+        self, symbol, quantity, take_profit_price, stop_loss_price
+    ) -> BrokerReview:
         return BrokerReview(approved=True, raw={"adapter": "mock_robinhood"})
 
-    async def place_protective_order(self, symbol, quantity, take_profit_price, stop_loss_price,
-                                     ref_id) -> ExecutionReceipt:
+    async def place_protective_order(
+        self, symbol, quantity, take_profit_price, stop_loss_price, ref_id
+    ) -> ExecutionReceipt:
         broker_order_id = f"mock_oco_{ref_id}"
-        self.protective.setdefault(broker_order_id, ProtectiveOrderUpdate(ProtectiveOrderStatus.ACTIVE))
-        return ExecutionReceipt(broker_order_id=broker_order_id, status="active", raw={"adapter": "mock_robinhood"})
+        self.protective.setdefault(
+            broker_order_id, ProtectiveOrderUpdate(ProtectiveOrderStatus.ACTIVE)
+        )
+        return ExecutionReceipt(
+            broker_order_id=broker_order_id,
+            status="active",
+            raw={"adapter": "mock_robinhood"},
+        )
 
     async def cancel_protective_order(self, broker_order_id: str) -> ExecutionReceipt:
-        self.protective[broker_order_id] = ProtectiveOrderUpdate(ProtectiveOrderStatus.CANCELLED)
-        return ExecutionReceipt(broker_order_id=broker_order_id, status="cancelled", raw={"adapter": "mock_robinhood"})
+        self.protective[broker_order_id] = ProtectiveOrderUpdate(
+            ProtectiveOrderStatus.CANCELLED
+        )
+        return ExecutionReceipt(
+            broker_order_id=broker_order_id,
+            status="cancelled",
+            raw={"adapter": "mock_robinhood"},
+        )
 
     async def get_protective_order(self, broker_order_id: str) -> ProtectiveOrderUpdate:
-        return self.protective.get(broker_order_id, ProtectiveOrderUpdate(ProtectiveOrderStatus.ACTIVE))
+        return self.protective.get(
+            broker_order_id, ProtectiveOrderUpdate(ProtectiveOrderStatus.ACTIVE)
+        )
 
     async def list_agent_orders(self, since: datetime) -> list[dict[str, Any]] | None:
-        return [o for o in self.placed if datetime.fromisoformat(o["created_at"]) >= since]
+        return [
+            o for o in self.placed if datetime.fromisoformat(o["created_at"]) >= since
+        ]
 
     def _normalize_symbols(self, symbols: list[str]) -> list[str]:
         normalized = []
@@ -258,7 +319,9 @@ class MockRobinhoodGateway(BrokerGateway):
 
 
 class MCPTransport(Protocol):
-    async def call_tool(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]: ...
+    async def call_tool(
+        self, tool_name: str, arguments: dict[str, Any]
+    ) -> dict[str, Any]: ...
 
 
 class MCPTransportError(RuntimeError):
@@ -285,9 +348,16 @@ class HTTPMCPTransport:
 
     _ids = count(1)
 
-    def __init__(self, endpoint: str, access_token: str | None = None, timeout_seconds: float = 30.0,
-                 token_provider: Any | None = None, http_client: Any | None = None,
-                 client_name: str = "quant-agent-trading-platform", client_version: str = "0.1.0"):
+    def __init__(
+        self,
+        endpoint: str,
+        access_token: str | None = None,
+        timeout_seconds: float = 30.0,
+        token_provider: Any | None = None,
+        http_client: Any | None = None,
+        client_name: str = "quant-agent-trading-platform",
+        client_version: str = "0.1.0",
+    ):
         self.endpoint = endpoint
         self._static_token = access_token
         self.token_provider = token_provider
@@ -304,31 +374,52 @@ class HTTPMCPTransport:
 
     @property
     def access_token(self) -> str | None:
-        return self.token_provider.token() if self.token_provider is not None else self._static_token
+        return (
+            self.token_provider.token()
+            if self.token_provider is not None
+            else self._static_token
+        )
 
-    async def call_tool(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    async def call_tool(
+        self, tool_name: str, arguments: dict[str, Any]
+    ) -> dict[str, Any]:
         import asyncio
 
         return await asyncio.to_thread(self.call_tool_sync, tool_name, arguments)
 
-    def call_tool_sync(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    def call_tool_sync(
+        self, tool_name: str, arguments: dict[str, Any]
+    ) -> dict[str, Any]:
         """``call_tool`` for synchronous callers, such as research tools inside a graph run."""
-        payload = {"jsonrpc": "2.0", "id": next(self._ids), "method": "tools/call",
-                   "params": {"name": tool_name, "arguments": arguments}}
+        payload = {
+            "jsonrpc": "2.0",
+            "id": next(self._ids),
+            "method": "tools/call",
+            "params": {"name": tool_name, "arguments": arguments},
+        }
         raw = self._post_json(payload)
         if "error" in raw:
             raise MCPTransportError(str(raw["error"]))
         result = raw.get("result", raw)
         if isinstance(result, dict) and result.get("isError"):
-            raise MCPTransportError(f"tool {tool_name} failed: {self._unwrap_result(result)}")
+            raise MCPTransportError(
+                f"tool {tool_name} failed: {self._unwrap_result(result)}"
+            )
         return self._unwrap_result(result)
 
     async def list_tools(self) -> list[dict[str, Any]]:
         """The server's tool catalogue, to check the names the gateway calls."""
         import asyncio
 
-        raw = await asyncio.to_thread(self._post_json, {"jsonrpc": "2.0", "id": next(self._ids),
-                                                         "method": "tools/list", "params": {}})
+        raw = await asyncio.to_thread(
+            self._post_json,
+            {
+                "jsonrpc": "2.0",
+                "id": next(self._ids),
+                "method": "tools/list",
+                "params": {},
+            },
+        )
         if "error" in raw:
             raise MCPTransportError(str(raw["error"]))
         return list((raw.get("result") or {}).get("tools") or [])
@@ -344,19 +435,38 @@ class HTTPMCPTransport:
             except _SessionExpired:
                 self._reset_session()
                 self._initialize()
-                return self._exchange(payload)
+                try:
+                    return self._exchange(payload)
+                except _SessionExpired as exc:
+                    self._reset_session()
+                    raise MCPTransportError(
+                        f"MCP session expired again right after a new one started ({payload.get('method')})"
+                    ) from exc
 
     def _initialize(self) -> None:
         from .mcp_client import PROTOCOL_VERSION
 
-        reply = self._exchange({"jsonrpc": "2.0", "id": next(self._ids), "method": "initialize", "params": {
-            "protocolVersion": PROTOCOL_VERSION, "capabilities": {}, "clientInfo": self.client_info}})
+        reply = self._exchange(
+            {
+                "jsonrpc": "2.0",
+                "id": next(self._ids),
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": PROTOCOL_VERSION,
+                    "capabilities": {},
+                    "clientInfo": self.client_info,
+                },
+            }
+        )
         if "error" in reply:
             raise MCPTransportError(f"MCP initialize failed: {reply['error']}")
         result = reply.get("result") or {}
         self.protocol_version = result.get("protocolVersion") or PROTOCOL_VERSION
         self.server_info = result.get("serverInfo") or {}
-        self._exchange({"jsonrpc": "2.0", "method": "notifications/initialized"}, expect_reply=False)
+        self._exchange(
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            expect_reply=False,
+        )
         self._initialized = True
 
     def _reset_session(self) -> None:
@@ -369,7 +479,9 @@ class HTTPMCPTransport:
         with self._lock:
             if self.session_id:
                 try:
-                    self._client().request("DELETE", self.endpoint, headers=self._headers())
+                    self._client().request(
+                        "DELETE", self.endpoint, headers=self._headers()
+                    )
                 except Exception:  # noqa: BLE001
                     pass
             self._reset_session()
@@ -382,7 +494,10 @@ class HTTPMCPTransport:
         return self._http
 
     def _headers(self) -> dict[str, str]:
-        headers = {"accept": "application/json, text/event-stream", "content-type": "application/json"}
+        headers = {
+            "accept": "application/json, text/event-stream",
+            "content-type": "application/json",
+        }
         token = self.access_token
         if token:
             headers["authorization"] = f"Bearer {token}"
@@ -392,36 +507,59 @@ class HTTPMCPTransport:
             headers["mcp-protocol-version"] = self.protocol_version
         return headers
 
-    def _exchange(self, message: dict[str, Any], expect_reply: bool = True) -> dict[str, Any]:
+    def _exchange(
+        self, message: dict[str, Any], expect_reply: bool = True
+    ) -> dict[str, Any]:
         from .mcp_client import find_response, parse_sse_messages
 
         body = json.dumps(message)
-        response = self._client().post(self.endpoint, content=body, headers=self._headers())
+        response = self._client().post(
+            self.endpoint, content=body, headers=self._headers()
+        )
         if response.status_code == 401 and self.token_provider is not None:
             self.token_provider.invalidate()
-            response = self._client().post(self.endpoint, content=body, headers=self._headers())
-        if response.status_code == 404 and self.session_id and message.get("method") != "initialize":
+            response = self._client().post(
+                self.endpoint, content=body, headers=self._headers()
+            )
+        if (
+            response.status_code == 404
+            and self.session_id
+            and message.get("method") != "initialize"
+        ):
             raise _SessionExpired()
         if response.status_code == 401:
-            hint = ("no access token is configured" if self._static_token is None and self.token_provider is None
-                    else "the server refused the access token")
-            raise MCPAuthError(f"MCP server needs authorization ({hint}). Sign in once with "
-                               "python -m trading_platform_api.mcp_login")
+            hint = (
+                "no access token is configured"
+                if self._static_token is None and self.token_provider is None
+                else "the server refused the access token"
+            )
+            raise MCPAuthError(
+                f"MCP server needs authorization ({hint}). Sign in once with "
+                "python -m trading_platform_api.mcp_login"
+            )
         if response.status_code >= 400:
-            raise MCPTransportError(f"MCP HTTP {response.status_code} for {message.get('method')}")
+            raise MCPTransportError(
+                f"MCP HTTP {response.status_code} for {message.get('method')}"
+            )
         session_id = response.headers.get("mcp-session-id")
         if session_id:
             self.session_id = session_id
         if not expect_reply:
             return {}
-        content_type = response.headers.get("content-type", "").split(";")[0].strip().lower()
+        content_type = (
+            response.headers.get("content-type", "").split(";")[0].strip().lower()
+        )
         text = response.text
         if not text:
-            raise MCPTransportError(f"MCP server sent an empty reply to {message.get('method')}")
+            raise MCPTransportError(
+                f"MCP server sent an empty reply to {message.get('method')}"
+            )
         if content_type == "text/event-stream":
             reply = find_response(parse_sse_messages(text), message.get("id"))
             if reply is None:
-                raise MCPTransportError(f"MCP event stream held no reply to {message.get('method')}")
+                raise MCPTransportError(
+                    f"MCP event stream held no reply to {message.get('method')}"
+                )
             return reply
         parsed = json.loads(text)
         if isinstance(parsed, list):
@@ -468,18 +606,35 @@ class RobinhoodMCPGateway(BrokerGateway):
     MCP_ENDPOINT = "https://agent.robinhood.com/mcp/trading"
     # Every tool this adapter calls; ``python -m trading_platform_api.mcp_check`` compares
     # it with the server's tools/list before the adapter is trusted with orders.
-    TOOL_NAMES = ("get_accounts", "get_portfolio", "get_equity_positions", "get_equity_quotes",
-                  "get_equity_tradability", "review_equity_order", "place_equity_order", "cancel_equity_order",
-                  "get_equity_orders")
-    _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
+    TOOL_NAMES = (
+        "get_accounts",
+        "get_portfolio",
+        "get_equity_positions",
+        "get_equity_quotes",
+        "get_equity_tradability",
+        "review_equity_order",
+        "place_equity_order",
+        "cancel_equity_order",
+        "get_equity_orders",
+    )
+    _UUID = re.compile(
+        r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE
+    )
     _ORDER_STATES = {
-        "new": BrokerOrderStatus.PENDING, "queued": BrokerOrderStatus.PENDING,
-        "unconfirmed": BrokerOrderStatus.PENDING, "pending_approval": BrokerOrderStatus.PENDING,
-        "confirmed": BrokerOrderStatus.SUBMITTED, "partially_filled": BrokerOrderStatus.PARTIALLY_FILLED,
-        "filled": BrokerOrderStatus.FILLED, "cancelled": BrokerOrderStatus.CANCELLED,
-        "canceled": BrokerOrderStatus.CANCELLED, "voided": BrokerOrderStatus.CANCELLED,
-        "partially_filled_rest_cancelled": BrokerOrderStatus.CANCELLED, "rejected": BrokerOrderStatus.REJECTED,
-        "failed": BrokerOrderStatus.FAILED, "locate_failed": BrokerOrderStatus.FAILED,
+        "new": BrokerOrderStatus.PENDING,
+        "queued": BrokerOrderStatus.PENDING,
+        "unconfirmed": BrokerOrderStatus.PENDING,
+        "pending_approval": BrokerOrderStatus.PENDING,
+        "confirmed": BrokerOrderStatus.SUBMITTED,
+        "partially_filled": BrokerOrderStatus.PARTIALLY_FILLED,
+        "filled": BrokerOrderStatus.FILLED,
+        "cancelled": BrokerOrderStatus.CANCELLED,
+        "canceled": BrokerOrderStatus.CANCELLED,
+        "voided": BrokerOrderStatus.CANCELLED,
+        "partially_filled_rest_cancelled": BrokerOrderStatus.CANCELLED,
+        "rejected": BrokerOrderStatus.REJECTED,
+        "failed": BrokerOrderStatus.FAILED,
+        "locate_failed": BrokerOrderStatus.FAILED,
     }
 
     def __init__(self, transport: MCPTransport, account_number: str | None = None):
@@ -498,29 +653,49 @@ class RobinhoodMCPGateway(BrokerGateway):
     async def _agent_account(self) -> dict[str, Any]:
         if getattr(self, "_account", None):
             return self._account
-        accounts = [a for a in (await self._call("get_accounts", {})).get("accounts") or [] if isinstance(a, dict)]
+        accounts = [
+            a
+            for a in (await self._call("get_accounts", {})).get("accounts") or []
+            if isinstance(a, dict)
+        ]
         if self._account_number:
-            chosen = [a for a in accounts if a.get("account_number") == self._account_number]
+            chosen = [
+                a for a in accounts if a.get("account_number") == self._account_number
+            ]
             if not chosen:
-                raise MCPTransportError(f"ROBINHOOD_MCP_ACCOUNT_NUMBER {self._account_number[:2]}*** is not "
-                                        "among this login's accounts")
+                raise MCPTransportError(
+                    f"ROBINHOOD_MCP_ACCOUNT_NUMBER {self._account_number[:2]}*** is not "
+                    "among this login's accounts"
+                )
         else:
-            chosen = [a for a in accounts if a.get("agentic_allowed") and not a.get("deactivated")
-                      and a.get("account_number")]
+            chosen = [
+                a
+                for a in accounts
+                if a.get("agentic_allowed")
+                and not a.get("deactivated")
+                and a.get("account_number")
+            ]
             if len(chosen) != 1:
-                raise MCPTransportError(f"expected exactly one Robinhood account open to agents (agentic_allowed), "
-                                        f"found {len(chosen)}; set ROBINHOOD_MCP_ACCOUNT_NUMBER")
+                raise MCPTransportError(
+                    f"expected exactly one Robinhood account open to agents (agentic_allowed), "
+                    f"found {len(chosen)}; set ROBINHOOD_MCP_ACCOUNT_NUMBER"
+                )
         self._account = chosen[0]
         self._account_number = str(chosen[0]["account_number"])
         return self._account
 
     async def get_account(self) -> AccountState:
-        data = await self._call("get_portfolio", {"account_number": await self.account_number()})
+        data = await self._call(
+            "get_portfolio", {"account_number": await self.account_number()}
+        )
         buying_power = data.get("buying_power")
         if isinstance(buying_power, dict):
             buying_power = buying_power.get("buying_power")
-        return AccountState(buying_power=self._num(buying_power) or 0.0, cash=self._num(data.get("cash")) or 0.0,
-                            equity=self._num(data.get("total_value")) or 0.0)
+        return AccountState(
+            buying_power=self._num(buying_power) or 0.0,
+            cash=self._num(data.get("cash")) or 0.0,
+            equity=self._num(data.get("total_value")) or 0.0,
+        )
 
     async def get_positions(self) -> list[PortfolioPosition]:
         account, cursor, positions = await self.account_number(), None, []
@@ -528,182 +703,381 @@ class RobinhoodMCPGateway(BrokerGateway):
             args = {"account_number": account, **({"cursor": cursor} if cursor else {})}
             data = await self._call("get_equity_positions", args)
             for item in data.get("positions") or []:
-                symbol = str(item.get("symbol") or "").strip().upper() if isinstance(item, dict) else ""
+                symbol = (
+                    str(item.get("symbol") or "").strip().upper()
+                    if isinstance(item, dict)
+                    else ""
+                )
                 quantity = self._num(item.get("quantity")) if symbol else None
                 if symbol and quantity:
-                    positions.append(PortfolioPosition(symbol=symbol, quantity=quantity,
-                                                       average_price=self._num(item.get("average_buy_price")) or 0.0))
+                    positions.append(
+                        PortfolioPosition(
+                            symbol=symbol,
+                            quantity=quantity,
+                            average_price=self._num(item.get("average_buy_price"))
+                            or 0.0,
+                        )
+                    )
             cursor = data.get("next")
             if not cursor:
                 break
         return positions
 
     async def get_equity_quotes(self, symbols: list[str]) -> list[EquityQuote]:
-        data = await self._call("get_equity_quotes", {"symbols": self._normalize_symbols(symbols)})
+        data = await self._call(
+            "get_equity_quotes", {"symbols": self._normalize_symbols(symbols)}
+        )
         quotes = []
         for result in data.get("results") or []:
             if not isinstance(result, dict):
                 continue
-            quote = result.get("quote") if isinstance(result.get("quote"), dict) else result
-            symbol = str(result.get("symbol") or quote.get("symbol") or "").strip().upper()
+            quote = (
+                result.get("quote") if isinstance(result.get("quote"), dict) else result
+            )
+            symbol = (
+                str(result.get("symbol") or quote.get("symbol") or "").strip().upper()
+            )
             if not symbol:
                 continue
             close = result.get("close") if isinstance(result.get("close"), dict) else {}
-            quotes.append(EquityQuote(
-                symbol=symbol, bid_price=self._num(quote.get("bid_price")), ask_price=self._num(quote.get("ask_price")),
-                last_trade_price=self._num(quote.get("last_trade_price")),
-                previous_close=self._num(quote.get("previous_close")) or self._num(close.get("price")), raw=result))
+            quotes.append(
+                EquityQuote(
+                    symbol=symbol,
+                    bid_price=self._num(quote.get("bid_price")),
+                    ask_price=self._num(quote.get("ask_price")),
+                    last_trade_price=self._num(quote.get("last_trade_price")),
+                    previous_close=self._num(quote.get("previous_close"))
+                    or self._num(close.get("price")),
+                    raw=result,
+                )
+            )
         return quotes
 
-    async def get_equity_tradability(self, symbols: list[str]) -> list[EquityTradability]:
-        data = await self._call("get_equity_tradability", {"account_number": await self.account_number(),
-                                                           "symbols": self._normalize_symbols(symbols)})
+    async def get_equity_tradability(
+        self, symbols: list[str]
+    ) -> list[EquityTradability]:
+        data = await self._call(
+            "get_equity_tradability",
+            {
+                "account_number": await self.account_number(),
+                "symbols": self._normalize_symbols(symbols),
+            },
+        )
         results = []
         for item in data.get("results") or []:
             if not isinstance(item, dict) or not item.get("symbol"):
                 continue
             tradeable = item.get("tradeable", item.get("tradable"))
-            state = (TradabilityState.UNKNOWN if not isinstance(tradeable, bool)
-                     else TradabilityState.TRADABLE if tradeable else TradabilityState.NOT_TRADABLE)
-            results.append(EquityTradability(
-                symbol=str(item["symbol"]).upper(), state=state,
-                reason=None if tradeable else str(item.get("reason") or item.get("state") or "not tradeable"),
-                raw=item))
+            state = (
+                TradabilityState.UNKNOWN
+                if not isinstance(tradeable, bool)
+                else TradabilityState.TRADABLE
+                if tradeable
+                else TradabilityState.NOT_TRADABLE
+            )
+            results.append(
+                EquityTradability(
+                    symbol=str(item["symbol"]).upper(),
+                    state=state,
+                    reason=None
+                    if tradeable
+                    else str(
+                        item.get("reason") or item.get("state") or "not tradeable"
+                    ),
+                    raw=item,
+                )
+            )
         return results
 
     # -- orders -------------------------------------------------------------------
 
     async def review_equity_order(self, proposal: OrderProposal) -> BrokerReview:
-        data = await self._call("review_equity_order", await self._equity_order_args(proposal))
+        data = await self._call(
+            "review_equity_order", await self._equity_order_args(proposal)
+        )
         checks = data.get("order_checks") or {}
         warnings = []
         if checks:  # any broker alert blocks automatic submission
             alerts = checks if isinstance(checks, list) else [checks]
-            warnings = [str(a.get("alertType") or a) if isinstance(a, dict) else str(a) for a in alerts]
-        quote = data.get("quote_data") if isinstance(data.get("quote_data"), dict) else {}
-        reference = proposal.limit_price or self._num(
-            quote.get("ask_price" if proposal.side.value == "buy" else "bid_price")) or self._num(
-            quote.get("last_trade_price"))
+            warnings = [
+                str(a.get("alertType") or a) if isinstance(a, dict) else str(a)
+                for a in alerts
+            ]
+        quote = (
+            data.get("quote_data") if isinstance(data.get("quote_data"), dict) else {}
+        )
+        reference = (
+            proposal.limit_price
+            or self._num(
+                quote.get("ask_price" if proposal.side.value == "buy" else "bid_price")
+            )
+            or self._num(quote.get("last_trade_price"))
+        )
         # customer_approval_required is not a warning: the customer's approval in the app is a
         # second human gate, not a problem with the order. It stays readable in ``raw``.
-        return BrokerReview(approved=not checks, warnings=warnings,
-                            estimated_notional=round(reference * proposal.quantity, 2) if reference else None, raw=data)
+        return BrokerReview(
+            approved=not checks,
+            warnings=warnings,
+            estimated_notional=round(reference * proposal.quantity, 2)
+            if reference
+            else None,
+            raw=data,
+        )
 
     async def place_equity_order(self, proposal: OrderProposal) -> ExecutionReceipt:
         # ref_id makes a retried call idempotent: one proposal can never place twice.
-        data = await self._call("place_equity_order", {**await self._equity_order_args(proposal),
-                                                       "ref_id": proposal.id})
+        data = await self._call(
+            "place_equity_order",
+            {**await self._equity_order_args(proposal), "ref_id": proposal.id},
+        )
         order = data.get("order") if isinstance(data.get("order"), dict) else data
-        broker_order_id = str(order.get("id") or order.get("order_id") or f"rh_ref_{proposal.id}")
-        status = order.get("state") or order.get("status") or (
-            "pending_approval" if data.get("customer_approval_required") else "submitted")
-        return ExecutionReceipt(broker_order_id=broker_order_id, status=str(status), raw=data)
+        broker_order_id = str(
+            order.get("id") or order.get("order_id") or f"rh_ref_{proposal.id}"
+        )
+        status = (
+            order.get("state")
+            or order.get("status")
+            or (
+                "pending_approval"
+                if data.get("customer_approval_required")
+                else "submitted"
+            )
+        )
+        return ExecutionReceipt(
+            broker_order_id=broker_order_id, status=str(status), raw=data
+        )
 
     async def cancel_equity_order(self, broker_order_id: str) -> ExecutionReceipt:
-        data = await self._call("cancel_equity_order", {"account_number": await self.account_number(),
-                                                        "order_id": broker_order_id})
-        return ExecutionReceipt(broker_order_id=str(data.get("id") or data.get("order_id") or broker_order_id),
-                                status=str(data.get("state") or data.get("status") or "cancel_requested"), raw=data)
+        data = await self._call(
+            "cancel_equity_order",
+            {
+                "account_number": await self.account_number(),
+                "order_id": broker_order_id,
+            },
+        )
+        return ExecutionReceipt(
+            broker_order_id=str(
+                data.get("id") or data.get("order_id") or broker_order_id
+            ),
+            status=str(data.get("state") or data.get("status") or "cancel_requested"),
+            raw=data,
+        )
 
     async def get_equity_order(self, proposal: OrderProposal) -> BrokerOrderSnapshot:
         if not proposal.execution:
             raise ValueError("proposal has no broker order")
-        account, broker_order_id = await self.account_number(), proposal.execution.broker_order_id
+        account, broker_order_id = (
+            await self.account_number(),
+            proposal.execution.broker_order_id,
+        )
         order = None
         if self._UUID.match(broker_order_id):
-            orders = (await self._call("get_equity_orders", {"account_number": account,
-                                                             "order_id": broker_order_id})).get("orders") or []
+            orders = (
+                await self._call(
+                    "get_equity_orders",
+                    {"account_number": account, "order_id": broker_order_id},
+                )
+            ).get("orders") or []
             order = orders[0] if orders else None
         if order is None:
             # An order sent for approval gets its id once the customer approves it: find it
             # among this symbol's agent-initiated orders created since the proposal.
-            listed = (await self._call("get_equity_orders", {
-                "account_number": account, "symbol": proposal.symbol.upper(), "agent_initiated": True,
-                "created_at_gte": proposal.created_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            })).get("orders") or []
-            matches = [o for o in listed if isinstance(o, dict) and o.get("side") == proposal.side.value
-                       and self._num(o.get("quantity")) == float(proposal.quantity)]
-            order = matches[-1] if matches else None  # newest first: the last is the earliest
+            listed = (
+                await self._call(
+                    "get_equity_orders",
+                    {
+                        "account_number": account,
+                        "symbol": proposal.symbol.upper(),
+                        "agent_initiated": True,
+                        "created_at_gte": proposal.created_at.astimezone(UTC).strftime(
+                            "%Y-%m-%dT%H:%M:%SZ"
+                        ),
+                    },
+                )
+            ).get("orders") or []
+            matches = [
+                o
+                for o in listed
+                if isinstance(o, dict)
+                and o.get("side") == proposal.side.value
+                and self._num(o.get("quantity")) == float(proposal.quantity)
+            ]
+            order = (
+                matches[-1] if matches else None
+            )  # newest first: the last is the earliest
         if order is None:
-            return BrokerOrderSnapshot(broker_order_id=broker_order_id, proposal_id=proposal.id,
-                                       symbol=proposal.symbol.upper(), side=proposal.side,
-                                       status=BrokerOrderStatus.PENDING, submitted_quantity=proposal.quantity,
-                                       raw={"note": "no matching Robinhood order yet (awaiting approval?)"})
+            return BrokerOrderSnapshot(
+                broker_order_id=broker_order_id,
+                proposal_id=proposal.id,
+                symbol=proposal.symbol.upper(),
+                side=proposal.side,
+                status=BrokerOrderStatus.PENDING,
+                submitted_quantity=proposal.quantity,
+                raw={"note": "no matching Robinhood order yet (awaiting approval?)"},
+            )
         return BrokerOrderSnapshot(
-            broker_order_id=str(order.get("id") or broker_order_id), proposal_id=proposal.id,
-            symbol=str(order.get("symbol") or proposal.symbol).upper(), side=proposal.side,
-            status=self._ORDER_STATES.get(str(order.get("state") or "").lower(), BrokerOrderStatus.SUBMITTED),
+            broker_order_id=str(order.get("id") or broker_order_id),
+            proposal_id=proposal.id,
+            symbol=str(order.get("symbol") or proposal.symbol).upper(),
+            side=proposal.side,
+            status=self._ORDER_STATES.get(
+                str(order.get("state") or "").lower(), BrokerOrderStatus.SUBMITTED
+            ),
             submitted_quantity=self._num(order.get("quantity")) or proposal.quantity,
             filled_quantity=self._num(order.get("cumulative_quantity")) or 0.0,
-            average_fill_price=self._num(order.get("average_price")), raw=order)
+            average_fill_price=self._num(order.get("average_price")),
+            raw=order,
+        )
 
     # -- protective (OCO) orders --------------------------------------------------
 
     supports_protective_orders = True
 
-    async def _oco_args(self, symbol: str, quantity: float, take_profit_price: float,
-                        stop_loss_price: float) -> dict[str, Any]:
-        return {"account_number": await self.account_number(), "symbol": symbol.upper(), "side": "sell",
-                "quantity": self._decimal(quantity), "time_in_force": "gtc", "market_hours": "regular_hours",
-                "take_profit_limit_price": self._decimal(round(take_profit_price, 2)),
-                "stop_loss_stop_price": self._decimal(round(stop_loss_price, 2))}
+    async def _oco_args(
+        self,
+        symbol: str,
+        quantity: float,
+        take_profit_price: float,
+        stop_loss_price: float,
+    ) -> dict[str, Any]:
+        return {
+            "account_number": await self.account_number(),
+            "symbol": symbol.upper(),
+            "side": "sell",
+            "quantity": self._decimal(quantity),
+            "time_in_force": "gtc",
+            "market_hours": "regular_hours",
+            "take_profit_limit_price": self._decimal(round(take_profit_price, 2)),
+            "stop_loss_stop_price": self._decimal(round(stop_loss_price, 2)),
+        }
 
-    async def review_protective_order(self, symbol: str, quantity: float, take_profit_price: float,
-                                      stop_loss_price: float) -> BrokerReview:
-        data = await self._call("review_advanced_order",
-                                await self._oco_args(symbol, quantity, take_profit_price, stop_loss_price))
-        alerts = data.get("order_checks") or data.get("alert") or data.get("alerts") or {}
+    async def review_protective_order(
+        self,
+        symbol: str,
+        quantity: float,
+        take_profit_price: float,
+        stop_loss_price: float,
+    ) -> BrokerReview:
+        data = await self._call(
+            "review_advanced_order",
+            await self._oco_args(symbol, quantity, take_profit_price, stop_loss_price),
+        )
+        alerts = (
+            data.get("order_checks") or data.get("alert") or data.get("alerts") or {}
+        )
         listed = alerts if isinstance(alerts, list) else [alerts] if alerts else []
-        warnings = [str(a.get("alertType") or a) if isinstance(a, dict) else str(a) for a in listed]
+        warnings = [
+            str(a.get("alertType") or a) if isinstance(a, dict) else str(a)
+            for a in listed
+        ]
         return BrokerReview(approved=not warnings, warnings=warnings, raw=data)
 
-    async def place_protective_order(self, symbol: str, quantity: float, take_profit_price: float,
-                                     stop_loss_price: float, ref_id: str) -> ExecutionReceipt:
-        args = await self._oco_args(symbol, quantity, take_profit_price, stop_loss_price)
+    async def place_protective_order(
+        self,
+        symbol: str,
+        quantity: float,
+        take_profit_price: float,
+        stop_loss_price: float,
+        ref_id: str,
+    ) -> ExecutionReceipt:
+        args = await self._oco_args(
+            symbol, quantity, take_profit_price, stop_loss_price
+        )
         data = await self._call("place_advanced_order", {**args, "ref_id": ref_id})
-        order = data.get("advanced_order") if isinstance(data.get("advanced_order"), dict) else data
+        order = (
+            data.get("advanced_order")
+            if isinstance(data.get("advanced_order"), dict)
+            else data
+        )
         order_id = order.get("id") or order.get("order_id")
-        status = ("pending_approval" if data.get("customer_approval_required") and not order_id
-                  else str(order.get("state") or "active"))
-        return ExecutionReceipt(broker_order_id=str(order_id or f"rh_ref_{ref_id}"), status=status, raw=data)
+        status = (
+            "pending_approval"
+            if data.get("customer_approval_required") and not order_id
+            else str(order.get("state") or "active")
+        )
+        return ExecutionReceipt(
+            broker_order_id=str(order_id or f"rh_ref_{ref_id}"), status=status, raw=data
+        )
 
     async def cancel_protective_order(self, broker_order_id: str) -> ExecutionReceipt:
-        data = await self._call("cancel_advanced_order", {"account_number": await self.account_number(),
-                                                          "order_id": broker_order_id})
-        return ExecutionReceipt(broker_order_id=broker_order_id,
-                                status=str(data.get("request_status") or data.get("state") or "cancel_requested"),
-                                raw=data)
+        data = await self._call(
+            "cancel_advanced_order",
+            {
+                "account_number": await self.account_number(),
+                "order_id": broker_order_id,
+            },
+        )
+        return ExecutionReceipt(
+            broker_order_id=broker_order_id,
+            status=str(
+                data.get("request_status") or data.get("state") or "cancel_requested"
+            ),
+            raw=data,
+        )
 
     async def get_protective_order(self, broker_order_id: str) -> ProtectiveOrderUpdate:
         if not self._UUID.match(broker_order_id):
-            return ProtectiveOrderUpdate(ProtectiveOrderStatus.PENDING_APPROVAL,
-                                         raw={"note": "no Robinhood id yet (awaiting approval?)"})
-        found = (await self._call("get_advanced_orders", {"account_number": await self.account_number(),
-                                                          "order_id": broker_order_id})).get("advanced_orders") or []
-        group = next((item for item in found if item and item.get("id") == broker_order_id), None)
+            return ProtectiveOrderUpdate(
+                ProtectiveOrderStatus.PENDING_APPROVAL,
+                raw={"note": "no Robinhood id yet (awaiting approval?)"},
+            )
+        found = (
+            await self._call(
+                "get_advanced_orders",
+                {
+                    "account_number": await self.account_number(),
+                    "order_id": broker_order_id,
+                },
+            )
+        ).get("advanced_orders") or []
+        group = next(
+            (item for item in found if item and item.get("id") == broker_order_id), None
+        )
         if group is None:
-            return ProtectiveOrderUpdate(ProtectiveOrderStatus.PENDING_APPROVAL, raw={"note": "not listed yet"})
+            return ProtectiveOrderUpdate(
+                ProtectiveOrderStatus.PENDING_APPROVAL, raw={"note": "not listed yet"}
+            )
         legs = advanced_order_legs(group)
         group_state = str(group.get("state", "")).lower()
         for leg in legs:
-            if (str(leg.get("state", "")).lower() in {"filled", "partially_filled", "partially_filled_rest_cancelled"}
-                    or (self._num(leg.get("cumulative_quantity")) or 0) > 0):
-                stop_leg = leg.get("trigger") == "stop" or leg.get("stop_price") not in (None, "") \
+            if (
+                str(leg.get("state", "")).lower()
+                in {"filled", "partially_filled", "partially_filled_rest_cancelled"}
+                or (self._num(leg.get("cumulative_quantity")) or 0) > 0
+            ):
+                stop_leg = (
+                    leg.get("trigger") == "stop"
+                    or leg.get("stop_price") not in (None, "")
                     or leg.get("type") == "market"
-                filled_status = (ProtectiveOrderStatus.STOP_LOSS_FILLED if stop_leg
-                                 else ProtectiveOrderStatus.TAKE_PROFIT_FILLED)
+                )
+                filled_status = (
+                    ProtectiveOrderStatus.STOP_LOSS_FILLED
+                    if stop_leg
+                    else ProtectiveOrderStatus.TAKE_PROFIT_FILLED
+                )
                 return ProtectiveOrderUpdate(
-                    ProtectiveOrderStatus.PARTIALLY_FILLED if advanced_order_is_open(group) else filled_status,
-                    fill_price=self._num(leg.get("average_price")), raw=group)
+                    ProtectiveOrderStatus.PARTIALLY_FILLED
+                    if advanced_order_is_open(group)
+                    else filled_status,
+                    fill_price=self._num(leg.get("average_price")),
+                    raw=group,
+                )
         if group_state in {"partially_filled", "filled"}:
-            return ProtectiveOrderUpdate(ProtectiveOrderStatus.PARTIALLY_FILLED, raw=group)
+            return ProtectiveOrderUpdate(
+                ProtectiveOrderStatus.PARTIALLY_FILLED, raw=group
+            )
         if not advanced_order_is_open(group):
             return ProtectiveOrderUpdate(ProtectiveOrderStatus.CANCELLED, raw=group)
         return ProtectiveOrderUpdate(ProtectiveOrderStatus.ACTIVE, raw=group)
 
-    async def find_protective_order(self, since: datetime, ref_ids: set[str]) -> str | None:
-        args = {"account_number": await self.account_number(), "contingency_type": "oco",
-                "created_at_gte": since.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")}
+    async def find_protective_order(
+        self, since: datetime, ref_ids: set[str]
+    ) -> str | None:
+        args = {
+            "account_number": await self.account_number(),
+            "contingency_type": "oco",
+            "created_at_gte": since.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
         for _ in range(20):
             data = await self._call("get_advanced_orders", args)
             for group in data.get("advanced_orders") or []:
@@ -715,8 +1089,13 @@ class RobinhoodMCPGateway(BrokerGateway):
         return None
 
     async def trade_approval_state(self, approval_id: str) -> str | None:
-        data = await self._call("get_trade_approvals", {"account_number": await self.account_number(),
-                                                       "approval_ids": [approval_id]})
+        data = await self._call(
+            "get_trade_approvals",
+            {
+                "account_number": await self.account_number(),
+                "approval_ids": [approval_id],
+            },
+        )
         for item in data.get("approvals") or []:
             if item and (item.get("approval_id") or item.get("id")) == approval_id:
                 return str(item.get("state") or "").lower() or None
@@ -725,7 +1104,10 @@ class RobinhoodMCPGateway(BrokerGateway):
     # -- approvals ----------------------------------------------------------------
 
     async def trade_approvals_required(self) -> bool | None:
-        data = await self._call("get_trade_approval_setting", {"account_number": await self.account_number()})
+        data = await self._call(
+            "get_trade_approval_setting",
+            {"account_number": await self.account_number()},
+        )
         setting = data.get("setting") if isinstance(data.get("setting"), dict) else data
         value = setting.get("human_must_approve_trades")
         return value if isinstance(value, bool) else None
@@ -733,27 +1115,42 @@ class RobinhoodMCPGateway(BrokerGateway):
     async def list_trade_approvals(self) -> list[TradeApproval]:
         account, cursor, approvals = await self.account_number(), None, []
         for _ in range(20):
-            data = await self._call("get_trade_approvals",
-                                    {"account_number": account, **({"cursor": cursor} if cursor else {})})
+            data = await self._call(
+                "get_trade_approvals",
+                {"account_number": account, **({"cursor": cursor} if cursor else {})},
+            )
             for item in data.get("approvals") or []:
-                if not isinstance(item, dict) or not (item.get("approval_id") or item.get("id")):
+                if not isinstance(item, dict) or not (
+                    item.get("approval_id") or item.get("id")
+                ):
                     continue
                 lines = item.get("summary_lines") or []
-                approvals.append(TradeApproval(
-                    approval_id=str(item.get("approval_id") or item.get("id")),
-                    state=str(item.get("state") or "pending").lower(), title=str(item.get("title") or ""),
-                    summary_lines=[str(x) for x in lines] if isinstance(lines, list) else [str(lines)],
-                    symbol=(str(item["symbol"]).upper() if item.get("symbol") else None),
-                    created_at=self._time(item.get("created_at")), expires_at=self._time(item.get("expires_at")),
-                    raw=item))
+                approvals.append(
+                    TradeApproval(
+                        approval_id=str(item.get("approval_id") or item.get("id")),
+                        state=str(item.get("state") or "pending").lower(),
+                        title=str(item.get("title") or ""),
+                        summary_lines=[str(x) for x in lines]
+                        if isinstance(lines, list)
+                        else [str(lines)],
+                        symbol=(
+                            str(item["symbol"]).upper() if item.get("symbol") else None
+                        ),
+                        created_at=self._time(item.get("created_at")),
+                        expires_at=self._time(item.get("expires_at")),
+                        raw=item,
+                    )
+                )
             cursor = data.get("next")
             if not cursor:
                 break
         return approvals
 
     async def decline_trade_approval(self, approval_id: str) -> dict[str, Any]:
-        return await self._call("decline_trade_approval", {"account_number": await self.account_number(),
-                                                           "approval_id": approval_id})
+        return await self._call(
+            "decline_trade_approval",
+            {"account_number": await self.account_number(), "approval_id": approval_id},
+        )
 
     # -- order history and realized results ----------------------------------------
 
@@ -761,9 +1158,15 @@ class RobinhoodMCPGateway(BrokerGateway):
         account, cursor, orders = await self.account_number(), None, []
         stamp = since.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         for _ in range(50):
-            data = await self._call("get_equity_orders", {"account_number": account, "agent_initiated": True,
-                                                          "created_at_gte": stamp,
-                                                          **({"cursor": cursor} if cursor else {})})
+            data = await self._call(
+                "get_equity_orders",
+                {
+                    "account_number": account,
+                    "agent_initiated": True,
+                    "created_at_gte": stamp,
+                    **({"cursor": cursor} if cursor else {}),
+                },
+            )
             orders.extend(o for o in data.get("orders") or [] if isinstance(o, dict))
             cursor = data.get("next")
             if not cursor:
@@ -772,22 +1175,43 @@ class RobinhoodMCPGateway(BrokerGateway):
 
     async def realized_pnl(self, start: date, end: date) -> dict[str, Any] | None:
         account = await self._agent_account()
-        data = await self._call("get_realized_pnl", {
-            "account_number": str(account.get("rhs_account_number") or account["account_number"]),
-            "start_date": start.isoformat(), "end_date": end.isoformat(), "asset_classes": ["equity"]})
+        data = await self._call(
+            "get_realized_pnl",
+            {
+                "account_number": str(
+                    account.get("rhs_account_number") or account["account_number"]
+                ),
+                "start_date": start.isoformat(),
+                "end_date": end.isoformat(),
+                "asset_classes": ["equity"],
+            },
+        )
         buckets = [b for b in data.get("data_points") or [] if isinstance(b, dict)]
-        return {"total": self._num(data.get("total_returns")) or 0.0,
-                "rate_pct": self._num(data.get("total_rate_of_return")),
-                "trade_count": sum(int(b.get("number_of_trades") or 0) for b in buckets),
-                "buckets": buckets, "raw": {k: v for k, v in data.items() if k != "data_points"}}
+        return {
+            "total": self._num(data.get("total_returns")) or 0.0,
+            "rate_pct": self._num(data.get("total_rate_of_return")),
+            "trade_count": sum(int(b.get("number_of_trades") or 0) for b in buckets),
+            "buckets": buckets,
+            "raw": {k: v for k, v in data.items() if k != "data_points"},
+        }
 
     async def pnl_trades(self, span: str = "3month") -> list[dict[str, Any]] | None:
         account = await self._agent_account()
-        rhs, cursor, trades = str(account.get("rhs_account_number") or account["account_number"]), None, []
+        rhs, cursor, trades = (
+            str(account.get("rhs_account_number") or account["account_number"]),
+            None,
+            [],
+        )
         for _ in range(50):
-            data = await self._call("get_pnl_trade_history", {
-                "account_number": rhs, "span": span, "asset_classes": ["equity"],
-                **({"cursor": cursor} if cursor else {})})
+            data = await self._call(
+                "get_pnl_trade_history",
+                {
+                    "account_number": rhs,
+                    "span": span,
+                    "asset_classes": ["equity"],
+                    **({"cursor": cursor} if cursor else {}),
+                },
+            )
             trades.extend(t for t in data.get("trades") or [] if isinstance(t, dict))
             cursor = data.get("next_cursor")
             if not cursor:
@@ -805,9 +1229,13 @@ class RobinhoodMCPGateway(BrokerGateway):
         if proposal.order_type == OrderType.LIMIT and proposal.limit_price is None:
             raise ValueError("limit orders require limit_price")
         args: dict[str, Any] = {
-            "account_number": await self.account_number(), "symbol": proposal.symbol.upper(),
-            "side": proposal.side.value, "type": proposal.order_type.value,
-            "quantity": self._decimal(proposal.quantity), "time_in_force": "gfd", "market_hours": "regular_hours",
+            "account_number": await self.account_number(),
+            "symbol": proposal.symbol.upper(),
+            "side": proposal.side.value,
+            "type": proposal.order_type.value,
+            "quantity": self._decimal(proposal.quantity),
+            "time_in_force": "gfd",
+            "market_hours": "regular_hours",
         }
         if proposal.limit_price is not None:
             args["limit_price"] = self._decimal(proposal.limit_price)

@@ -5,14 +5,15 @@ from __future__ import annotations
 import logging
 import os
 import time
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 from ..data.date_window import market_today
 from ..data.ingestion import BarIngestionService
+from ..data.files import locked
 from ..data.symbols import normalize_symbol
 from ..data.vendors.yahoo_research import YahooResearchVendor
 from ..models import ResearchRun, ResearchRunStatus, utc_now
@@ -28,6 +29,7 @@ from .checkpointer import thread_id as checkpoint_thread_id
 from .budget import (
     PLANNER_USAGE_EVENT,
     BudgetExceeded,
+    budget_day,
     RunGuard,
     tokens_spent_today,
 )
@@ -230,7 +232,7 @@ class ResearchService:
                 if guard.calls:
                     self.store.audit(
                         PLANNER_USAGE_EVENT,
-                        budget_date=datetime.now(UTC).date().isoformat(),
+                        budget_date=budget_day(),
                         symbol=symbol,
                         **{k: v for k, v in guard.usage().items() if k != "calls"},
                     )
@@ -268,7 +270,9 @@ class ResearchService:
             if past_context is None and self.memory is not None:
                 self.memory.settle_pending(symbol, guard=guard)
                 guard.check()
-                run.past_context = self.memory.past_context(symbol, as_of=trade_date)
+                run.past_context = self.memory.past_context(
+                    symbol, as_of=trade_date, agent_id=agent_id
+                )
             state = initial_state(
                 symbol,
                 trade_date,
@@ -383,6 +387,8 @@ class ResearchService:
             config.max_tool_rounds,
             config.max_debate_rounds,
             config.max_risk_rounds,
+            # Every other graph setting too, so a retry under any other shape starts fresh.
+            sorted((k, str(v)) for k, v in asdict(config).items()),
             self.settings.provider,
             self.settings.deep_model,
             self.settings.quick_model,
@@ -391,6 +397,23 @@ class ResearchService:
             run.past_context,
         )
         thread = checkpoint_thread_id(run.symbol, run.trade_date, signature)
+        # Two runs with the same inputs (the worker and the dashboard, say) share a thread:
+        # the second waits for the first, then finds its checkpoint cleared and starts fresh.
+        self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
+        with locked(self.checkpoint_dir / f"run-{thread}"):
+            return self._invoke_thread(
+                run, config, state, invoke_config, signature, thread
+            )
+
+    def _invoke_thread(
+        self,
+        run: ResearchRun,
+        config: ResearchGraphConfig,
+        state: dict[str, Any],
+        invoke_config: dict[str, Any],
+        signature: str,
+        thread: str,
+    ) -> tuple[dict[str, Any], EvidenceLedger]:
         step = checkpoint_step(
             self.checkpoint_dir, run.symbol, run.trade_date, signature
         )
