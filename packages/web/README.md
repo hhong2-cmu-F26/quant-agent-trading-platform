@@ -1,7 +1,7 @@
 # Operator dashboard
 
 The Next.js dashboard shows research, proposals, portfolio state, and broker
-results from the [trading API](../api/README.md).
+results from the [trading API](../trading-platform/README.md).
 
 ## Run locally
 

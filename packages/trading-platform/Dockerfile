@@ -20,8 +20,7 @@ USER platform
 VOLUME ["/data"]
 
 FROM platform AS worker
-COPY packages/worker/run.py ./worker.py
-CMD ["python", "worker.py", "--schedule"]
+CMD ["python", "-m", "trading_platform_api.ops.worker_service", "--schedule"]
 
 FROM platform AS api
 EXPOSE 8000
