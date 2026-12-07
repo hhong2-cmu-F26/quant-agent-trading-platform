@@ -5,8 +5,8 @@ on the quick model looks at a short brief of the symbol on the trade date (its
 recent move and volatility, the news stored for the past week and the latest
 fundamentals snapshot) and picks which of the approved analysts run and how many
 tool rounds each may use. It can only narrow the approved setup: analysts outside
-the approved set are dropped and tool rounds are capped at the approved number,
-so a plan never costs more than the fixed graph. When the planner fails or picks
+the approved set are dropped and tool rounds are capped at the approved number.
+The planner's own call is a small added cost. When the planner fails or picks
 nothing usable, the run uses the fixed setup.
 
 Turning dynamic selection on is a research parameter change, so it needs a
@@ -30,6 +30,7 @@ from .structured import bind_structured, invoke_structured
 
 NEWS_DAYS = 7
 MAX_HEADLINES = 8
+MAX_NEWS_COUNT = 200
 
 ANALYST_ROLES = {
     "market": "price action and technical indicators from daily bars",
@@ -88,7 +89,7 @@ def brief(store: Repository, symbol: str, trade_date: str) -> dict[str, Any]:
         "news",
         as_of=as_of,
         since=as_of - timedelta(days=NEWS_DAYS),
-        limit=50,
+        limit=MAX_NEWS_COUNT + 1,
     )
     fundamentals = store.list_research_documents(
         symbol, "fundamentals", as_of=as_of, limit=1
@@ -97,7 +98,9 @@ def brief(store: Repository, symbol: str, trade_date: str) -> dict[str, Any]:
         "symbol": symbol,
         "trade_date": trade_date,
         "price": move,
-        "news_last_7_days": len(news),
+        "news_last_7_days": (
+            f"over {MAX_NEWS_COUNT}" if len(news) > MAX_NEWS_COUNT else len(news)
+        ),
         "headlines": [d.title for d in news[:MAX_HEADLINES]],
         "fundamentals_as_of": (
             fundamentals[0].published_at.date().isoformat() if fundamentals else None

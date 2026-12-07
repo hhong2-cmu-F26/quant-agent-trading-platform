@@ -8,7 +8,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from ..data.date_window import market_today
@@ -25,7 +25,12 @@ from .checkpointer import (
     run_signature,
 )
 from .checkpointer import thread_id as checkpoint_thread_id
-from .budget import BudgetExceeded, RunGuard, tokens_spent_today
+from .budget import (
+    PLANNER_USAGE_EVENT,
+    BudgetExceeded,
+    RunGuard,
+    tokens_spent_today,
+)
 from .context import build_instrument_context, resolve_instrument_identity
 from .parameters import MODEL_KEYS, active_research_parameters, apply_graph
 from .evidence import EvidenceLedger, GateConfig, check_claims
@@ -207,8 +212,9 @@ class ResearchService:
                 symbol, "stock", identity, trade_date
             )
         analyst_plan = None
-        if not analysts and is_dynamic(params):
-            # An explicit analyst list (a task's payload, say) is never re-planned.
+        if is_dynamic(params):
+            # An explicit analyst list (a scheduled cycle's, say) is the set the
+            # planner may narrow, as the approved list is otherwise.
             config, analyst_plan = plan_analysts(
                 self.llms.quick,
                 data_store or self.store,
@@ -217,7 +223,18 @@ class ResearchService:
                 config,
                 callbacks=[guard],
             )
-            guard.check()
+            try:
+                guard.check()
+            except BudgetExceeded:
+                # No run is saved, so its usage would otherwise go uncounted.
+                if guard.calls:
+                    self.store.audit(
+                        PLANNER_USAGE_EVENT,
+                        budget_date=datetime.now(UTC).date().isoformat(),
+                        symbol=symbol,
+                        **{k: v for k, v in guard.usage().items() if k != "calls"},
+                    )
+                raise
         run = ResearchRun(
             symbol=symbol,
             trade_date=trade_date,
@@ -363,6 +380,7 @@ class ResearchService:
     ) -> tuple[dict[str, Any], EvidenceLedger]:
         signature = run_signature(
             ",".join(config.analysts),
+            config.max_tool_rounds,
             config.max_debate_rounds,
             config.max_risk_rounds,
             self.settings.provider,

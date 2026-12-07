@@ -114,7 +114,7 @@ def test_brief_reads_only_what_was_known_on_the_trade_date():
     assert facts["news_last_7_days"] == 1
 
 
-def test_dynamic_runs_record_the_plan_and_explicit_analysts_skip_it():
+def test_dynamic_runs_record_the_plan_and_narrow_explicit_analysts():
     store = InMemoryStore()
     plan = {"analysts": ["market"], "max_tool_rounds": 1, "reason": "quiet day"}
     service = make_service(store, llms=planned_pair(plan))
@@ -132,13 +132,15 @@ def test_dynamic_runs_record_the_plan_and_explicit_analysts_skip_it():
     ]
     assert started[-1]["payload"]["analyst_plan_reason"] == "quiet day"
 
+    # A task's own list is the set the planner narrows.
     explicit = service.analyze(
         "AAPL",
         "2024-06-20",
-        analysts=["news"],
+        analysts=["market", "news"],
         parameters={"analyst_selection": "dynamic"},
     )
-    assert explicit.analysts == ["news"] and explicit.analyst_plan is None
+    assert explicit.analysts == ["market"]
+    assert explicit.analyst_plan["approved_analysts"] == ["market", "news"]
 
     fixed = service.analyze("AAPL", "2024-06-20", parameters={})
     assert fixed.analyst_plan is None and len(fixed.analysts) == 4
@@ -214,3 +216,41 @@ def test_other_changes_need_no_comparison_once_dynamic_is_active():
     )
     run_golden_eval(service, change_id=follow_up.id)
     assert governance.approve(follow_up.id).approved_snapshot_id
+
+
+def test_beats_fixed_refuses_a_baseline_without_alpha():
+    base = eval_run(["a"], mean_directional_alpha=None, hit_rate=None)
+    worse = eval_run(["a"], mean_directional_alpha=-0.03, hit_rate=0.0)
+    assert "fixed eval has no directional alpha" in beats_fixed(base, worse)[1]
+
+
+def test_planner_tokens_count_when_the_budget_stops_the_run():
+    from trading_platform_api.research.budget import (
+        PLANNER_USAGE_EVENT,
+        BudgetExceeded,
+        RunGuard,
+        tokens_spent_today,
+    )
+
+    store = InMemoryStore()
+    plan = {"analysts": ["market"], "max_tool_rounds": 1, "reason": "x"}
+    service = make_service(store, llms=planned_pair(plan))
+
+    class Tripping(RunGuard):
+        def check(self):
+            # The scripted planner reports no usage, so stand in for its call.
+            self.input_tokens, self.output_tokens = 300, 40
+            self.calls.append({"input_tokens": 300, "output_tokens": 40})
+            raise BudgetExceeded("over budget")
+
+    service._run_guard = lambda: Tripping(None, None)
+    with pytest.raises(BudgetExceeded):
+        service.analyze(
+            "AAPL", "2024-06-20", parameters={"analyst_selection": "dynamic"}
+        )
+    assert store.list_research_runs() == []
+    [usage] = [
+        e for e in store.list_audit_events() if e["event_type"] == PLANNER_USAGE_EVENT
+    ]
+    assert usage["payload"]["total_tokens"] == 340
+    assert tokens_spent_today(store) == 340

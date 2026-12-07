@@ -376,9 +376,9 @@ def beats_fixed(base: EvalRun, candidate: EvalRun) -> tuple[bool, str]:
     a, b = base.metrics, candidate.metrics
     if b.get("mean_directional_alpha") is None:
         return False, "the dynamic eval has no directional alpha to compare"
-    if a.get("mean_directional_alpha") is not None and not (
-        b["mean_directional_alpha"] > a["mean_directional_alpha"]
-    ):
+    if a.get("mean_directional_alpha") is None:
+        return False, "the fixed eval has no directional alpha to compare"
+    if not b["mean_directional_alpha"] > a["mean_directional_alpha"]:
         return False, (
             f"mean directional alpha {b['mean_directional_alpha']:.4f} is not above "
             f"the fixed graph's {a['mean_directional_alpha']:.4f}"

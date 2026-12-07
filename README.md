@@ -282,9 +282,9 @@ after the day's cycle. An eval counts for an approval only if every case ran.
 `dynamic`. With `dynamic`, a planner on the quick model reads a short brief of
 the symbol on the trade date (its 20-day move and volatility, the past week's
 headlines, the latest fundamentals date). It picks which approved analysts run
-and how many tool rounds they get. It can only narrow the approved setup, so a
-run never costs more than the fixed graph. If the planner fails, the approved
-setup runs. A task that names its analysts is never re-planned. Each run
+and how many tool rounds they get. It can only narrow the approved setup (or a
+task's own analyst list), so the analysts' cost never grows; the planner's call
+is a small added cost. If the planner fails, the whole setup runs. Each run
 records the plan, and the AI Desk shows it. Turning `dynamic` on needs more
 than an eval: the eval must beat an eval of the active fixed settings on the
 same golden cases, with a higher mean directional alpha and no lower hit rate or

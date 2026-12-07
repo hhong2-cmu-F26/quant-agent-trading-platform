@@ -23,7 +23,14 @@ REFLECTION_USAGE_EVENT = "research_reflection_usage"
 TRIAGE_USAGE_EVENT = "triage_usage"
 # Token use of the desk's answers (desk.py).
 DESK_USAGE_EVENT = "desk_usage"
-USAGE_EVENTS = {REFLECTION_USAGE_EVENT, TRIAGE_USAGE_EVENT, DESK_USAGE_EVENT}
+# Token use of an analyst plan whose run stopped before it was saved (research/planner.py).
+PLANNER_USAGE_EVENT = "research_planner_usage"
+USAGE_EVENTS = {
+    REFLECTION_USAGE_EVENT,
+    TRIAGE_USAGE_EVENT,
+    DESK_USAGE_EVENT,
+    PLANNER_USAGE_EVENT,
+}
 
 
 class BudgetExceeded(RuntimeError):
