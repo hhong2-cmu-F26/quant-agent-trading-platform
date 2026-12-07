@@ -25,12 +25,16 @@ logger = logging.getLogger(__name__)
 
 _URL = "https://api.typesafe.ai/v1/systemone"
 _DEFAULT_MODEL = "jev-latest"
-_RETRY_STATUSES = (429, 529)    # rate limited, overloaded: back off and retry
-_TRANSIENT = (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError)
+_RETRY_STATUSES = (429, 529)  # rate limited, overloaded: back off and retry
+_TRANSIENT = (
+    requests.ConnectionError,
+    requests.Timeout,
+    requests.exceptions.ChunkedEncodingError,
+)
 _ATTEMPTS = 3
 _MAX_WAIT = 30.0
 _TIMEOUT = 15.0
-_WORKERS = 16                   # well inside the documented 1,200 requests per minute
+_WORKERS = 16  # well inside the documented 1,200 requests per minute
 
 # A post is dropped only on a clear "not about it"; the uncertain middle stays.
 _OFF_TOPIC_BELOW = 0.3
@@ -44,7 +48,7 @@ QUESTIONS = {
         "criteria": {
             "true": "`post` discusses `instrument` itself.",
             "false": "`post` names `instrument` only in passing or in a list of tickers, is spam or "
-                     "promotion, or is about a different company.",
+            "promotion, or is about a different company.",
         },
     },
     "stance": {
@@ -54,7 +58,7 @@ QUESTIONS = {
             "bullish": "The author expects `instrument`'s stock to rise, or is buying or holding it long.",
             "bearish": "The author expects `instrument`'s stock to fall, or is selling or shorting it.",
             "neutral": "The author gives no view of their own on `instrument`'s stock: a question, "
-                       "news without opinion, or someone else's view quoted.",
+            "news without opinion, or someone else's view quoted.",
         },
     },
 }
@@ -80,7 +84,11 @@ def system_one(state, questions: dict) -> dict[str, dict]:
     backoff, retry_after = 1.0, None
     for attempt in range(_ATTEMPTS):
         if attempt:
-            time.sleep(retry_after if retry_after is not None else backoff * random.uniform(0.8, 1.2))
+            time.sleep(
+                retry_after
+                if retry_after is not None
+                else backoff * random.uniform(0.8, 1.2)
+            )
             backoff *= 2
         try:
             response = requests.post(_URL, json=body, headers=headers, timeout=_TIMEOUT)
@@ -118,7 +126,10 @@ def _answers(response, questions: dict) -> dict[str, dict]:
 
 def _stance(answer: dict) -> str:
     choice = answer["choice"]
-    if choice not in QUESTIONS["stance"]["criteria"] or answer["confidence"] < _STANCE_CONFIDENCE:
+    if (
+        choice not in QUESTIONS["stance"]["criteria"]
+        or answer["confidence"] < _STANCE_CONFIDENCE
+    ):
         return "unclear"
     return choice
 
@@ -138,12 +149,19 @@ def jev_screen(ticker: str):
         try:
             answers = _ask_each(instrument, posts)
             keep = [a["about"]["noul"] >= _OFF_TOPIC_BELOW for a in answers]
-            stances = [_stance(a["stance"]) for a, kept in zip(answers, keep, strict=True) if kept]
+            stances = [
+                _stance(a["stance"])
+                for a, kept in zip(answers, keep, strict=True)
+                if kept
+            ]
         except (KeyError, TypeError):
             return _unscreened(instrument, posts, "malformed response")
         except TypeSafeError as exc:
             return _unscreened(instrument, posts, str(exc))
-        counts = ", ".join(f"{stances.count(s)} {s}" for s in ("bullish", "bearish", "neutral", "unclear"))
+        counts = ", ".join(
+            f"{stances.count(s)} {s}"
+            for s in ("bullish", "bearish", "neutral", "unclear")
+        )
         return keep, (
             f"Screened by Jev: {len(stances)} of the {len(posts)} posts fetched are about "
             f"{instrument}; their stance on its stock: {counts}."
@@ -152,9 +170,13 @@ def jev_screen(ticker: str):
     return screen
 
 
-def _unscreened(instrument: str, posts: list[str], failure: str) -> tuple[list[bool], str]:
+def _unscreened(
+    instrument: str, posts: list[str], failure: str
+) -> tuple[list[bool], str]:
     logger.warning("Jev screening failed for %s: %s", instrument, failure)
-    return [True] * len(posts), f"<Jev screening unavailable ({failure}); posts are unscreened>"
+    return [True] * len(
+        posts
+    ), f"<Jev screening unavailable ({failure}); posts are unscreened>"
 
 
 def _ask_each(instrument: str, posts: list[str]) -> list[dict]:
@@ -164,7 +186,9 @@ def _ask_each(instrument: str, posts: list[str]) -> list[dict]:
     pool = ThreadPoolExecutor(max_workers=_WORKERS)
     try:
         futures = {
-            pool.submit(system_one, {"instrument": instrument, "post": post}, QUESTIONS): i
+            pool.submit(
+                system_one, {"instrument": instrument, "post": post}, QUESTIONS
+            ): i
             for i, post in enumerate(posts)
         }
         for future in as_completed(futures):

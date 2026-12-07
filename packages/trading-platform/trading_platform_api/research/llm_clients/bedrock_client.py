@@ -25,7 +25,7 @@ def _bedrock_class():
     except ImportError as exc:
         raise ImportError(
             "AWS Bedrock support requires the optional 'langchain-aws' dependency. "
-            'Install it with: pip install langchain-aws (bedrock provider)'
+            "Install it with: pip install langchain-aws (bedrock provider)"
         ) from exc
 
     class NormalizedChatBedrockConverse(ChatBedrockConverse):

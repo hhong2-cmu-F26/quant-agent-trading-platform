@@ -8,6 +8,7 @@ A free API key (https://fred.stlouisfed.org/docs/api/api_key.html) is read from
 ``FRED_API_KEY``; if it is unset the vendor raises ``FredNotConfiguredError`` so
 the routing layer treats it as "unavailable" rather than a hard crash.
 """
+
 import logging
 import os
 from datetime import datetime, timedelta
@@ -264,7 +265,9 @@ def get_macro_data(
     note = ""
     if len(points) > MAX_ROWS:
         shown = points[-MAX_ROWS:]
-        note = f"\n_(showing the most recent {MAX_ROWS} of {len(points)} observations)_\n"
+        note = (
+            f"\n_(showing the most recent {MAX_ROWS} of {len(points)} observations)_\n"
+        )
 
     table = (
         "\n| Date | Value |\n| --- | --- |\n"

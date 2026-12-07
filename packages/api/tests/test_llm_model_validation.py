@@ -56,7 +56,10 @@ class ModelValidationTests(unittest.TestCase):
 
 
 def test_legacy_ids_stay_valid_without_being_offered():
-    from trading_platform_api.research.llm_clients.model_catalog import LEGACY_MODELS, MODEL_OPTIONS
+    from trading_platform_api.research.llm_clients.model_catalog import (
+        LEGACY_MODELS,
+        MODEL_OPTIONS,
+    )
     from trading_platform_api.research.llm_clients.validators import validate_model
 
     for provider, ids in LEGACY_MODELS.items():
@@ -81,17 +84,22 @@ def test_an_explicit_alias_of_a_listed_model_is_known():
 def test_every_provider_lets_you_name_your_own_model(provider, mode):
     """The docs tell users to name any model their provider serves; the picker
     has to offer that too, or a new model is unreachable until we ship a list."""
-    from trading_platform_api.research.llm_clients.model_catalog import get_model_options
+    from trading_platform_api.research.llm_clients.model_catalog import (
+        get_model_options,
+    )
 
     assert "custom" in [value for _, value in get_model_options(provider, mode)]
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("provider, model", [
-    ("xai", "grok-4.20-0309-reasoning"),
-    ("deepseek", "deepseek-v4-flash"),
-    ("qwen", "qwen3.7-max"),
-])
+@pytest.mark.parametrize(
+    "provider, model",
+    [
+        ("xai", "grok-4.20-0309-reasoning"),
+        ("deepseek", "deepseek-v4-flash"),
+        ("qwen", "qwen3.7-max"),
+    ],
+)
 def test_a_retired_model_id_still_runs_without_a_warning(provider, model):
     """A config written against an earlier release keeps working: the provider
     still serves these, they are just no longer offered in the picker."""

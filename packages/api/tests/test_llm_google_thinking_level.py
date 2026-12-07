@@ -15,7 +15,9 @@ from trading_platform_api.research.llm_clients.google_client import GoogleClient
 def _captured_kwargs(model, **kwargs):
     captured = {}
     with mock.patch.object(
-        __import__("trading_platform_api.research.llm_clients.google_client", fromlist=["x"]),
+        __import__(
+            "trading_platform_api.research.llm_clients.google_client", fromlist=["x"]
+        ),
         "NormalizedChatGoogleGenerativeAI",
         lambda **kw: captured.setdefault("kw", kw),
     ):

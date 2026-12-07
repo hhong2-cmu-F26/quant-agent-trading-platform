@@ -80,7 +80,9 @@ class TestMinimaxExactMatches:
     def test_m2_7_rejects_tool_choice(self):
         caps = get_capabilities("MiniMax-M2.7")
         assert caps.supports_tool_choice is False
-        assert caps.supports_json_mode is False  # only MiniMax-Text-01 supports json_object
+        assert (
+            caps.supports_json_mode is False
+        )  # only MiniMax-Text-01 supports json_object
 
     def test_m2_7_highspeed_rejects_tool_choice(self):
         assert get_capabilities("MiniMax-M2.7-highspeed").supports_tool_choice is False
@@ -138,10 +140,14 @@ class TestOpenRouterDeepSeekNamespace:
 
     def test_prefixed_v4_flash_suppresses_tool_choice(self):
         # Was falling through to _DEFAULT (tool_choice on) -> slow object-form call.
-        assert get_capabilities("deepseek/deepseek-v4-flash").supports_tool_choice is False
+        assert (
+            get_capabilities("deepseek/deepseek-v4-flash").supports_tool_choice is False
+        )
 
     def test_prefixed_reasoner_suppresses_tool_choice(self):
-        assert get_capabilities("deepseek/deepseek-reasoner").supports_tool_choice is False
+        assert (
+            get_capabilities("deepseek/deepseek-reasoner").supports_tool_choice is False
+        )
 
     def test_prefixed_flash_alias_suppresses_tool_choice(self):
         assert get_capabilities("deepseek/deepseek-flash").supports_tool_choice is False
@@ -157,8 +163,8 @@ class TestOpenRouterDeepSeekNamespace:
         # A third-party publisher whose model name WOULD match a deepseek pattern
         # must stay _DEFAULT: proves we strip only "deepseek/", not any "*/".
         caps = get_capabilities("tngtech/deepseek-v4-flash")
-        assert caps.supports_tool_choice is True         # not thinking
-        assert caps.supports_json_schema is True          # _DEFAULT
+        assert caps.supports_tool_choice is True  # not thinking
+        assert caps.supports_json_schema is True  # _DEFAULT
 
     def test_native_ids_unchanged(self):
         assert get_capabilities("deepseek-v4-flash").supports_tool_choice is False

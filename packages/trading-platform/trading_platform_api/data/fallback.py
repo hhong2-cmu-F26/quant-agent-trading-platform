@@ -23,10 +23,16 @@ from .errors import NoMarketDataError, VendorNotConfiguredError, VendorUnavailab
 logger = logging.getLogger(__name__)
 
 
-def first_available(kind: str, sources: dict[str, Callable[[], str]], order: tuple[str, ...] | None = None) -> str:
+def first_available(
+    kind: str,
+    sources: dict[str, Callable[[], str]],
+    order: tuple[str, ...] | None = None,
+) -> str:
     chain = [name for name in (order or vendor_order(kind)) if name in sources]
     if not chain:
-        raise VendorNotConfiguredError(f"no {kind} vendor is enabled (have: {', '.join(sources) or 'none'})")
+        raise VendorNotConfiguredError(
+            f"no {kind} vendor is enabled (have: {', '.join(sources) or 'none'})"
+        )
     unavailable: list[str] = []
     no_data: NoMarketDataError | None = None
     not_configured: list[str] = []

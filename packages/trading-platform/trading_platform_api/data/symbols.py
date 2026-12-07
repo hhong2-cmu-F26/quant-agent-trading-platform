@@ -10,8 +10,11 @@ from __future__ import annotations
 import re
 
 _ALIASES = {
-    "SPX500": "^GSPC", "US500": "^GSPC", "SPX": "^GSPC",
-    "NAS100": "^NDX", "US100": "^NDX",
+    "SPX500": "^GSPC",
+    "US500": "^GSPC",
+    "SPX": "^GSPC",
+    "NAS100": "^NDX",
+    "US100": "^NDX",
     "US30": "^DJI",
 }
 
@@ -38,7 +41,9 @@ def safe_ticker_component(symbol: str) -> str:
 
 # Ported from upstream symbols.crypto_base for the social vendors: a crypto pair
 # (BTC-USD) is searched on Reddit/StockTwits by its base (BTC).
-_CRYPTO_BASES = frozenset({"BTC", "ETH", "SOL", "XRP", "ADA", "DOGE", "LTC", "BCH", "DOT", "AVAX", "LINK"})
+_CRYPTO_BASES = frozenset(
+    {"BTC", "ETH", "SOL", "XRP", "ADA", "DOGE", "LTC", "BCH", "DOT", "AVAX", "LINK"}
+)
 _CRYPTO_QUOTES = ("USDT", "USDC", "USD")
 
 

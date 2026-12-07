@@ -55,11 +55,17 @@ def resolve_instrument_identity(ticker: str, profile_lookup=None) -> dict:
         logger.debug("Could not resolve instrument identity for %s: %s", ticker, exc)
         return {}
     identity: dict[str, str] = {}
-    name = _clean_identity_value(info.get("longName")) or _clean_identity_value(info.get("shortName"))
+    name = _clean_identity_value(info.get("longName")) or _clean_identity_value(
+        info.get("shortName")
+    )
     if name:
         identity["company_name"] = name
-    for source_key, target_key in (("sector", "sector"), ("industry", "industry"),
-                                   ("exchange", "exchange"), ("quoteType", "quote_type")):
+    for source_key, target_key in (
+        ("sector", "sector"),
+        ("industry", "industry"),
+        ("exchange", "exchange"),
+        ("quoteType", "quote_type"),
+    ):
         value = _clean_identity_value(info.get(source_key))
         if value:
             identity[target_key] = value
@@ -160,7 +166,9 @@ def report_or_absent(text: str, source: str) -> str:
     text = (text or "").strip()
     if text:
         return text
-    return f"(No {source} report in this run: it is not available, not an empty finding.)"
+    return (
+        f"(No {source} report in this run: it is not available, not an empty finding.)"
+    )
 
 
 def get_portfolio_context_from_state(state: Mapping[str, Any]) -> str:

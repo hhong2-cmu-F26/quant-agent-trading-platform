@@ -3,7 +3,9 @@
 import requests
 
 
-def get_scrubbed(url: str, *, params: dict, timeout: float, secret: str, passthrough=()):
+def get_scrubbed(
+    url: str, *, params: dict, timeout: float, secret: str, passthrough=()
+):
     """``requests.get`` plus ``raise_for_status``, with ``secret`` kept out of errors.
 
     Vendors that authenticate with a query parameter put the key in the URL, and

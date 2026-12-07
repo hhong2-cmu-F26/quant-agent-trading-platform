@@ -15,8 +15,10 @@ def _accepts_minimal_thinking(model: str) -> bool:
     generations) are treated as rejecting it."""
     model_lc = model.lower()
     match = _GEMINI_VERSION.match(model_lc)
-    return bool(match) and "pro" not in model_lc and (
-        (int(match.group(1)), int(match.group(2))) < (3, 8)
+    return (
+        bool(match)
+        and "pro" not in model_lc
+        and ((int(match.group(1)), int(match.group(2))) < (3, 8))
     )
 
 
@@ -45,8 +47,15 @@ class GoogleClient(BaseLLMClient):
         if self.base_url:
             llm_kwargs["base_url"] = self.base_url
 
-        for key in ("timeout", "max_retries", "temperature", "max_output_tokens",
-                    "callbacks", "http_client", "http_async_client"):
+        for key in (
+            "timeout",
+            "max_retries",
+            "temperature",
+            "max_output_tokens",
+            "callbacks",
+            "http_client",
+            "http_async_client",
+        ):
             if key in self.kwargs:
                 llm_kwargs[key] = self.kwargs[key]
 
@@ -61,7 +70,9 @@ class GoogleClient(BaseLLMClient):
         # accepted everywhere, so it is the fallback.
         thinking_level = self.kwargs.get("thinking_level")
         if thinking_level:
-            if thinking_level == "minimal" and not _accepts_minimal_thinking(self.model):
+            if thinking_level == "minimal" and not _accepts_minimal_thinking(
+                self.model
+            ):
                 thinking_level = "low"
             llm_kwargs["thinking_level"] = thinking_level
 

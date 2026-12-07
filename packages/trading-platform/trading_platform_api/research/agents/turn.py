@@ -17,7 +17,11 @@ def take_turn(prompt, llm, tools, messages):
     whatever it is told. Its earlier calls and their results reach it as text,
     since a provider may refuse a history holding tool calls when none are bound.
     """
-    if messages and isinstance(messages[-1], HumanMessage) and messages[-1].content == WRAP_UP:
+    if (
+        messages
+        and isinstance(messages[-1], HumanMessage)
+        and messages[-1].content == WRAP_UP
+    ):
         # The prompt lists the tools it offers; a model told of tools it cannot
         # call may still try, and some providers then answer with nothing.
         prompt = prompt.partial(tool_names="none; your tool rounds are spent")
@@ -33,10 +37,17 @@ def _as_text(messages):
     for message in messages:
         if isinstance(message, AIMessage) and message.tool_calls:
             said = message.content if isinstance(message.content, str) else ""
-            calls = "; ".join(f"{c['name']}({json.dumps(c['args'], default=str)})" for c in message.tool_calls)
+            calls = "; ".join(
+                f"{c['name']}({json.dumps(c['args'], default=str)})"
+                for c in message.tool_calls
+            )
             written.append(AIMessage(content=f"{said}\n[Called {calls}]".strip()))
         elif isinstance(message, ToolMessage):
-            written.append(HumanMessage(content=f"[{message.name or 'Tool'} returned]\n{message.content}"))
+            written.append(
+                HumanMessage(
+                    content=f"[{message.name or 'Tool'} returned]\n{message.content}"
+                )
+            )
         else:
             written.append(message)
     return written

@@ -83,12 +83,18 @@ def create_trader(llm):
         ]
 
         proposal = invoke_structured(structured_llm, messages, "Trader")
-        trader_plan = render_trader_proposal(proposal) if proposal is not None else llm.invoke(messages).content
+        trader_plan = (
+            render_trader_proposal(proposal)
+            if proposal is not None
+            else llm.invoke(messages).content
+        )
 
         return {
             "messages": [AIMessage(content=trader_plan)],
             "trader_investment_plan": trader_plan,
-            "trader_proposal": proposal.model_dump(mode="json") if proposal is not None else None,
+            "trader_proposal": proposal.model_dump(mode="json")
+            if proposal is not None
+            else None,
         }
 
     return trader_node
