@@ -7,13 +7,13 @@ model name is accepted, and the env backend URL precedence (#978).
 
 import pytest
 
-from trading_platform_api.research.llm_clients.api_key_env import get_api_key_env
-from trading_platform_api.research.llm_clients.factory import create_llm_client
-from trading_platform_api.research.llm_clients.openai_client import (
+from trading_platform_api.research.llm.clients.api_key_env import get_api_key_env
+from trading_platform_api.research.llm.clients.factory import create_llm_client
+from trading_platform_api.research.llm.clients.openai_client import (
     LocalCompatibleChatOpenAI,
     OpenAIClient,
 )
-from trading_platform_api.research.llm_clients.validators import validate_model
+from trading_platform_api.research.llm.clients.validators import validate_model
 
 
 @pytest.mark.unit
@@ -74,7 +74,7 @@ def test_any_model_accepted_no_forced_key():
     # The key env exists (read for keyed relays) but the provider is marked
     # key-optional, so the CLI never forces a prompt and keyless servers work.
     assert get_api_key_env("openai_compatible") == "OPENAI_COMPATIBLE_API_KEY"
-    from trading_platform_api.research.llm_clients.openai_client import (
+    from trading_platform_api.research.llm.clients.openai_client import (
         OPENAI_COMPATIBLE_PROVIDERS,
     )
 

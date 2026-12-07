@@ -67,13 +67,13 @@ Six layers from the prompt document, plus the research layer:
 
 | Layer | Responsibility | Main modules |
 |---|---|---|
-| 1. Data | Bars, quotes, tradability, account, positions, orders, fills, fees; timestamp alignment, quality and staleness checks, point-in-time reads | `market_data.py`, `data/`, `store.py`, `sqlite_store.py` |
-| 2. Signal | Features, candidate signals, quality, priority, duplicate suppression, validity windows | `strategy.py`, `research/` (ratings) |
-| 3. Position | Sizing from equity and buying power, portfolio limits, same-symbol duplicate controls | `risk.py`, `research/bridge.py` |
-| 4. Execution | Broker review, placement, cancellation, status confirmation, local write-back | `orders.py`, `broker.py`, `execution_policy.py` |
-| 5. Risk | Stops and protection, duplicate-instance and orphan-position checks, reconciliation, staleness and expiry filters | `protection.py`, `protective_orders.py`, `reconciliation.py`, `live_safety.py` |
-| 6. Monitoring and review | Audit log, daily review, closed-trade follow-up, grouped performance, safety checks, observations | `daily_review.py`, `scoring.py`, `observations.py`, `triage/` |
-| Research (advisory) | LLM graph, decision memory, evidence gate, evals, desk | `research/`, `desk.py` |
+| 1. Data | Bars, quotes, tradability, account, positions, orders, fills, fees; timestamp alignment, quality and staleness checks, point-in-time reads | `core/market_data.py`, `data/`, `core/store.py`, `core/sqlite_store.py` |
+| 2. Signal | Features, candidate signals, quality, priority, duplicate suppression, validity windows | `strategies/momentum.py`, `research/` (ratings) |
+| 3. Position | Sizing from equity and buying power, portfolio limits, same-symbol duplicate controls | `trading/risk.py`, `research/bridge/plan.py` |
+| 4. Execution | Broker review, placement, cancellation, status confirmation, local write-back | `trading/orders.py`, `broker/gateway.py`, `trading/execution_policy.py` |
+| 5. Risk | Stops and protection, duplicate-instance and orphan-position checks, reconciliation, staleness and expiry filters | `trading/protection.py`, `trading/protective_orders.py`, `trading/reconciliation.py`, `trading/live_safety.py` |
+| 6. Monitoring and review | Audit log, daily review, closed-trade follow-up, grouped performance, safety checks, observations | `ops/daily_review.py`, `strategies/scoring.py`, `ops/observations.py`, `triage/` |
+| Research (advisory) | LLM graph, decision memory, evidence gate, evals, desk | `research/`, `assistants/desk.py` |
 
 Mapping from the prompt document to modules:
 
@@ -321,10 +321,10 @@ Agents stay read-only. Nothing in this phase places or changes an order.
 Operator steps, run against the paper broker and then the real broker, with code that judges each step from the platform's records.
 
 - **Dry-run drill** ([dry-run-drill.md](dry-run-drill.md)):
-  1. ten trading days of paper cycles that meet the runbook's pass criteria, judged by the drill report (`trading_platform_api.drill`, `GET /live/drill`)
+  1. ten trading days of paper cycles that meet the runbook's pass criteria, judged by the drill report (`trading_platform_api.ops.drill`, `GET /live/drill`)
   2. then a week of small manual live orders
   3. only after that, consider auto-submit
-- **Verify real replies:** the live gateway records the replies to order placement, exits, cancels, approvals and trade history. `trading_platform_api.reply_check` lists every field the parser relies on that a real reply lacks.
+- **Verify real replies:** the live gateway records the replies to order placement, exits, cancels, approvals and trade history. `trading_platform_api.broker.mcp.reply_check` lists every field the parser relies on that a real reply lacks.
 - **Watch the evidence gate and the desk on a live model:** `GET /live/model-checks` gives the gate's pass rate and cited share, and how often the desk and triage stop at the tool-round cap.
 
 **Done when:** the drill report shows ten passing days, `reply_check` reports every tool verified, and the live-model figures have been read and accepted.

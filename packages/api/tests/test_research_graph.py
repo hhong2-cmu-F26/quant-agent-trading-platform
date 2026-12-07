@@ -1,13 +1,13 @@
 from langchain_core.messages import AIMessage
 from langchain_core.tools import tool
 
-from trading_platform_api.research.graph import (
+from trading_platform_api.research.graph.build import (
     ResearchGraphConfig,
     build_research_graph,
     initial_state,
 )
-from trading_platform_api.research.llm import LLMPair
-from trading_platform_api.research.scripted import ScriptedChatModel, messages_text
+from trading_platform_api.research.llm.factory import LLMPair
+from trading_platform_api.research.llm.scripted import ScriptedChatModel, messages_text
 
 
 def _tool(name):

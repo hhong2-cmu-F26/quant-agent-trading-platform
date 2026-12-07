@@ -3,17 +3,19 @@ import pytest
 from test_research_bridge_service import setup as bridge_setup
 from test_research_graph import scripted_pair
 from test_research_service import make_service
-from trading_platform_api.models import EvalRun, EvalRunStatus
-from trading_platform_api.parameter_governance import ParameterGovernanceService
-from trading_platform_api.research.bridge import BridgeConfig
-from trading_platform_api.research.graph import ResearchGraphConfig
+from trading_platform_api.core.models import EvalRun, EvalRunStatus
+from trading_platform_api.strategies.parameter_governance import (
+    ParameterGovernanceService,
+)
+from trading_platform_api.research.bridge.plan import BridgeConfig
+from trading_platform_api.research.graph.build import ResearchGraphConfig
 from trading_platform_api.research.parameters import (
     active_research_parameters,
     apply_bridge,
     apply_graph,
     validate_research_parameters,
 )
-from trading_platform_api.store import InMemoryStore
+from trading_platform_api.core.store import InMemoryStore
 
 RESEARCH = "llm_multi_agent_v1"
 

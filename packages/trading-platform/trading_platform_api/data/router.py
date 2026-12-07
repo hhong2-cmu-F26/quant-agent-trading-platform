@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Protocol
 
-from ..market_data import PriceBar
+from ..core.market_data import PriceBar
 from .errors import (
     NoMarketDataError,
     VendorError,
@@ -81,7 +81,7 @@ def default_ohlcv_router() -> OHLCVRouter:
 
             vendors.append(AlphaVantageOHLCVVendor())
         elif name == "robinhood" and name not in disabled:
-            from ..broker_factory import robinhood_credentials_available
+            from ..broker.factory import robinhood_credentials_available
 
             if robinhood_credentials_available():
                 from .vendors.robinhood import RobinhoodResearchVendor

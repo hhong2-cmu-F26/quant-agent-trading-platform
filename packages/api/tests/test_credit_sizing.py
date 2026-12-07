@@ -8,8 +8,11 @@ from fastapi.testclient import TestClient
 
 from test_agent_credit import entry
 from test_research_bridge_service import setup
-from trading_platform_api.execution_policy import ExecutionPolicy, ExecutionPolicyConfig
-from trading_platform_api.models import (
+from trading_platform_api.trading.execution_policy import (
+    ExecutionPolicy,
+    ExecutionPolicyConfig,
+)
+from trading_platform_api.core.models import (
     BrokerReview,
     CreditTierState,
     OrderProposal,
@@ -20,14 +23,14 @@ from trading_platform_api.models import (
     RiskDecision,
     utc_now,
 )
-from trading_platform_api.research import bridge_service
-from trading_platform_api.research.bridge import BridgeAction, plan_order
-from trading_platform_api.research.credit import (
+from trading_platform_api.research.bridge import service as bridge_service
+from trading_platform_api.research.bridge.plan import BridgeAction, plan_order
+from trading_platform_api.research.credit.ledger import (
     PORTFOLIO_MANAGER,
     CreditConfig,
     role_key,
 )
-from trading_platform_api.research.credit_tiers import (
+from trading_platform_api.research.credit.tiers import (
     approve_raise,
     history_days,
     multiplier,
@@ -35,7 +38,7 @@ from trading_platform_api.research.credit_tiers import (
     sizing_for,
     sync_tiers,
 )
-from trading_platform_api.store import InMemoryStore
+from trading_platform_api.core.store import InMemoryStore
 
 KEY = "portfolio_manager|a|m|v1"
 EASY = CreditConfig(mode="size", prior_count=1.0, min_decisions=1.0)
@@ -236,9 +239,11 @@ def test_tier_routes(tmp_path, monkeypatch):
 
 def test_turning_sizing_on_needs_the_history():
     from test_research_golden import approved_set, offline_service
-    from trading_platform_api.parameter_governance import ParameterGovernanceService
-    from trading_platform_api.research.bridge import STRATEGY_ID
-    from trading_platform_api.research.golden_eval import run_golden_eval
+    from trading_platform_api.strategies.parameter_governance import (
+        ParameterGovernanceService,
+    )
+    from trading_platform_api.research.bridge.plan import STRATEGY_ID
+    from trading_platform_api.research.evals.golden_eval import run_golden_eval
 
     store = approved_set()
     service = offline_service(store)

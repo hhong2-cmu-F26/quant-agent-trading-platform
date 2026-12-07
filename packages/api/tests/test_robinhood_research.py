@@ -6,7 +6,7 @@ import pytest
 
 from trading_platform_api.data.errors import NoMarketDataError, VendorUnavailableError
 from trading_platform_api.data.vendors.robinhood import RobinhoodResearchVendor
-from trading_platform_api.research.research_tools import (
+from trading_platform_api.research.tools.research_tools import (
     DataSources,
     build_fundamentals_tools,
     build_news_tools,
@@ -329,7 +329,7 @@ def test_indicator_stops_at_the_as_of_date(vendor):
 
 
 def test_transport_failure_is_a_vendor_outage():
-    from trading_platform_api.broker import MCPTransportError
+    from trading_platform_api.broker.gateway import MCPTransportError
 
     def broken(tool, args):
         raise MCPTransportError("MCP HTTP 503")

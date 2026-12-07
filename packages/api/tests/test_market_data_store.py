@@ -6,9 +6,9 @@ API_DIR = Path(__file__).resolve().parents[1]
 if str(API_DIR) not in sys.path:
     sys.path.insert(0, str(API_DIR))
 
-from trading_platform_api.market_data import FeatureEngine, PriceBar
-from trading_platform_api.sqlite_store import SQLiteStore
-from trading_platform_api.store import InMemoryStore
+from trading_platform_api.core.market_data import FeatureEngine, PriceBar
+from trading_platform_api.core.sqlite_store import SQLiteStore
+from trading_platform_api.core.store import InMemoryStore
 
 
 def bars(symbol="AAPL", count=30):
@@ -50,4 +50,3 @@ def test_sqlite_store_persists_price_bars(tmp_path):
     assert listed[0].symbol == "MSFT"
     assert snapshot.symbol == "MSFT"
     assert snapshot.momentum > 0
-

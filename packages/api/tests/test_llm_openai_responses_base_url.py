@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from trading_platform_api.research.llm_clients.openai_client import (
+from trading_platform_api.research.llm.clients.openai_client import (
     OpenAIClient,
     _is_native_openai_base_url,
 )

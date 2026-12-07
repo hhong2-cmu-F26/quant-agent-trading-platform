@@ -21,7 +21,7 @@ def _console_out(capsys) -> str:
 
 
 def _client_module():
-    import trading_platform_api.research.llm_clients.openai_client as mod
+    import trading_platform_api.research.llm.clients.openai_client as mod
 
     return mod
 
@@ -90,7 +90,7 @@ def test_explicit_base_url_overrides_env(monkeypatch):
 
 def test_ollama_model_labels_no_local_suffix():
     """Labels should no longer claim '(local)' since the endpoint is dynamic."""
-    from trading_platform_api.research.llm_clients.model_catalog import (
+    from trading_platform_api.research.llm.clients.model_catalog import (
         get_model_options,
     )
 
@@ -101,7 +101,7 @@ def test_ollama_model_labels_no_local_suffix():
 
 def test_ollama_offers_custom_model_id():
     """Ollama users with custom-pulled models can pick 'Custom model ID'."""
-    from trading_platform_api.research.llm_clients.model_catalog import (
+    from trading_platform_api.research.llm.clients.model_catalog import (
         get_model_options,
     )
 
@@ -121,7 +121,7 @@ def test_structured_output_suppresses_object_tool_choice(monkeypatch):
     from langchain_openai import ChatOpenAI
     from pydantic import BaseModel
 
-    from trading_platform_api.research.llm_clients import create_llm_client
+    from trading_platform_api.research.llm.clients import create_llm_client
 
     class Schema(BaseModel):
         x: int

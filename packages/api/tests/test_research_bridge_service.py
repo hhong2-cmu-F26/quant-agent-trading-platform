@@ -4,26 +4,53 @@ from threading import Barrier
 
 import pytest
 
-from trading_platform_api.agent_os import AgentOS
-from trading_platform_api.broker import MockRobinhoodGateway
-from trading_platform_api.market_data import PriceBar
-from trading_platform_api.models import AccountState, Agent, AgentRole, AgentTask, PortfolioPosition, ResearchRun
-from trading_platform_api.orders import OrderWorkflow
-from trading_platform_api.research.bridge_service import ResearchBridgeService
-from trading_platform_api.risk import RiskEngine
-from trading_platform_api.sqlite_store import SQLiteStore
-from trading_platform_api.store import InMemoryStore
-from trading_platform_api.worker import build_default_worker
+from trading_platform_api.ops.agent_os import AgentOS
+from trading_platform_api.broker.gateway import MockRobinhoodGateway
+from trading_platform_api.core.market_data import PriceBar
+from trading_platform_api.core.models import (
+    AccountState,
+    Agent,
+    AgentRole,
+    AgentTask,
+    PortfolioPosition,
+    ResearchRun,
+)
+from trading_platform_api.trading.orders import OrderWorkflow
+from trading_platform_api.research.bridge.service import ResearchBridgeService
+from trading_platform_api.trading.risk import RiskEngine
+from trading_platform_api.core.sqlite_store import SQLiteStore
+from trading_platform_api.core.store import InMemoryStore
+from trading_platform_api.ops.worker import build_default_worker
 
 
 def setup(rating="Buy", trade_date="2025-01-02", store=None):
     store = store if store is not None else InMemoryStore()
-    agent = AgentOS(store).register_agent(Agent(name="pm", role=AgentRole.MARKET_RESEARCH))
-    store.save_price_bars([PriceBar(symbol="AAPL", timestamp=datetime(2025, 1, 1, tzinfo=UTC) + timedelta(days=i),
-                                    open=1, high=1, low=1, close=100.0 + i) for i in range(5)])
-    run = store.save_research_run(ResearchRun(
-        symbol="AAPL", trade_date=trade_date, status="completed", rating=rating, agent_id=agent.id,
-        portfolio_decision={"rating": rating, "executive_summary": "go"}))
+    agent = AgentOS(store).register_agent(
+        Agent(name="pm", role=AgentRole.MARKET_RESEARCH)
+    )
+    store.save_price_bars(
+        [
+            PriceBar(
+                symbol="AAPL",
+                timestamp=datetime(2025, 1, 1, tzinfo=UTC) + timedelta(days=i),
+                open=1,
+                high=1,
+                low=1,
+                close=100.0 + i,
+            )
+            for i in range(5)
+        ]
+    )
+    run = store.save_research_run(
+        ResearchRun(
+            symbol="AAPL",
+            trade_date=trade_date,
+            status="completed",
+            rating=rating,
+            agent_id=agent.id,
+            portfolio_decision={"rating": rating, "executive_summary": "go"},
+        )
+    )
     workflow = OrderWorkflow(store, RiskEngine(), MockRobinhoodGateway())
     return store, agent, run, workflow, ResearchBridgeService(workflow)
 
@@ -31,9 +58,15 @@ def setup(rating="Buy", trade_date="2025-01-02", store=None):
 def test_historical_run_sizes_off_stored_close_and_links_proposal():
     store, agent, run, _, service = setup()
     result = service.propose(run.id)
-    assert result["action"] == "buy" and result["price_source"] == "stored_close_2025-01-02"
+    assert (
+        result["action"] == "buy"
+        and result["price_source"] == "stored_close_2025-01-02"
+    )
     proposal = store.get_proposal(result["proposal_id"])
-    assert proposal.limit_price == round(101.0 * 1.002, 2) and proposal.strategy_id == "llm_multi_agent_v1"
+    assert (
+        proposal.limit_price == round(101.0 * 1.002, 2)
+        and proposal.strategy_id == "llm_multi_agent_v1"
+    )
     assert store.get_research_run(run.id).proposal_id == proposal.id
     assert service.propose(run.id)["action"] == "existing"
     assert len(store.list_proposals()) == 1
@@ -70,8 +103,13 @@ def test_unknown_run_rejected():
 def test_research_propose_worker_task():
     store, agent, run, workflow, _ = setup()
     worker = build_default_worker(store, workflow)
-    AgentOS(store).create_task(AgentTask(agent_id=agent.id, kind="research.propose",
-                                         payload={"research_run_id": run.id}))
+    AgentOS(store).create_task(
+        AgentTask(
+            agent_id=agent.id,
+            kind="research.propose",
+            payload={"research_run_id": run.id},
+        )
+    )
     assert worker.run_once().succeeded == 1
     assert store.list_tasks(status="completed")[0].result["action"] == "buy"
 
@@ -79,11 +117,18 @@ def test_research_propose_worker_task():
 def test_bridge_proposal_passes_the_existing_gates():
     import asyncio
 
-    from trading_platform_api.execution_policy import ExecutionPolicy, ExecutionPolicyConfig
+    from trading_platform_api.trading.execution_policy import (
+        ExecutionPolicy,
+        ExecutionPolicyConfig,
+    )
 
     store, _, run, _, _ = setup()
-    workflow = OrderWorkflow(store, RiskEngine(), MockRobinhoodGateway(),
-                             ExecutionPolicy(ExecutionPolicyConfig(allow_auto_submit=False)))
+    workflow = OrderWorkflow(
+        store,
+        RiskEngine(),
+        MockRobinhoodGateway(),
+        ExecutionPolicy(ExecutionPolicyConfig(allow_auto_submit=False)),
+    )
     proposal_id = ResearchBridgeService(workflow).propose(run.id)["proposal_id"]
     assert workflow.risk_review(proposal_id).risk.approved
     assert workflow.protection_review(proposal_id).protection.approved
@@ -93,12 +138,16 @@ def test_bridge_proposal_passes_the_existing_gates():
 
 
 @pytest.mark.parametrize("use_sqlite", [False, True])
-def test_concurrent_bridge_requests_share_one_proposal(monkeypatch, tmp_path, use_sqlite):
+def test_concurrent_bridge_requests_share_one_proposal(
+    monkeypatch, tmp_path, use_sqlite
+):
     path = tmp_path / "shared.db"
     repository = SQLiteStore(path) if use_sqlite else InMemoryStore()
     store, _, run, _, first_service = setup(store=repository)
     second_store = SQLiteStore(path) if use_sqlite else store
-    second_service = ResearchBridgeService(OrderWorkflow(second_store, RiskEngine(), MockRobinhoodGateway()))
+    second_service = ResearchBridgeService(
+        OrderWorkflow(second_store, RiskEngine(), MockRobinhoodGateway())
+    )
     barrier = Barrier(2, timeout=5)
 
     def reference_price(symbol, trade_date):
@@ -113,11 +162,21 @@ def test_concurrent_bridge_requests_share_one_proposal(monkeypatch, tmp_path, us
 
     assert {result["action"] for result in results} == {"buy", "existing"}
     assert len(store.list_proposals()) == 1
-    assert {result["proposal_id"] for result in results} == {store.get_research_run(run.id).proposal_id}
-    assert sum(event["event_type"] == "order_proposed" for event in store.list_audit_events()) == 1
+    assert {result["proposal_id"] for result in results} == {
+        store.get_research_run(run.id).proposal_id
+    }
+    assert (
+        sum(
+            event["event_type"] == "order_proposed"
+            for event in store.list_audit_events()
+        )
+        == 1
+    )
 
 
-def test_bridge_transaction_rolls_back_proposal_if_run_update_fails(monkeypatch, tmp_path):
+def test_bridge_transaction_rolls_back_proposal_if_run_update_fails(
+    monkeypatch, tmp_path
+):
     store, _, run, _, service = setup(store=SQLiteStore(tmp_path / "rollback.db"))
     write_object = store._write_object
 

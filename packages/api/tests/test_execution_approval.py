@@ -13,10 +13,13 @@ from datetime import timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from trading_platform_api.agent_os import AgentOS
-from trading_platform_api.broker import MockRobinhoodGateway
-from trading_platform_api.execution_policy import ExecutionPolicy, ExecutionPolicyConfig
-from trading_platform_api.models import (
+from trading_platform_api.ops.agent_os import AgentOS
+from trading_platform_api.broker.gateway import MockRobinhoodGateway
+from trading_platform_api.trading.execution_policy import (
+    ExecutionPolicy,
+    ExecutionPolicyConfig,
+)
+from trading_platform_api.core.models import (
     Agent,
     AgentRole,
     OrderProposalCreate,
@@ -24,9 +27,9 @@ from trading_platform_api.models import (
     OrderType,
     ProposalStatus,
 )
-from trading_platform_api.orders import OrderWorkflow
-from trading_platform_api.risk import RiskEngine
-from trading_platform_api.store import InMemoryStore
+from trading_platform_api.trading.orders import OrderWorkflow
+from trading_platform_api.trading.risk import RiskEngine
+from trading_platform_api.core.store import InMemoryStore
 
 PLAN = {"stop_loss_price": 95.0, "take_profit_price": 110.0}
 

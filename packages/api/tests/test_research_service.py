@@ -3,19 +3,19 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from test_research_graph import scripted_pair
-from trading_platform_api.agent_os import AgentOS
-from trading_platform_api.broker import MockRobinhoodGateway
+from trading_platform_api.ops.agent_os import AgentOS
+from trading_platform_api.broker.gateway import MockRobinhoodGateway
 from trading_platform_api.data.vendors.yahoo_research import YahooResearchVendor
-from trading_platform_api.market_data import PriceBar
-from trading_platform_api.models import Agent, AgentRole, AgentTask
-from trading_platform_api.orders import OrderWorkflow
-from trading_platform_api.research.graph import ResearchGraphConfig
-from trading_platform_api.research.llm import LLMSettings
+from trading_platform_api.core.market_data import PriceBar
+from trading_platform_api.core.models import Agent, AgentRole, AgentTask
+from trading_platform_api.trading.orders import OrderWorkflow
+from trading_platform_api.research.graph.build import ResearchGraphConfig
+from trading_platform_api.research.llm.factory import LLMSettings
 from trading_platform_api.research.service import ResearchService
-from trading_platform_api.risk import RiskEngine
-from trading_platform_api.sqlite_store import SQLiteStore
-from trading_platform_api.store import InMemoryStore
-from trading_platform_api.worker import build_default_worker
+from trading_platform_api.trading.risk import RiskEngine
+from trading_platform_api.core.sqlite_store import SQLiteStore
+from trading_platform_api.core.store import InMemoryStore
+from trading_platform_api.ops.worker import build_default_worker
 
 
 class _Ticker:
@@ -95,7 +95,7 @@ def test_failed_run_is_recorded_and_raised():
         def with_structured_output(self, schema):
             raise RuntimeError("model down")
 
-    from trading_platform_api.research.llm import LLMPair
+    from trading_platform_api.research.llm.factory import LLMPair
 
     store = InMemoryStore()
     service = make_service(

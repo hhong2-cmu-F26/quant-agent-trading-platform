@@ -5,10 +5,10 @@ import pytest
 from test_research_backtest import add_spy
 from test_research_graph import scripted_pair
 from test_research_service import _Ticker, make_service
-from trading_platform_api.agent_os import AgentOS
-from trading_platform_api.broker import MockRobinhoodGateway
+from trading_platform_api.ops.agent_os import AgentOS
+from trading_platform_api.broker.gateway import MockRobinhoodGateway
 from trading_platform_api.data.vendors.yahoo_research import YahooResearchVendor
-from trading_platform_api.models import (
+from trading_platform_api.core.models import (
     Agent,
     AgentRole,
     AgentTask,
@@ -23,27 +23,29 @@ from trading_platform_api.models import (
     ResearchRun,
     ResearchRunStatus,
 )
-from trading_platform_api.orders import OrderWorkflow
-from trading_platform_api.parameter_governance import ParameterGovernanceService
-from trading_platform_api.research.backtest import run_research_backtest
-from trading_platform_api.research.bridge import STRATEGY_ID
-from trading_platform_api.research.golden import (
+from trading_platform_api.trading.orders import OrderWorkflow
+from trading_platform_api.strategies.parameter_governance import (
+    ParameterGovernanceService,
+)
+from trading_platform_api.research.evals.backtest import run_research_backtest
+from trading_platform_api.research.bridge.plan import STRATEGY_ID
+from trading_platform_api.research.evals.golden import (
     classify,
     mine_golden_cases,
     review_case,
 )
-from trading_platform_api.research.golden_eval import (
+from trading_platform_api.research.evals.golden_eval import (
     approval_view,
     compare_evals,
     replay_tools,
     run_golden_eval,
 )
-from trading_platform_api.research.llm import LLMSettings
+from trading_platform_api.research.llm.factory import LLMSettings
 from trading_platform_api.research.service import ResearchService
-from trading_platform_api.risk import RiskEngine
-from trading_platform_api.sqlite_store import SQLiteStore
-from trading_platform_api.store import InMemoryStore, document_id
-from trading_platform_api.worker import build_default_worker
+from trading_platform_api.trading.risk import RiskEngine
+from trading_platform_api.core.sqlite_store import SQLiteStore
+from trading_platform_api.core.store import InMemoryStore, document_id
+from trading_platform_api.ops.worker import build_default_worker
 
 
 def settled(store, symbol, trade_date, rating, alpha):
@@ -283,7 +285,7 @@ def test_eval_replays_only_frozen_data_and_scores_against_outcomes():
     assert service.memory.pending_runs() == []
     assert mine_golden_cases(store)["added"] == 0
     with pytest.raises(ValueError, match="eval replay"):
-        from trading_platform_api.research.bridge_service import ResearchBridgeService
+        from trading_platform_api.research.bridge.service import ResearchBridgeService
 
         ResearchBridgeService(
             OrderWorkflow(store, RiskEngine(), MockRobinhoodGateway())

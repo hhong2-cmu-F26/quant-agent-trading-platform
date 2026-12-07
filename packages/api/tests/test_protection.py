@@ -5,14 +5,25 @@ API_DIR = Path(__file__).resolve().parents[1]
 if str(API_DIR) not in sys.path:
     sys.path.insert(0, str(API_DIR))
 
-from trading_platform_api.agent_os import AgentOS
-from trading_platform_api.broker import MockRobinhoodGateway
-from trading_platform_api.execution_policy import ExecutionPolicy, ExecutionPolicyConfig
-from trading_platform_api.models import Agent, AgentRole, OrderProposalCreate, OrderSide, OrderType, PortfolioPosition, ProtectionPlan
-from trading_platform_api.orders import OrderWorkflow
-from trading_platform_api.protection import ProtectionService
-from trading_platform_api.risk import RiskEngine
-from trading_platform_api.store import InMemoryStore
+from trading_platform_api.ops.agent_os import AgentOS
+from trading_platform_api.broker.gateway import MockRobinhoodGateway
+from trading_platform_api.trading.execution_policy import (
+    ExecutionPolicy,
+    ExecutionPolicyConfig,
+)
+from trading_platform_api.core.models import (
+    Agent,
+    AgentRole,
+    OrderProposalCreate,
+    OrderSide,
+    OrderType,
+    PortfolioPosition,
+    ProtectionPlan,
+)
+from trading_platform_api.trading.orders import OrderWorkflow
+from trading_platform_api.trading.protection import ProtectionService
+from trading_platform_api.trading.risk import RiskEngine
+from trading_platform_api.core.store import InMemoryStore
 
 
 def build_workflow():
@@ -44,7 +55,9 @@ def test_buy_entry_requires_protection_plan():
     reviewed = workflow.protection_review(proposal.id)
 
     assert reviewed.protection.approved is False
-    assert "buy entry requires an explicit protection plan" in reviewed.protection.reasons
+    assert (
+        "buy entry requires an explicit protection plan" in reviewed.protection.reasons
+    )
     assert store.list_audit_events()[-1]["event_type"] == "order_protection_reviewed"
 
 
@@ -85,7 +98,9 @@ def test_buy_entry_rejects_unbounded_loss_plan():
     reviewed = workflow.protection_review(proposal.id)
 
     assert reviewed.protection.approved is False
-    assert "entry loss exceeds configured protection limit" in reviewed.protection.reasons
+    assert (
+        "entry loss exceeds configured protection limit" in reviewed.protection.reasons
+    )
 
 
 def test_sell_exit_requires_existing_position_quantity():

@@ -6,16 +6,19 @@ API_DIR = Path(__file__).resolve().parents[1]
 if str(API_DIR) not in sys.path:
     sys.path.insert(0, str(API_DIR))
 
-from trading_platform_api.agent_os import AgentOS
-from trading_platform_api.backtest import (
+from trading_platform_api.ops.agent_os import AgentOS
+from trading_platform_api.strategies.backtest import (
     MomentumBacktestConfig,
     MomentumBacktestEngine,
     backtest_record_from_result,
 )
-from trading_platform_api.broker import MockRobinhoodGateway
-from trading_platform_api.execution_policy import ExecutionPolicy, ExecutionPolicyConfig
-from trading_platform_api.market_data import PriceBar
-from trading_platform_api.models import (
+from trading_platform_api.broker.gateway import MockRobinhoodGateway
+from trading_platform_api.trading.execution_policy import (
+    ExecutionPolicy,
+    ExecutionPolicyConfig,
+)
+from trading_platform_api.core.market_data import PriceBar
+from trading_platform_api.core.models import (
     AccountState,
     Agent,
     AgentRole,
@@ -28,10 +31,10 @@ from trading_platform_api.models import (
     PortfolioPosition,
     ProtectionPlan,
 )
-from trading_platform_api.orders import OrderWorkflow
-from trading_platform_api.risk import RiskEngine
-from trading_platform_api.store import InMemoryStore
-from trading_platform_api.worker import build_default_worker
+from trading_platform_api.trading.orders import OrderWorkflow
+from trading_platform_api.trading.risk import RiskEngine
+from trading_platform_api.core.store import InMemoryStore
+from trading_platform_api.ops.worker import build_default_worker
 
 
 def bar_payload():

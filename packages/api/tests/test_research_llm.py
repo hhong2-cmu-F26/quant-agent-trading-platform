@@ -1,7 +1,7 @@
 import pytest
 from langchain_core.messages import AIMessage
 
-from trading_platform_api.research.llm import (
+from trading_platform_api.research.llm.factory import (
     LLMPair,
     LLMSettings,
     create_chat_model,
@@ -19,7 +19,13 @@ def test_supports_effort_by_family_and_version():
 
 
 def test_normalize_content_keeps_only_text_blocks():
-    message = AIMessage(content=[{"type": "thinking", "thinking": "x"}, {"type": "text", "text": "hello"}, "tail"])
+    message = AIMessage(
+        content=[
+            {"type": "thinking", "thinking": "x"},
+            {"type": "text", "text": "hello"},
+            "tail",
+        ]
+    )
     assert normalize_content(message).content == "hello\ntail"
 
 
@@ -43,7 +49,9 @@ def test_settings_reject_negative_ints(monkeypatch):
 
 def test_create_anthropic_models_without_calling_the_api(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-not-real")
-    pair = LLMPair.from_settings(LLMSettings(effort="high", quick_model="claude-haiku-5-5"))
+    pair = LLMPair.from_settings(
+        LLMSettings(effort="high", quick_model="claude-haiku-5-5")
+    )
     assert pair.deep.model == "claude-opus-5-5"
     assert pair.quick.model == "claude-haiku-5-5"
     assert pair.deep.effort == "high"

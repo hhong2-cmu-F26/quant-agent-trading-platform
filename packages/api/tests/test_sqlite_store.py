@@ -6,15 +6,18 @@ API_DIR = Path(__file__).resolve().parents[1]
 if str(API_DIR) not in sys.path:
     sys.path.insert(0, str(API_DIR))
 
-from trading_platform_api.agent_os import AgentOS
-from trading_platform_api.backtest import (
+from trading_platform_api.ops.agent_os import AgentOS
+from trading_platform_api.strategies.backtest import (
     MomentumBacktestConfig,
     MomentumBacktestEngine,
     backtest_record_from_result,
 )
-from trading_platform_api.broker import MockRobinhoodGateway
-from trading_platform_api.execution_policy import ExecutionPolicy, ExecutionPolicyConfig
-from trading_platform_api.models import (
+from trading_platform_api.broker.gateway import MockRobinhoodGateway
+from trading_platform_api.trading.execution_policy import (
+    ExecutionPolicy,
+    ExecutionPolicyConfig,
+)
+from trading_platform_api.core.models import (
     Agent,
     AgentMessage,
     AgentRole,
@@ -23,9 +26,9 @@ from trading_platform_api.models import (
     OrderSide,
     OrderType,
 )
-from trading_platform_api.orders import OrderWorkflow
-from trading_platform_api.risk import RiskEngine
-from trading_platform_api.sqlite_store import SQLiteStore
+from trading_platform_api.trading.orders import OrderWorkflow
+from trading_platform_api.trading.risk import RiskEngine
+from trading_platform_api.core.sqlite_store import SQLiteStore
 
 
 def test_sqlite_store_persists_agents_messages_and_heartbeat_state(tmp_path):
@@ -138,7 +141,7 @@ def test_sqlite_store_lists_proposals_and_messages(tmp_path):
 def test_sqlite_store_persists_backtest_records(tmp_path):
     from datetime import datetime, timedelta, timezone
 
-    from trading_platform_api.market_data import PriceBar
+    from trading_platform_api.core.market_data import PriceBar
 
     bars = [
         PriceBar(

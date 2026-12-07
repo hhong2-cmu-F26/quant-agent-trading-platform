@@ -5,19 +5,21 @@ import pytest
 from test_research_golden import approved_set, offline_service
 from test_research_graph import scripted_pair
 from test_research_service import make_service
-from trading_platform_api.models import EvalRun, EvalRunStatus, ResearchDocument
-from trading_platform_api.parameter_governance import ParameterGovernanceService
-from trading_platform_api.research.bridge import STRATEGY_ID
-from trading_platform_api.research.golden_eval import (
+from trading_platform_api.core.models import EvalRun, EvalRunStatus, ResearchDocument
+from trading_platform_api.strategies.parameter_governance import (
+    ParameterGovernanceService,
+)
+from trading_platform_api.research.bridge.plan import STRATEGY_ID
+from trading_platform_api.research.evals.golden_eval import (
     approval_view,
     beats_fixed,
     run_golden_eval,
 )
-from trading_platform_api.research.graph import ResearchGraphConfig
+from trading_platform_api.research.graph.build import ResearchGraphConfig
 from trading_platform_api.research.parameters import validate_research_parameters
 from trading_platform_api.research.planner import brief, plan_analysts
-from trading_platform_api.research.scripted import ScriptedChatModel
-from trading_platform_api.store import InMemoryStore, document_id
+from trading_platform_api.research.llm.scripted import ScriptedChatModel
+from trading_platform_api.core.store import InMemoryStore, document_id
 
 APPROVED = ResearchGraphConfig(
     analysts=("market", "social", "news", "fundamentals"), max_tool_rounds=4
@@ -225,7 +227,7 @@ def test_beats_fixed_refuses_a_baseline_without_alpha():
 
 
 def test_planner_tokens_count_when_the_budget_stops_the_run():
-    from trading_platform_api.research.budget import (
+    from trading_platform_api.research.llm.budget import (
         PLANNER_USAGE_EVENT,
         BudgetExceeded,
         RunGuard,

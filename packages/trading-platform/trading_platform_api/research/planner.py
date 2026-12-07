@@ -11,7 +11,7 @@ nothing usable, the run uses the fixed setup.
 
 Turning dynamic selection on is a research parameter change, so it needs a
 golden-set eval, and that eval must beat the fixed graph's
-(research/golden_eval.py ``require_eval``).
+(research/evals/golden_eval.py ``require_eval``).
 """
 
 from __future__ import annotations
@@ -23,10 +23,10 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from ..store import Repository
-from .graph import ResearchGraphConfig
+from ..core.store import Repository
+from .graph.build import ResearchGraphConfig
 from .parameters import SELECTION_KEY
-from .structured import bind_structured, invoke_structured
+from .graph.structured import bind_structured, invoke_structured
 
 NEWS_DAYS = 7
 MAX_HEADLINES = 8

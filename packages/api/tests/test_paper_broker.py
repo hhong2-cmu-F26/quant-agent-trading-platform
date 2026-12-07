@@ -3,17 +3,17 @@ from datetime import UTC, datetime
 
 import pytest
 
-from trading_platform_api.broker_factory import build_broker_gateway_from_env
-from trading_platform_api.market_data import PriceBar
-from trading_platform_api.models import (
+from trading_platform_api.broker.factory import build_broker_gateway_from_env
+from trading_platform_api.core.market_data import PriceBar
+from trading_platform_api.core.models import (
     ExecutionReceipt,
     OrderProposal,
     OrderSide,
     OrderType,
 )
-from trading_platform_api.paper_broker import PaperGateway
-from trading_platform_api.sqlite_store import SQLiteStore
-from trading_platform_api.store import InMemoryStore
+from trading_platform_api.broker.paper_broker import PaperGateway
+from trading_platform_api.core.sqlite_store import SQLiteStore
+from trading_platform_api.core.store import InMemoryStore
 
 
 def bar(day, o, h, l, c, symbol="AAPL"):
@@ -147,15 +147,15 @@ def test_factory_builds_paper_gateway_beside_the_database(tmp_path, monkeypatch)
 
 
 def test_paper_fill_reconciles_through_the_order_workflow(setup):
-    from trading_platform_api.agent_os import AgentOS
-    from trading_platform_api.broker_order_sync import BrokerOrderSyncService
-    from trading_platform_api.execution_policy import (
+    from trading_platform_api.ops.agent_os import AgentOS
+    from trading_platform_api.trading.order_sync import BrokerOrderSyncService
+    from trading_platform_api.trading.execution_policy import (
         ExecutionPolicy,
         ExecutionPolicyConfig,
     )
-    from trading_platform_api.models import Agent, AgentRole, OrderProposalCreate
-    from trading_platform_api.orders import OrderWorkflow
-    from trading_platform_api.risk import RiskEngine
+    from trading_platform_api.core.models import Agent, AgentRole, OrderProposalCreate
+    from trading_platform_api.trading.orders import OrderWorkflow
+    from trading_platform_api.trading.risk import RiskEngine
 
     store, gateway, _ = setup
     workflow = OrderWorkflow(

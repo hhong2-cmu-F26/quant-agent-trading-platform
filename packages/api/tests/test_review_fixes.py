@@ -10,11 +10,12 @@ import pytest
 from test_paper_broker import bar, order, place, run
 from test_research_backtest import add_spy
 from test_research_service import make_service
-from trading_platform_api import broker, worker_service
-from trading_platform_api.broker import HTTPMCPTransport, MCPTransportError
+from trading_platform_api.broker import gateway as broker
+from trading_platform_api.ops import worker_service
+from trading_platform_api.broker.gateway import HTTPMCPTransport, MCPTransportError
 from trading_platform_api.data import market_calendar
-from trading_platform_api.mcp_client import write_credentials
-from trading_platform_api.models import (
+from trading_platform_api.broker.mcp.client import write_credentials
+from trading_platform_api.core.models import (
     BACKTEST_AGENT_PREFIX,
     EvalRun,
     EvalRunStatus,
@@ -29,18 +30,18 @@ from trading_platform_api.models import (
     ResearchRun,
     ResearchRunStatus,
 )
-from trading_platform_api.paper_broker import PaperGateway
-from trading_platform_api.protective_orders import (
+from trading_platform_api.broker.paper_broker import PaperGateway
+from trading_platform_api.trading.protective_orders import (
     MAX_PROTECT_ATTEMPTS,
     SELL_CANCEL_REASON,
     ProtectiveOrderService,
 )
-from trading_platform_api.broker import MockRobinhoodGateway
-from trading_platform_api.research.backtest import run_research_backtest
-from trading_platform_api.research.bridge_service import ResearchBridgeService
-from trading_platform_api.research.budget import budget_day, tokens_spent_today
-from trading_platform_api.research.golden_eval import beats_fixed
-from trading_platform_api.store import InMemoryStore
+from trading_platform_api.broker.gateway import MockRobinhoodGateway
+from trading_platform_api.research.evals.backtest import run_research_backtest
+from trading_platform_api.research.bridge.service import ResearchBridgeService
+from trading_platform_api.research.llm.budget import budget_day, tokens_spent_today
+from trading_platform_api.research.evals.golden_eval import beats_fixed
+from trading_platform_api.core.store import InMemoryStore
 
 
 # -- paper broker --------------------------------------------------------------------

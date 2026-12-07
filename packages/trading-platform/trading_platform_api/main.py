@@ -10,24 +10,24 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
-from .agent_os import AgentOS
-from .auth import ApiTokenMiddleware
-from .backtest import (
+from .ops.agent_os import AgentOS
+from .core.auth import ApiTokenMiddleware
+from .strategies.backtest import (
     MomentumBacktestConfig,
     MomentumBacktestEngine,
     backtest_record_from_result,
 )
-from .broker_factory import build_broker_gateway_from_env
-from .broker_order_sync import BrokerOrderSyncService
+from .broker.factory import build_broker_gateway_from_env
+from .trading.order_sync import BrokerOrderSyncService
 from .data.ingestion import BarIngestionService
-from .research.bridge_service import ResearchBridgeService
+from .research.bridge.service import ResearchBridgeService
 from .research.service import ResearchService
-from .daily_review import DailyReviewService
-from .execution_policy import ExecutionPolicy, ExecutionPolicyConfig
-from .live_safety import LiveSafetyConfig, LiveSafetyService
-from .triage.incidents import IncidentService
-from .market_data import DataQualityChecker, FeatureEngine, PriceBar
-from .models import (
+from .ops.daily_review import DailyReviewService
+from .trading.execution_policy import ExecutionPolicy, ExecutionPolicyConfig
+from .trading.live_safety import LiveSafetyConfig, LiveSafetyService
+from .assistants.triage.incidents import IncidentService
+from .core.market_data import DataQualityChecker, FeatureEngine, PriceBar
+from .core.models import (
     is_eval_run,
     AccountState,
     Agent,
@@ -41,18 +41,18 @@ from .models import (
     StrategyParameterChange,
     StrategyParameterSnapshot,
 )
-from .observations import ObservationService
-from .orders import OrderWorkflow
-from .paths import default_data_dir
-from .paper import PaperTrade, PaperTradingEngine
-from .parameter_governance import ParameterGovernanceService
-from .portfolio_sync import PortfolioSyncService
-from .reconciliation import ReconciliationService
-from .risk import PortfolioRiskEngine
-from .scoring import StrategyScorer, StrategyScoringConfig
-from .sqlite_store import SQLiteStore
-from .strategy import MomentumStrategy, MomentumStrategyConfig
-from .worker import build_default_worker
+from .ops.observations import ObservationService
+from .trading.orders import OrderWorkflow
+from .core.paths import default_data_dir
+from .strategies.paper import PaperTrade, PaperTradingEngine
+from .strategies.parameter_governance import ParameterGovernanceService
+from .trading.portfolio_sync import PortfolioSyncService
+from .trading.reconciliation import ReconciliationService
+from .trading.risk import PortfolioRiskEngine
+from .strategies.scoring import StrategyScorer, StrategyScoringConfig
+from .core.sqlite_store import SQLiteStore
+from .strategies.momentum import MomentumStrategy, MomentumStrategyConfig
+from .ops.worker import build_default_worker
 
 
 app = FastAPI(title="Quant Agent Trading Platform API")
@@ -272,7 +272,7 @@ async def list_messages(unread_only: bool = False, limit: int = 50) -> dict:
 @app.get("/agents/credit")
 async def agent_credit(scope: str = "decisions", as_of: str | None = None) -> dict:
     """Every credit key's record: live and paper decisions, or ``scope=backtest``."""
-    from .research.credit import CreditConfig, leaderboard
+    from .research.credit.ledger import CreditConfig, leaderboard
     from .research.parameters import active_research_parameters
 
     if scope not in ("decisions", "backtest"):
@@ -303,7 +303,7 @@ async def agent_credit(scope: str = "decisions", as_of: str | None = None) -> di
 @app.get("/agents/credit/ledger")
 async def agent_credit_ledger(key: str, limit: int = 200) -> dict:
     """A credit key's ledger entries, newest first."""
-    from .research.credit import ledger
+    from .research.credit.ledger import ledger
 
     return {"key": key, "entries": ledger(repository, key, max(1, min(limit, 2000)))}
 
@@ -324,7 +324,7 @@ async def agent_credit_tiers() -> dict:
 @app.post("/agents/credit/tiers/approve")
 async def approve_credit_tier(request: CreditTierApproval) -> dict:
     """Put a key's pending tier raise in force (it raises risk, so a person decides)."""
-    from .research.credit_tiers import approve_raise
+    from .research.credit.tiers import approve_raise
 
     try:
         return approve_raise(repository, request.key, request.approved_by).model_dump(
@@ -399,7 +399,7 @@ async def sync_broker_orders(limit: int = 50):
 
 
 def _oversight():
-    from .broker_oversight import BrokerOversightService, OversightConfig
+    from .broker.oversight import BrokerOversightService, OversightConfig
 
     return BrokerOversightService(
         repository, order_workflow.broker, OversightConfig.from_env()
@@ -477,7 +477,7 @@ async def broker_realized_results(
     """Realized profit and loss at the broker, by strategy. ``refresh`` asks the broker again."""
     from datetime import date, timedelta
 
-    from .broker_results import RealizedResultsService
+    from .broker.results import RealizedResultsService
 
     service = RealizedResultsService(repository, order_workflow.broker)
     if not refresh:
@@ -938,7 +938,7 @@ async def research_entity_graph(symbol: str | None = None, as_of: str | None = N
     """The entity graph built from stored documents known by ``as_of`` (YYYY-MM-DD, default today).
 
     With ``symbol``, also the links the analyst tool shows for it."""
-    from .research.entity_graph import build_entity_graph, render_links
+    from .research.tools.entity_graph import build_entity_graph, render_links
 
     day = as_of or datetime.now(UTC).date().isoformat()
     try:
@@ -967,7 +967,7 @@ def _day_param(value: str | None, name: str):
 @app.get("/live/drill")
 async def live_drill(since: str | None = None):
     """The dry-run drill judged day by day against docs/dry-run-drill.md (Phase L)."""
-    from .drill import judge_days
+    from .ops.drill import judge_days
 
     return judge_days(repository, _day_param(since, "since"))
 
@@ -975,7 +975,7 @@ async def live_drill(since: str | None = None):
 @app.get("/live/replies")
 async def live_replies(since: str | None = None):
     """The live broker replies recorded so far, checked against what the parser expects."""
-    from .reply_check import report
+    from .broker.mcp.reply_check import report
 
     day = _day_param(since, "since")
     start = datetime.combine(day, datetime.min.time(), tzinfo=UTC) if day else None
@@ -985,7 +985,7 @@ async def live_replies(since: str | None = None):
 @app.get("/live/model-checks")
 async def live_model_checks(since: str | None = None):
     """Evidence-gate and tool-round figures from live-model runs (Phase L)."""
-    from .live_model import report
+    from .ops.live_model import report
 
     day = _day_param(since, "since")
     start = datetime.combine(day, datetime.min.time(), tzinfo=UTC) if day else None
@@ -995,7 +995,7 @@ async def live_model_checks(since: str | None = None):
 @app.get("/research/runs/{run_id}/report", response_class=PlainTextResponse)
 async def research_run_report(run_id: str) -> str:
     """The run as one markdown report (complete_report.md)."""
-    from .research.reporting import render_report
+    from .research.memory.reporting import render_report
 
     run = repository.get_research_run(run_id)
     if not run:
@@ -1029,7 +1029,7 @@ class EvalRequest(BaseModel):
 
 @app.post("/research/golden/mine")
 async def mine_golden(request: GoldenMineRequest | None = None):
-    from .research.golden import mine_golden_cases
+    from .research.evals.golden import mine_golden_cases
 
     request = request or GoldenMineRequest()
     try:
@@ -1044,7 +1044,7 @@ async def mine_golden(request: GoldenMineRequest | None = None):
 
 @app.get("/research/golden")
 async def list_golden_cases(status: str | None = None, limit: int = 500):
-    from .research.golden import case_for_display
+    from .research.evals.golden import case_for_display
 
     cases = repository.list_golden_cases(status=status, limit=limit)
     return {"cases": [case_for_display(c) for c in cases]}
@@ -1069,7 +1069,7 @@ async def reject_golden_case(case_id: str, request: GoldenReviewRequest | None =
 
 
 def _review_golden(case_id: str, approve: bool, request: GoldenReviewRequest | None):
-    from .research.golden import case_for_display, review_case
+    from .research.evals.golden import case_for_display, review_case
 
     request = request or GoldenReviewRequest()
     try:
@@ -1089,7 +1089,7 @@ def _review_golden(case_id: str, approve: bool, request: GoldenReviewRequest | N
 async def run_eval(request: EvalRequest):
     """Replay the golden set synchronously (minutes with a live model); prefer the
     research.eval worker task."""
-    from .research.golden_eval import run_golden_eval
+    from .research.evals.golden_eval import run_golden_eval
 
     try:
         return await asyncio.to_thread(
@@ -1116,7 +1116,7 @@ async def list_evals(limit: int = 50, suite: str = "research"):
 
 @app.get("/research/evals/compare")
 async def compare_evals_route(base: str, candidate: str):
-    from .research.golden_eval import compare_evals
+    from .research.evals.golden_eval import compare_evals
 
     left, right = repository.get_eval_run(base), repository.get_eval_run(candidate)
     if not left or not right:
@@ -1135,7 +1135,7 @@ async def get_eval(eval_id: str):
 @app.get("/strategy-parameters/changes/{change_id}/eval")
 async def parameter_change_eval(change_id: str):
     """The change's golden-set eval next to the active snapshot's."""
-    from .research.golden_eval import approval_view
+    from .research.evals.golden_eval import approval_view
 
     change = repository.get_parameter_change(change_id)
     if not change:
@@ -1144,7 +1144,7 @@ async def parameter_change_eval(change_id: str):
 
 
 def _triage_agent():
-    from .triage.agent import TriageAgent
+    from .assistants.triage.agent import TriageAgent
 
     async def _report():
         return await LiveSafetyService(repository, order_workflow.broker).check()
@@ -1248,7 +1248,7 @@ async def reject_triage_case(case_id: str, request: GoldenReviewRequest | None =
 
 
 def _review_triage(case_id: str, approve: bool, request: GoldenReviewRequest | None):
-    from .triage.evals import review_triage_case
+    from .assistants.triage.evals import review_triage_case
 
     request = request or GoldenReviewRequest()
     try:
@@ -1271,7 +1271,7 @@ class TriageEvalRequest(BaseModel):
 @app.post("/triage/evals")
 async def run_triage_eval_route(request: TriageEvalRequest | None = None):
     """Replay the approved triage cases now; prefer the triage.eval worker task."""
-    from .triage.evals import run_triage_eval
+    from .assistants.triage.evals import run_triage_eval
 
     try:
         return await asyncio.to_thread(
@@ -1282,7 +1282,7 @@ async def run_triage_eval_route(request: TriageEvalRequest | None = None):
 
 
 def _desk_agent():
-    from .desk import DeskAgent
+    from .assistants.desk import DeskAgent
 
     return DeskAgent(
         repository,
@@ -1461,7 +1461,7 @@ async def run_stored_momentum_backtest(request: StoredMomentumBacktestRequest):
 
 @app.get("/backtests")
 async def list_backtests(symbol: str | None = None, limit: int = 50) -> dict:
-    from .research.backtest import backtest_for_display
+    from .research.evals.backtest import backtest_for_display
 
     return {
         "backtests": [
@@ -1484,8 +1484,8 @@ async def score_backtests(request: StrategyScoringRequest):
             train_holdout_gap_penalty=request.train_holdout_gap_penalty,
         )
     )
-    from .broker_results import latest_realized
-    from .scoring import attach_realized
+    from .broker.results import latest_realized
+    from .strategies.scoring import attach_realized
 
     return {
         "scores": attach_realized(scorer.score(records), latest_realized(repository))
@@ -1494,7 +1494,7 @@ async def score_backtests(request: StrategyScoringRequest):
 
 @app.get("/backtests/{backtest_id}")
 async def get_backtest(backtest_id: str):
-    from .research.backtest import backtest_for_display
+    from .research.evals.backtest import backtest_for_display
 
     record = repository.get_backtest(backtest_id)
     if not record:

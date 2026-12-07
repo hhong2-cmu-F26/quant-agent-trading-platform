@@ -4,15 +4,20 @@ from test_research_bridge_service import setup as bridge_setup
 from test_research_graph import TOOLS, scripted_pair
 from test_research_parameters import attach_eval
 from test_research_service import make_service
-from trading_platform_api.parameter_governance import ParameterGovernanceService
-from trading_platform_api.research.evidence import (
+from trading_platform_api.strategies.parameter_governance import (
+    ParameterGovernanceService,
+)
+from trading_platform_api.research.tools.evidence import (
     EvidenceLedger,
     GateConfig,
     check_claims,
     claim_numbers,
     with_evidence,
 )
-from trading_platform_api.research.graph import build_research_graph, initial_state
+from trading_platform_api.research.graph.build import (
+    build_research_graph,
+    initial_state,
+)
 
 FUNDAMENTALS = (
     "Revenue (TTM): 1,234,000,000\nProfit Margin: 0.2531\nPE Ratio (TTM): 31.42\n"
@@ -91,7 +96,7 @@ def test_ids_and_dates_are_not_read_as_figures():
 
 
 def test_timestamps_are_not_read_as_figures():
-    from trading_platform_api.research.evidence import evidence_values
+    from trading_platform_api.research.tools.evidence import evidence_values
 
     # 04:09 once matched "900%" as the fraction 9.0, failing a test by the clock
     assert evidence_values('"created_at": "2026-12-07T04:09:51.900123+00:00"') == []
@@ -223,7 +228,7 @@ def test_runs_made_before_the_gate_are_not_held():
 
 
 def test_report_shows_the_check_and_the_evidence():
-    from trading_platform_api.research.reporting import render_report
+    from trading_platform_api.research.memory.reporting import render_report
 
     store, agent, _, _, _ = bridge_setup()
     llms = with_claims(
@@ -248,7 +253,7 @@ def test_runs_list_leaves_out_evidence_text(tmp_path, monkeypatch):
 
     from fastapi.testclient import TestClient
 
-    from trading_platform_api.models import ResearchRun
+    from trading_platform_api.core.models import ResearchRun
 
     monkeypatch.setenv("TRADING_PLATFORM_DB_PATH", str(tmp_path / "api.db"))
     import trading_platform_api.main as main

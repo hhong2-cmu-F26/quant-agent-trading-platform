@@ -9,9 +9,9 @@ import sys
 
 import pytest
 
-from trading_platform_api.research.llm_clients.api_key_env import get_api_key_env
-from trading_platform_api.research.llm_clients.factory import create_llm_client
-from trading_platform_api.research.llm_clients.validators import validate_model
+from trading_platform_api.research.llm.clients.api_key_env import get_api_key_env
+from trading_platform_api.research.llm.clients.factory import create_llm_client
+from trading_platform_api.research.llm.clients.validators import validate_model
 
 
 @pytest.mark.unit
@@ -29,7 +29,7 @@ def test_bedrock_any_model_and_no_key_env():
 
 @pytest.mark.unit
 def test_helpful_error_when_langchain_aws_absent(monkeypatch):
-    import trading_platform_api.research.llm_clients.bedrock_client as bc
+    import trading_platform_api.research.llm.clients.bedrock_client as bc
 
     monkeypatch.setattr(bc, "_BEDROCK_CLASS", None)
     monkeypatch.setitem(
@@ -42,7 +42,7 @@ def test_helpful_error_when_langchain_aws_absent(monkeypatch):
 def _capture_kwargs(monkeypatch):
     """Stub _bedrock_class so the constructor kwargs are testable without the
     optional langchain-aws extra installed."""
-    import trading_platform_api.research.llm_clients.bedrock_client as bc
+    import trading_platform_api.research.llm.clients.bedrock_client as bc
 
     captured = {}
 
@@ -77,7 +77,7 @@ def test_no_bearer_token_omits_api_key(monkeypatch):
 @pytest.mark.unit
 def test_construction_when_extra_installed(monkeypatch):
     pytest.importorskip("langchain_aws")
-    import trading_platform_api.research.llm_clients.bedrock_client as bc
+    import trading_platform_api.research.llm.clients.bedrock_client as bc
 
     monkeypatch.setattr(bc, "_BEDROCK_CLASS", None)
     monkeypatch.setenv("AWS_DEFAULT_REGION", "eu-west-1")

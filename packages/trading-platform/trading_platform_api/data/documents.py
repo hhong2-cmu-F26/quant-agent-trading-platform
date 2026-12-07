@@ -10,7 +10,7 @@ was known on a past date instead of having it withheld.
 * Fundamentals: the overview (and, when available, statements as filed) is
   stored as a snapshot whose ``published_at`` is the fetch time.
 * Holders: the top institutional and fund holders, one snapshot a day, published
-  at the fetch time. They feed the entity graph (research/entity_graph.py).
+  at the fetch time. They feed the entity graph (research/tools/entity_graph.py).
 * Politician trades: each disclosed trade is its own document, published on its
   disclosure date, so a past date sees only the trades disclosed by then.
 
@@ -24,8 +24,8 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from ..models import ResearchDocument, utc_now
-from ..store import Repository, document_id
+from ..core.models import ResearchDocument, utc_now
+from ..core.store import Repository, document_id
 from .symbols import normalize_symbol
 
 

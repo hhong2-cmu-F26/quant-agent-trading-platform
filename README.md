@@ -110,7 +110,7 @@ keeps the `Mcp-Session-Id`, reads JSON or event-stream replies and renews an
 expired session. In place of a static token, sign in once in your browser:
 
 ```bash
-python -m trading_platform_api.mcp_login
+python -m trading_platform_api.broker.mcp.login
 ```
 
 It finds Robinhood's OAuth server from the MCP endpoint, registers this app as a
@@ -176,7 +176,7 @@ Before trusting the adapter with orders, check that the server offers every
 tool it calls (this lists tools and calls none):
 
 ```bash
-python -m trading_platform_api.mcp_check
+python -m trading_platform_api.broker.mcp.check
 ```
 
 For a dry-run drill, the paper gateway fills orders against stored daily bars
@@ -360,7 +360,7 @@ their exchange (SPY for US tickers; override with `TRADING_PLATFORM_BENCHMARK`).
 ## Run Worker
 
 ```bash
-python -m trading_platform_api.worker_service
+python -m trading_platform_api.ops.worker_service
 ```
 
 To also queue the trading day's jobs (a pre-open `pipeline.run_cycle` for the
@@ -370,7 +370,7 @@ trading days):
 
 ```bash
 set TRADING_PLATFORM_WATCHLIST=AAPL,MSFT
-python -m trading_platform_api.worker_service --schedule
+python -m trading_platform_api.ops.worker_service --schedule
 ```
 
 Weekends and NYSE holidays are skipped. List unscheduled closures in
@@ -382,7 +382,7 @@ minutes. It queues the jobs that are due and exits; each job still runs at most
 once a day:
 
 ```bash
-python -m trading_platform_api.worker_service --tick
+python -m trading_platform_api.ops.worker_service --tick
 ```
 
 The daily review reports the day's realized gain from the last recorded broker
@@ -407,7 +407,7 @@ protection and broker reviews, and `TRADING_PLATFORM_MAX_REVIEWED_NOTIONAL`
 For a one-shot batch useful in local checks:
 
 ```bash
-python -m trading_platform_api.worker_service --max-iterations 1 --poll-interval 0
+python -m trading_platform_api.ops.worker_service --max-iterations 1 --poll-interval 0
 ```
 
 `research.backtest` replays the research graph on past dates (payload:

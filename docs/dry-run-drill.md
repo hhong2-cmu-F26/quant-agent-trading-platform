@@ -20,7 +20,7 @@ set ANTHROPIC_API_KEY=...
 ```
 
 Start the API (`uvicorn trading_platform_api.main:app`) and the worker with
-the scheduler (`python -m trading_platform_api.worker_service --schedule`), each
+the scheduler (`python -m trading_platform_api.ops.worker_service --schedule`), each
 with the same environment. Store the API token in the dashboard browser under
 `localStorage.tradingPlatformApiToken`.
 
@@ -40,7 +40,7 @@ After it finishes:
 3. After 16:30 the scheduler settles decisions and writes the daily review.
    Ingest the day's bars (`market_data.ingest_bars`) so paper orders fill, then
    run `broker.reconcile_submitted` and `portfolio.sync`.
-4. Check the day in the drill report: `python -m trading_platform_api.drill`
+4. Check the day in the drill report: `python -m trading_platform_api.ops.drill`
    (or `GET /live/drill`). It judges each trading day from the platform's own
    records: the cycle and its safety check, research runs that failed on a
    budget or time limit, the audit events every run and proposal must have, and
@@ -66,12 +66,12 @@ All of these must hold on every day of the drill:
 The drill report counts the streak of passing trading days and restarts it
 after an approved parameter change. Restart it by hand after any code or
 configuration change that affects research, sizing or the order gates:
-`python -m trading_platform_api.drill --since <the first day after the change>`.
+`python -m trading_platform_api.ops.drill --since <the first day after the change>`.
 The drill passes when the streak reaches ten.
 
 ## Before going live
 
-- Run `python -m trading_platform_api.mcp_check` against the live MCP server.
+- Run `python -m trading_platform_api.broker.mcp.check` against the live MCP server.
   It must report every tool `ok`.
 - Set the live gateway with auto-submit still off. Run one more week with
   manual submission of small orders (notional under
@@ -84,7 +84,7 @@ The drill passes when the streak reaches ten.
   proposal.
 - During that week the gateway records the live server's replies to orders,
   exits, cancels, approvals and trade history. Then run
-  `python -m trading_platform_api.reply_check` (or `GET /live/replies`). It
+  `python -m trading_platform_api.broker.mcp.reply_check` (or `GET /live/replies`). It
   reports each tool whose replies are missing a field the parser relies on, and
   each tool with no real reply yet. Fix the parser for every problem it lists
   before going further. Make sure the week includes a cancel, an exit order and a

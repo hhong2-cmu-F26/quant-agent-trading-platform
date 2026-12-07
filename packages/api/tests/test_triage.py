@@ -4,10 +4,10 @@ import pytest
 from langchain_core.messages import AIMessage
 
 from test_research_service import make_service
-from trading_platform_api.agent_os import AgentOS
-from trading_platform_api.broker import MockRobinhoodGateway
-from trading_platform_api.market_data import PriceBar
-from trading_platform_api.models import (
+from trading_platform_api.ops.agent_os import AgentOS
+from trading_platform_api.broker.gateway import MockRobinhoodGateway
+from trading_platform_api.core.market_data import PriceBar
+from trading_platform_api.core.models import (
     Agent,
     AgentRole,
     AgentTask,
@@ -22,17 +22,27 @@ from trading_platform_api.models import (
     OrderType,
     SafetySeverity,
 )
-from trading_platform_api.orders import OrderWorkflow
-from trading_platform_api.research.budget import TRIAGE_USAGE_EVENT
-from trading_platform_api.research.llm import LLMPair
-from trading_platform_api.research.scripted import ScriptedChatModel, messages_text
-from trading_platform_api.risk import RiskEngine
-from trading_platform_api.sqlite_store import SQLiteStore
-from trading_platform_api.store import InMemoryStore
-from trading_platform_api.triage.agent import RecordedResults, TriageAgent, build_tools
-from trading_platform_api.triage.evals import review_triage_case, run_triage_eval
-from trading_platform_api.triage.incidents import IncidentService, error_signature
-from trading_platform_api.worker import build_default_worker
+from trading_platform_api.trading.orders import OrderWorkflow
+from trading_platform_api.research.llm.budget import TRIAGE_USAGE_EVENT
+from trading_platform_api.research.llm.factory import LLMPair
+from trading_platform_api.research.llm.scripted import ScriptedChatModel, messages_text
+from trading_platform_api.trading.risk import RiskEngine
+from trading_platform_api.core.sqlite_store import SQLiteStore
+from trading_platform_api.core.store import InMemoryStore
+from trading_platform_api.assistants.triage.agent import (
+    RecordedResults,
+    TriageAgent,
+    build_tools,
+)
+from trading_platform_api.assistants.triage.evals import (
+    review_triage_case,
+    run_triage_eval,
+)
+from trading_platform_api.assistants.triage.incidents import (
+    IncidentService,
+    error_signature,
+)
+from trading_platform_api.ops.worker import build_default_worker
 
 
 def triage_model(category="stale_or_missing_data", claim=None):

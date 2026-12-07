@@ -248,7 +248,7 @@ Each stage is an approved change.
 ## 8. Build steps
 
 - **M.1 Ledger and score, observe only.**
-  - `credit.py` scores each settled `DecisionOutcome`, plus the realized result once
+  - `research/credit/ledger.py` scores each settled `DecisionOutcome`, plus the realized result once
     the trade closes, and posts `CreditEntry` rows.
   - The post-close `research.settle_decisions` task posts entries right after it
     settles decisions.
@@ -267,7 +267,7 @@ Each stage is an approved change.
     `**Lean:** Bullish | Neutral | Bearish (Confidence: Low | Medium | High)`. The
     sentiment analyst's lean is read from the band and confidence header it already
     writes (Mixed counts as Neutral; a "mildly" band never counts in full).
-  - `research/leans.py` reads it in code, and the run stores it as `analyst_leans`.
+  - `research/credit/leans.py` reads it in code, and the run stores it as `analyst_leans`.
   - It's scored like a rating: a high-confidence lean counts as Buy or Sell, a lower
     one as Overweight or Underweight, and Neutral as Hold. A report without a lean
     isn't scored, and nor is one that copies the template back (more than one
@@ -280,7 +280,7 @@ Each stage is an approved change.
     Manager's prompt; pinned costly lessons; golden candidates from costly losses.
   - Approved only with a golden-set eval at least as good as without the records.
   - As built:
-    - `research/credit_prompts.py` builds a `<credit_record>` block per role from
+    - `research/credit/prompts.py` builds a `<credit_record>` block per role from
       entries resolved by the trade date, in the run's own scope (backtest or
       decisions). It says the block is data, not instructions or evidence.
     - A block holds reliability with its interval, tier, hit and Hold rates, and the
@@ -312,7 +312,7 @@ Each stage is an approved change.
     leaving probation needs an approval; sizing changes show in the proposal's
     rationale and the audit log.
   - As built:
-    - `research/credit_tiers.py` keeps a `CreditTierState` for each Portfolio Manager
+    - `research/credit/tiers.py` keeps a `CreditTierState` for each Portfolio Manager
       key: the tier in force, the tier the record gives now, and any pending raise.
     - The settle task syncs the tiers. A move to less risk is applied at once
       (`credit_tier_lowered`). A move to more risk becomes a pending raise, audited

@@ -187,12 +187,12 @@ runs. M.4 waits for L.
 The tooling is built (PR #27; manual approval and the protection gate in #29). Running it is an operator step against the
 paper broker, then the real broker.
 
-- [x] **Drill report:** `python -m trading_platform_api.drill` and `GET /live/drill`
+- [x] **Drill report:** `python -m trading_platform_api.ops.drill` and `GET /live/drill`
   judge each trading day against the runbook's pass criteria and count the
   streak. The count restarts after an approved parameter change.
 - [x] **Reply journal:** the live gateway records each new reply shape, and
   each reply missing a field the parser relies on, for orders, exits, cancels,
-  approvals and trade history. `python -m trading_platform_api.reply_check` and
+  approvals and trade history. `python -m trading_platform_api.broker.mcp.reply_check` and
   `GET /live/replies` report what is verified.
 - [x] **Live-model figures:** `GET /live/model-checks` gives the evidence gate's
   pass rate and cited share, and how often the desk and triage hit the

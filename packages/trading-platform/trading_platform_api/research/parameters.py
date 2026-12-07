@@ -15,10 +15,14 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Any
 
-from ..store import Repository
-from .bridge import STRATEGY_ID, BridgeConfig
-from .credit import CREDIT_MODE_KEY, CREDIT_NUMBER_KEYS, validate_credit_parameters
-from .graph import DEFAULT_ANALYSTS, ResearchGraphConfig
+from ..core.store import Repository
+from .bridge.plan import STRATEGY_ID, BridgeConfig
+from .credit.ledger import (
+    CREDIT_MODE_KEY,
+    CREDIT_NUMBER_KEYS,
+    validate_credit_parameters,
+)
+from .graph.build import DEFAULT_ANALYSTS, ResearchGraphConfig
 
 MODEL_KEYS = ("deep_model", "quick_model")
 ROUND_KEYS = {
@@ -36,7 +40,7 @@ BRIDGE_KEYS = {
     "default_max_loss_pct": (0.5, 50.0),
     "max_stop_distance_pct": (0.5, 50.0),
 }
-# Evidence gate (research/evidence.py): the share of claims that must cite valid evidence.
+# Evidence gate (research/tools/evidence.py): the share of claims that must cite valid evidence.
 GATE_KEYS = {"evidence_min_cited_share": (0.0, 1.0)}
 # Dynamic specialists (research/planner.py): "fixed" runs the approved analysts every
 # time; "dynamic" lets a planner narrow them per symbol and day.

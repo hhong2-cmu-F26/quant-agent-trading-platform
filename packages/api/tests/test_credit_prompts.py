@@ -6,22 +6,24 @@ from test_agent_credit import add_run
 from test_research_golden import approved_set, offline_service
 from test_research_planner import eval_run
 from test_research_service import make_service
-from trading_platform_api.models import CreditEntry, ResearchRun
-from trading_platform_api.parameter_governance import ParameterGovernanceService
-from trading_platform_api.research.bridge import STRATEGY_ID
-from trading_platform_api.research.context import get_credit_record_from_state
-from trading_platform_api.research.credit import ROLES, CreditConfig, role_key
-from trading_platform_api.research.credit_prompts import (
+from trading_platform_api.core.models import CreditEntry, ResearchRun
+from trading_platform_api.strategies.parameter_governance import (
+    ParameterGovernanceService,
+)
+from trading_platform_api.research.bridge.plan import STRATEGY_ID
+from trading_platform_api.research.graph.context import get_credit_record_from_state
+from trading_platform_api.research.credit.ledger import ROLES, CreditConfig, role_key
+from trading_platform_api.research.credit.prompts import (
     costly_runs,
     credit_records,
     records_shown,
 )
-from trading_platform_api.research.golden import mine_golden_cases
-from trading_platform_api.research.golden_eval import (
+from trading_platform_api.research.evals.golden import mine_golden_cases
+from trading_platform_api.research.evals.golden_eval import (
     no_worse_with_records,
     run_golden_eval,
 )
-from trading_platform_api.store import InMemoryStore
+from trading_platform_api.core.store import InMemoryStore
 
 
 def seed(store, run, role, run_id, s, resolution, scope="paper"):

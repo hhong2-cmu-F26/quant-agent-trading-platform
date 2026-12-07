@@ -2,22 +2,31 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from trading_platform_api.market_data import PriceBar
-from trading_platform_api.sqlite_store import SQLiteStore
-from trading_platform_api.store import InMemoryStore
+from trading_platform_api.core.market_data import PriceBar
+from trading_platform_api.core.sqlite_store import SQLiteStore
+from trading_platform_api.core.store import InMemoryStore
 
 
 def _bars(symbol="AAPL", days=5):
     start = datetime(2025, 3, 3, tzinfo=UTC)
     return [
-        PriceBar(symbol=symbol, timestamp=start + timedelta(days=i), open=10 + i, high=11 + i, low=9 + i, close=10 + i)
+        PriceBar(
+            symbol=symbol,
+            timestamp=start + timedelta(days=i),
+            open=10 + i,
+            high=11 + i,
+            low=9 + i,
+            close=10 + i,
+        )
         for i in range(days)
     ]
 
 
 @pytest.fixture(params=["memory", "sqlite"])
 def repo(request, tmp_path):
-    return InMemoryStore() if request.param == "memory" else SQLiteStore(tmp_path / "t.db")
+    return (
+        InMemoryStore() if request.param == "memory" else SQLiteStore(tmp_path / "t.db")
+    )
 
 
 def test_list_price_bars_never_returns_bars_after_as_of(repo):

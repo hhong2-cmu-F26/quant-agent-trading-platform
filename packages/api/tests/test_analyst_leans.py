@@ -3,23 +3,23 @@
 import pytest
 
 from test_agent_credit import add_run, service
-from trading_platform_api.models import ResearchRun
-from trading_platform_api.research.agents.fundamentals_analyst import (
+from trading_platform_api.core.models import ResearchRun
+from trading_platform_api.research.graph.agents.fundamentals_analyst import (
     create_fundamentals_analyst,
 )
-from trading_platform_api.research.credit import calls
-from trading_platform_api.research.leans import (
+from trading_platform_api.research.credit.ledger import calls
+from trading_platform_api.research.credit.leans import (
     LEAN_INSTRUCTION,
     missing_leans,
     parse_lean,
     run_leans,
 )
-from trading_platform_api.research.schemas import (
+from trading_platform_api.research.graph.schemas import (
     SentimentReport,
     render_sentiment_report,
 )
 from trading_platform_api.research.service import ResearchService
-from trading_platform_api.store import InMemoryStore
+from trading_platform_api.core.store import InMemoryStore
 
 
 @pytest.mark.parametrize(
@@ -120,7 +120,7 @@ def test_analysts_earn_credit_from_their_leans():
 
 
 def test_the_analyst_prompt_asks_for_a_lean():
-    from trading_platform_api.research.scripted import ScriptedChatModel
+    from trading_platform_api.research.llm.scripted import ScriptedChatModel
 
     llm = ScriptedChatModel(
         responder=lambda messages, tools: "**Lean:** Neutral (Confidence: Low)"

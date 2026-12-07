@@ -1,9 +1,12 @@
 import asyncio
 from datetime import UTC, date, datetime, timedelta
 
-from trading_platform_api.broker import MockRobinhoodGateway, RobinhoodMCPGateway
-from trading_platform_api.broker_results import RealizedResultsService, latest_realized
-from trading_platform_api.models import (
+from trading_platform_api.broker.gateway import (
+    MockRobinhoodGateway,
+    RobinhoodMCPGateway,
+)
+from trading_platform_api.broker.results import RealizedResultsService, latest_realized
+from trading_platform_api.core.models import (
     BacktestRecord,
     OrderProposal,
     OrderSide,
@@ -11,8 +14,8 @@ from trading_platform_api.models import (
     ProtectiveOrder,
     ProtectiveOrderStatus,
 )
-from trading_platform_api.scoring import StrategyScorer, attach_realized
-from trading_platform_api.store import InMemoryStore
+from trading_platform_api.strategies.scoring import StrategyScorer, attach_realized
+from trading_platform_api.core.store import InMemoryStore
 
 T0 = datetime(2026, 11, 2, 15, tzinfo=UTC)
 

@@ -4,13 +4,16 @@ from __future__ import annotations
 
 from langchain_core.tools import tool
 
-from trading_platform_api.readonly_agent import opening_with_evidence, scan_note
-from trading_platform_api.research.evidence import (
+from trading_platform_api.assistants.readonly_agent import (
+    opening_with_evidence,
+    scan_note,
+)
+from trading_platform_api.research.tools.evidence import (
     EvidenceLedger,
     label,
     with_evidence,
 )
-from trading_platform_api.research.golden_eval import summarize_eval
+from trading_platform_api.research.evals.golden_eval import summarize_eval
 
 
 def test_positional_tool_arguments_are_recorded_by_name():

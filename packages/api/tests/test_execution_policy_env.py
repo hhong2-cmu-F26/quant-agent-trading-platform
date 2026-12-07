@@ -1,12 +1,18 @@
 import pytest
 
-from trading_platform_api.execution_policy import ExecutionPolicyConfig
+from trading_platform_api.trading.execution_policy import ExecutionPolicyConfig
 
 
-@pytest.mark.parametrize("broker,flag,expected", [
-    ("mock", None, True), ("paper", None, True), ("robinhood_mcp", None, False),
-    ("robinhood_mcp", "true", True), ("paper", "false", False),
-])
+@pytest.mark.parametrize(
+    "broker,flag,expected",
+    [
+        ("mock", None, True),
+        ("paper", None, True),
+        ("robinhood_mcp", None, False),
+        ("robinhood_mcp", "true", True),
+        ("paper", "false", False),
+    ],
+)
 def test_auto_submit_is_opt_in_for_live_brokers(monkeypatch, broker, flag, expected):
     monkeypatch.setenv("TRADING_PLATFORM_BROKER_GATEWAY", broker)
     if flag is None:
