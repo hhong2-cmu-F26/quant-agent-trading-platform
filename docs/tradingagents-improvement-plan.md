@@ -372,7 +372,7 @@ read-only; nothing here places or changes an order.
   The approval shows the result next to the active snapshot's.
 - An eval view compares two snapshots case by case.
 
-**K.3 Triage agent for the platform's own failures.**
+**K.3 Triage agent for the platform's own failures.** (Built: `triage/`.)
 
 - Triggered by a failed task, a live-safety error, a reconciliation mismatch, a
   broker rejection or an unknown agent order. It also runs on demand from the
@@ -388,10 +388,10 @@ read-only; nothing here places or changes an order.
 
 **K.4 Later, once K.1 to K.3 exist.**
 
-- **Ask the desk.** A read-only chat on the dashboard that answers questions
+- **Ask the desk.** (Built: `desk.py`.) A read-only chat on the dashboard that answers questions
   such as "why did we buy NVDA on the 3rd?" from stored runs, proposals and the
   audit log, citing evidence the same way.
-- **Dynamic specialists.** A primary agent chooses which analysts and tools each
+- **Dynamic specialists.** (Built: `research/planner.py`.) A primary agent chooses which analysts and tools each
   symbol gets (for example a deeper fundamentals pass in earnings week), within
   the approved analyst set and the token budget. Adopt it only if it beats the
   fixed graph on the K.2 set.

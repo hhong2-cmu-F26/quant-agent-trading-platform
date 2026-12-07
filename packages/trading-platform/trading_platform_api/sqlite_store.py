@@ -14,6 +14,7 @@ from .store import (
     filter_documents,
     prepare_price_bar_batch,
     select_golden_cases,
+    select_incidents,
 )
 from .models import (
     AccountState,
@@ -33,6 +34,9 @@ from .models import (
     ResearchDocument,
     GoldenCase,
     EvalRun,
+    Incident,
+    TriageCase,
+    DeskQuestion,
     utc_now,
 )
 
@@ -462,6 +466,41 @@ class SQLiteStore:
     def list_eval_runs(self, limit: int = 50) -> list[EvalRun]:
         runs = self._list("eval_run", EvalRun)
         return sorted(runs, key=lambda run: run.created_at, reverse=True)[:limit]
+
+    def save_incident(self, incident: Incident) -> Incident:
+        self._put("incident", incident.id, incident)
+        return incident
+
+    def get_incident(self, incident_id: str) -> Incident | None:
+        return self._get("incident", incident_id, Incident)
+
+    def list_incidents(
+        self, status: str | None = None, limit: int = 100
+    ) -> list[Incident]:
+        return select_incidents(self._list("incident", Incident), status, limit)
+
+    def save_triage_case(self, case: TriageCase) -> TriageCase:
+        self._put("triage_case", case.id, case)
+        return case
+
+    def get_triage_case(self, case_id: str) -> TriageCase | None:
+        return self._get("triage_case", case_id, TriageCase)
+
+    def list_triage_cases(
+        self, status: str | None = None, limit: int = 500
+    ) -> list[TriageCase]:
+        return select_golden_cases(self._list("triage_case", TriageCase), status, limit)
+
+    def save_desk_question(self, question: DeskQuestion) -> DeskQuestion:
+        self._put("desk_question", question.id, question)
+        return question
+
+    def get_desk_question(self, question_id: str) -> DeskQuestion | None:
+        return self._get("desk_question", question_id, DeskQuestion)
+
+    def list_desk_questions(self, limit: int = 50) -> list[DeskQuestion]:
+        questions = self._list("desk_question", DeskQuestion)
+        return sorted(questions, key=lambda q: q.created_at, reverse=True)[:limit]
 
     def audit(self, event_type: str, **payload) -> None:
         with self._connect() as conn:

@@ -30,7 +30,10 @@ the dashboard type-check and build, and the compose check.
 | CI | GitHub Actions: ruff format and lint, Pylint errors, offline tests with a dashboard build, TypeScript checks | #13 |
 | J. Closing the gaps | Research settings under parameter approval; stored news and fundamentals read point-in-time; daily review with realized gain and LLM costs; NYSE holidays and `worker_service --tick` for an outside scheduler; refresh token in the OS keychain; Dockerfiles and compose; compose check in CI | #14 |
 | K.1 Evidence gate | Tool results kept as numbered evidence; the Portfolio Manager's claims cite it; code checks every figure against its evidence and the bridge holds a decision that fails; shown on the AI Desk and in reports | #15 |
-| K.2 Golden evals | Cases mined from settled decisions and realized broker trades, with the stored data the agents saw copied in; operator approval; `research.eval` replays the set from that data only; research setting changes need an eval to be approved; Evals tab with case-by-case comparison | `phase/k2-golden-evals` |
+| K.2 Golden evals | Cases mined from settled decisions and realized broker trades, with the stored data the agents saw copied in; operator approval; `research.eval` replays the set from that data only; research setting changes need an eval to be approved; Evals tab with case-by-case comparison | #18 |
+| K.3 Triage agent | Failed tasks, safety errors, reconciliation mismatches, broker rejections and unknown agent orders open incidents that a read-only agent diagnoses with cited, checked evidence; the operator confirms the cause; confirmed incidents become replayable triage cases; Triage tab | #19 |
+| K.4 Ask the desk | A read-only chat that answers questions about what the platform did from stored research runs, proposals, broker orders, outcomes and the audit log; its claims cite evidence and are checked like the Portfolio Manager's; Ask tab | #20 |
+| K.4 Dynamic specialists | `analyst_selection: dynamic` lets a quick-model planner narrow the approved analysts and tool rounds per symbol and day; recorded on each run and shown on the AI Desk; approval needs its golden-set eval to beat the fixed graph's | `phase/k4-dynamic-specialists` |
 
 ## Missing
 
@@ -70,6 +73,18 @@ the dashboard type-check and build, and the compose check.
 - **Replays see less than live runs.** They read the copied bars, news and
   fundamentals only; tools backed by other vendors (global news, statements,
   StockTwits, Reddit, FRED, Polymarket, Robinhood) report "unavailable".
+- **Triage has only run against a scripted model.** A live model may call more
+  tools than the six rounds allow, or name a cause the evidence doesn't settle;
+  check its confidence and evidence before acting. Each new incident costs one
+  diagnosis unless `TRADING_PLATFORM_TRIAGE_AUTO=false`.
+- **The desk has only run against a scripted model.** With the scripted
+  provider it returns no answer. A live model may stop after six tool rounds
+  before it finds the record a question is about; read the evidence check before
+  trusting an answer.
+- **Dynamic analyst selection has not been shown to beat the fixed graph.** It
+  stays off until a live-model eval on the golden set beats the fixed one.
+- **Triage replays are partial.** They serve the tool results the original
+  diagnosis recorded; a call it didn't make returns "unavailable".
 - **Evals share the daily token budget.** A replay is a real model run, so its
   tokens count against `TRADING_PLATFORM_LLM_DAILY_TOKEN_BUDGET`. A large eval
   run early in the day can leave too little for the scheduled cycle.
@@ -89,9 +104,8 @@ the dashboard type-check and build, and the compose check.
 
 ### Planned next
 
-- **Phase K, the rest** of the plan: a triage agent that diagnoses the
-  platform's own failures (K.3), and later a read-only chat, dynamic specialists
-  and an entity graph (K.4). K.1, the evidence gate, and K.2, golden evals, are built.
+- **Phase K.4**: a read-only chat on the dashboard, dynamic specialists and an
+  entity graph. K.1 to K.3 are built.
 
 ### Left out on purpose
 

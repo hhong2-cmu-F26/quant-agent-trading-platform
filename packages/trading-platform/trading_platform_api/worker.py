@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import asyncio
+import logging
 import os
 from datetime import datetime, timedelta
 
@@ -31,7 +32,10 @@ if TYPE_CHECKING:
     from .research.bridge_service import ResearchBridgeService
     from .research.pipeline import PipelineService
     from .research.service import ResearchService
+    from .triage.agent import TriageAgent
 from .strategy import MomentumStrategy, MomentumStrategyConfig
+
+logger = logging.getLogger(__name__)
 
 TaskHandler = Callable[[AgentTask], dict[str, Any]]
 
@@ -75,6 +79,8 @@ class AgentTaskWorker:
     def __init__(self, store: Repository):
         self.store = store
         self.handlers: dict[str, TaskHandler] = {}
+        # Runs after each batch that processed a task (the triage scan); errors are logged.
+        self.after_batch: Callable[[TaskRunSummary], None] | None = None
 
     def register(self, kind: str, handler: TaskHandler) -> None:
         self.handlers[kind] = handler
@@ -108,6 +114,7 @@ class AgentTaskWorker:
                 task.completed_at = utc_now()
                 task.error = str(exc)
                 failed += 1
+                logger.warning("task %s (%s) failed: %s", task.id, task.kind, exc)
                 self.store.audit(
                     "agent_task_failed",
                     task_id=task.id,
@@ -117,9 +124,15 @@ class AgentTaskWorker:
             finally:
                 self.store.save_task(task)
 
-        return TaskRunSummary(
+        summary = TaskRunSummary(
             processed=len(pending), succeeded=succeeded, failed=failed
         )
+        if pending and self.after_batch is not None:
+            try:
+                self.after_batch(summary)
+            except Exception:  # noqa: BLE001 - a hook must not stop the worker
+                logger.exception("after-batch hook failed")
+        return summary
 
 
 class QuantTaskHandlers:
@@ -486,7 +499,13 @@ class LiveSafetyTaskHandlers:
         )
         service = LiveSafetyService(self.workflow.store, self.workflow.broker, config)
         report = asyncio.run(service.check())
-        return report.model_dump(mode="json")
+        from .triage.incidents import IncidentService
+
+        opened = IncidentService(self.workflow.store).record_safety(report)
+        return {
+            **report.model_dump(mode="json"),
+            "incidents_opened": [i.id for i in opened],
+        }
 
 
 class DailyReviewTaskHandlers:
@@ -604,6 +623,37 @@ class ResearchTaskHandlers:
             "rating": run.rating,
             "status": run.status.value,
         }
+
+
+class TriageTaskHandlers:
+    def __init__(self, store: Repository, agent: "TriageAgent"):
+        self.store = store
+        self.agent = agent
+
+    def scan(self, task: AgentTask) -> dict[str, Any]:
+        from .triage.incidents import IncidentService
+
+        opened = IncidentService(self.store).scan()
+        return {"opened": [i.id for i in opened]}
+
+    def diagnose(self, task: AgentTask) -> dict[str, Any]:
+        incident_id = str(task.payload.get("incident_id") or "").strip()
+        if not incident_id:
+            raise ValueError("payload.incident_id is required")
+        incident = self.agent.diagnose(incident_id)
+        return {
+            "incident_id": incident.id,
+            "status": incident.status.value,
+            "cause_category": (incident.diagnosis or {}).get("cause_category"),
+            "evidence_gate_passed": (incident.evidence_gate or {}).get("passed"),
+            "error": incident.diagnosis_error,
+        }
+
+    def eval(self, task: AgentTask) -> dict[str, Any]:
+        from .triage.evals import run_triage_eval
+
+        record = run_triage_eval(self.agent, label=str(task.payload.get("label") or ""))
+        return {"eval_id": record.id, "status": record.status.value, **record.metrics}
 
 
 class PipelineTaskHandlers:
@@ -726,4 +776,30 @@ def build_default_worker(
         workflow, research, market_data_handlers.ingestion, research_handlers.bridge
     )
     worker.register("pipeline.run_cycle", PipelineTaskHandlers(pipeline).run_cycle)
+
+    from .triage.incidents import IncidentService
+
+    triage = TriageTaskHandlers(store, build_triage_agent(store, workflow, research))
+    worker.register("triage.scan", triage.scan)
+    worker.register("triage.diagnose", triage.diagnose)
+    worker.register("triage.eval", triage.eval)
+    worker.after_batch = lambda summary: IncidentService(store).scan()
     return worker
+
+
+def build_triage_agent(
+    store: Repository, workflow: OrderWorkflow, research: "ResearchService"
+) -> "TriageAgent":
+    """The triage agent on the research service's deep model and its budget."""
+    from .triage.agent import TriageAgent
+
+    def safety_report():
+        return asyncio.run(LiveSafetyService(store, workflow.broker).check())
+
+    return TriageAgent(
+        store,
+        lambda: research.llms.deep,
+        max_run_seconds=research.settings.max_run_seconds,
+        daily_token_budget=research.settings.daily_token_budget,
+        safety_report=safety_report,
+    )

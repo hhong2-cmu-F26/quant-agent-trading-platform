@@ -24,6 +24,9 @@ from .models import (
     ResearchDocument,
     GoldenCase,
     EvalRun,
+    Incident,
+    TriageCase,
+    DeskQuestion,
 )
 
 
@@ -177,8 +180,30 @@ class Repository(Protocol):
     def save_eval_run(self, run: EvalRun) -> EvalRun: ...
     def get_eval_run(self, eval_id: str) -> EvalRun | None: ...
     def list_eval_runs(self, limit: int = 50) -> list[EvalRun]: ...
+    def save_incident(self, incident: Incident) -> Incident: ...
+    def get_incident(self, incident_id: str) -> Incident | None: ...
+    def list_incidents(
+        self, status: str | None = None, limit: int = 100
+    ) -> list[Incident]: ...
+    def save_triage_case(self, case: TriageCase) -> TriageCase: ...
+    def get_triage_case(self, case_id: str) -> TriageCase | None: ...
+    def list_triage_cases(
+        self, status: str | None = None, limit: int = 500
+    ) -> list[TriageCase]: ...
+    def save_desk_question(self, question: DeskQuestion) -> DeskQuestion: ...
+    def get_desk_question(self, question_id: str) -> DeskQuestion | None: ...
+    def list_desk_questions(self, limit: int = 50) -> list[DeskQuestion]: ...
     def audit(self, event_type: str, **payload) -> None: ...
     def list_audit_events(self) -> list[dict]: ...
+
+
+def select_incidents(
+    incidents, status: str | None = None, limit: int = 100
+) -> list[Incident]:
+    """Incidents with ``status`` (any when None), most recently seen first."""
+    wanted = None if status is None else str(getattr(status, "value", status))
+    chosen = [i for i in incidents if wanted is None or i.status.value == wanted]
+    return sorted(chosen, key=lambda i: (i.last_seen_at, i.id), reverse=True)[:limit]
 
 
 def select_golden_cases(
@@ -244,6 +269,9 @@ class InMemoryStore:
     research_documents: dict[str, ResearchDocument] = field(default_factory=dict)
     golden_cases: dict[str, GoldenCase] = field(default_factory=dict)
     eval_runs: dict[str, EvalRun] = field(default_factory=dict)
+    incidents: dict[str, Incident] = field(default_factory=dict)
+    triage_cases: dict[str, TriageCase] = field(default_factory=dict)
+    desk_questions: dict[str, DeskQuestion] = field(default_factory=dict)
     audit_events: list[dict] = field(default_factory=list)
     _research_plan_lock: Lock = field(
         default_factory=Lock, init=False, repr=False, compare=False
@@ -601,6 +629,41 @@ class InMemoryStore:
     def list_eval_runs(self, limit: int = 50) -> list[EvalRun]:
         runs = list(self.eval_runs.values())
         return sorted(runs, key=lambda run: run.created_at, reverse=True)[:limit]
+
+    def save_incident(self, incident: Incident) -> Incident:
+        self.incidents[incident.id] = incident
+        return incident
+
+    def get_incident(self, incident_id: str) -> Incident | None:
+        return self.incidents.get(incident_id)
+
+    def list_incidents(
+        self, status: str | None = None, limit: int = 100
+    ) -> list[Incident]:
+        return select_incidents(self.incidents.values(), status, limit)
+
+    def save_triage_case(self, case: TriageCase) -> TriageCase:
+        self.triage_cases[case.id] = case
+        return case
+
+    def get_triage_case(self, case_id: str) -> TriageCase | None:
+        return self.triage_cases.get(case_id)
+
+    def list_triage_cases(
+        self, status: str | None = None, limit: int = 500
+    ) -> list[TriageCase]:
+        return select_golden_cases(self.triage_cases.values(), status, limit)
+
+    def save_desk_question(self, question: DeskQuestion) -> DeskQuestion:
+        self.desk_questions[question.id] = question
+        return question
+
+    def get_desk_question(self, question_id: str) -> DeskQuestion | None:
+        return self.desk_questions.get(question_id)
+
+    def list_desk_questions(self, limit: int = 50) -> list[DeskQuestion]:
+        questions = list(self.desk_questions.values())
+        return sorted(questions, key=lambda q: q.created_at, reverse=True)[:limit]
 
     def audit(self, event_type: str, **payload) -> None:
         self.audit_events.append(

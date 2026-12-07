@@ -248,6 +248,7 @@ AI Desk and the run report show each claim and its evidence.
 
 Research settings are governed like strategy parameters. The research
 strategy `llm_multi_agent_v1` accepts `deep_model`, `quick_model`, `analysts`,
+`analyst_selection`,
 `max_debate_rounds`, `max_risk_rounds`, `max_tool_rounds` and the bridge's
 `target_notional`, `overweight_fraction`, `underweight_fraction`,
 `limit_price_buffer_pct`, `max_entry_deviation_pct`, `default_max_loss_pct` and
@@ -276,6 +277,55 @@ Eval runs are never settled into decision memory or proposed as orders, and
 they are left out of `GET /research/runs` unless `include_evals=true`. Their
 tokens count against the daily token budget like any run, so run a large eval
 after the day's cycle. An eval counts for an approval only if every case ran.
+
+`analyst_selection` is `fixed` (the default: every approved analyst runs) or
+`dynamic`. With `dynamic`, a planner on the quick model reads a short brief of
+the symbol on the trade date (its 20-day move and volatility, the past week's
+headlines, the latest fundamentals date). It picks which approved analysts run
+and how many tool rounds they get. It can only narrow the approved setup (or a
+task's own analyst list), so the analysts' cost never grows; the planner's call
+is a small added cost. If the planner fails, the whole setup runs. Each run
+records the plan, and the AI Desk shows it. Turning `dynamic` on needs more
+than an eval: the eval must beat an eval of the active fixed settings on the
+same golden cases, with a higher mean directional alpha and no lower hit rate or
+evidence-gate pass rate.
+
+## Triage of the platform's own failures
+
+A failed worker task, a live-safety error (a position mismatch and unknown agent
+orders get their own kinds), or a broker rejection (an order rejected or failed,
+a declined broker review, a failed submit) opens an incident. The worker scans
+for these after every batch, and every safety check records its errors. Repeats
+of the same problem share an incident while it is open. Each new incident
+queues `triage.diagnose`, unless `TRADING_PLATFORM_TRIAGE_AUTO=false`.
+
+The triage agent reads the audit log, task records, proposals, broker orders,
+stored bars and documents, the safety report, and the worker log
+(`TRADING_PLATFORM_WORKER_LOG`, which the worker also writes to). It names a
+likely cause from a fixed set of categories and one next step, such as
+re-ingesting bars, signing in to Robinhood again or cancelling a stale order.
+Its claims cite numbered evidence and are checked like the Portfolio
+Manager's. It changes nothing; the operator acts. Diagnoses use the deep
+model and count against the daily token budget.
+
+The dashboard's Triage tab lists incidents with their diagnosis and evidence.
+From there you can ask about something that looks wrong (`POST /incidents`),
+diagnose an incident again, and resolve it with the confirmed cause
+(`POST /incidents/{id}/resolve`). A resolved incident that was diagnosed becomes
+a candidate triage case. Approved cases are replayed by `triage.eval` (or
+`POST /triage/evals`) on the tool results the agent saw, scoring whether it
+names the confirmed cause.
+
+## Ask the desk
+
+The dashboard's Ask tab takes questions about what the platform did, such as
+"why did we buy NVDA on the 3rd?" (`POST /desk/questions`). The desk agent reads
+stored research runs (decision, debate, analyst reports), proposals with their
+risk and broker results, broker orders, positions, scored outcomes and the audit
+log, and answers with claims that cite what it read. The claims are checked like
+the Portfolio Manager's, and the tab shows the check next to the answer. It only
+reads. Answers use the deep model and count against the daily token budget;
+questions and answers are kept (`GET /desk/questions`).
 
 ## Research from the command line
 
@@ -385,6 +435,9 @@ research.settle_decisions
 research.backtest
 research.mine_golden_cases
 research.eval
+triage.scan
+triage.diagnose
+triage.eval
 pipeline.run_cycle
 market_data.quote_snapshot
 market_data.tradability_check

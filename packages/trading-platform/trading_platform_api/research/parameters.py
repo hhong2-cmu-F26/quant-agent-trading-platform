@@ -37,7 +37,18 @@ BRIDGE_KEYS = {
 }
 # Evidence gate (research/evidence.py): the share of claims that must cite valid evidence.
 GATE_KEYS = {"evidence_min_cited_share": (0.0, 1.0)}
-ALLOWED_KEYS = {*MODEL_KEYS, "analysts", *ROUND_KEYS, *BRIDGE_KEYS, *GATE_KEYS}
+# Dynamic specialists (research/planner.py): "fixed" runs the approved analysts every
+# time; "dynamic" lets a planner narrow them per symbol and day.
+SELECTION_KEY = "analyst_selection"
+SELECTION_MODES = ("fixed", "dynamic")
+ALLOWED_KEYS = {
+    *MODEL_KEYS,
+    "analysts",
+    SELECTION_KEY,
+    *ROUND_KEYS,
+    *BRIDGE_KEYS,
+    *GATE_KEYS,
+}
 
 
 def is_research_strategy(strategy_id: str) -> bool:
@@ -69,6 +80,13 @@ def validate_research_parameters(parameters: dict[str, Any]) -> dict[str, Any]:
                 f"analysts must be a non-empty subset of {', '.join(DEFAULT_ANALYSTS)}"
             )
         cleaned["analysts"] = list(dict.fromkeys(analysts))
+    if SELECTION_KEY in parameters:
+        mode = str(parameters[SELECTION_KEY] or "").strip().lower()
+        if mode not in SELECTION_MODES:
+            raise ValueError(
+                f"{SELECTION_KEY} must be one of {', '.join(SELECTION_MODES)}"
+            )
+        cleaned[SELECTION_KEY] = mode
     for key, (low, high) in ROUND_KEYS.items():
         if key in parameters:
             value = parameters[key]

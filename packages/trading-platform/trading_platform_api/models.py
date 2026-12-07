@@ -401,6 +401,8 @@ class ResearchRun(BaseModel):
     evidence: list[dict[str, Any]] = Field(default_factory=list)
     # The evidence gate's check of the decision's claims; None for runs made before it.
     evidence_gate: dict[str, Any] | None = None
+    # The dynamic analyst planner's choice (research/planner.py); None with fixed selection.
+    analyst_plan: dict[str, Any] | None = None
 
 
 class ResearchDocument(BaseModel):
@@ -485,6 +487,8 @@ class EvalRun(BaseModel):
     """A replay of the approved golden cases with one set of research parameters."""
 
     id: str = Field(default_factory=lambda: new_id("eval"))
+    # "research" (golden research cases) or "triage" (confirmed incidents).
+    suite: str = "research"
     label: str = ""
     status: EvalRunStatus = EvalRunStatus.RUNNING
     # The parameters every case ran with, after validation.
@@ -509,3 +513,96 @@ EVAL_AGENT_PREFIX = "eval:"
 
 def is_eval_run(run: ResearchRun) -> bool:
     return bool(run.agent_id) and run.agent_id.startswith(EVAL_AGENT_PREFIX)
+
+
+class IncidentStatus(str, Enum):
+    OPEN = "open"
+    DIAGNOSED = "diagnosed"
+    RESOLVED = "resolved"
+
+
+# What the triage agent may name as an incident's cause, and what an operator confirms.
+CAUSE_CATEGORIES = (
+    "stale_or_missing_data",
+    "broker_auth",
+    "broker_rejection",
+    "stale_order",
+    "reconciliation_drift",
+    "configuration",
+    "llm_budget_or_provider",
+    "external_outage",
+    "code_bug",
+    "unknown",
+)
+
+
+class Incident(BaseModel):
+    """Something that went wrong on the platform, and the triage agent's diagnosis of it.
+
+    Opened by a failed task, a live-safety error, a broker rejection or on demand.
+    The agent only reads and suggests; the operator acts and confirms the cause.
+    """
+
+    id: str = Field(default_factory=lambda: new_id("incident"))
+    # task_failed / safety_error / reconciliation_mismatch / broker_rejection /
+    # unknown_agent_order / on_demand
+    kind: str
+    # Repeats of the same problem while it is open share an incident.
+    fingerprint: str
+    title: str
+    details: dict[str, Any] = Field(default_factory=dict)
+    # Records behind it, such as "task:<id>" or "broker_order:<id>".
+    sources: list[str] = Field(default_factory=list)
+    occurrences: int = 1
+    status: IncidentStatus = IncidentStatus.OPEN
+    # likely_cause, cause_category, next_step, next_step_action, confidence, claims.
+    diagnosis: dict[str, Any] | None = None
+    diagnosis_error: str | None = None
+    evidence: list[dict[str, Any]] = Field(default_factory=list)
+    evidence_gate: dict[str, Any] | None = None
+    usage: dict[str, Any] = Field(default_factory=dict)
+    diagnosed_at: datetime | None = None
+    confirmed_cause: str | None = None
+    confirmed_category: str | None = None
+    resolved_by: str | None = None
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+    last_seen_at: datetime = Field(default_factory=utc_now)
+
+
+class TriageCase(BaseModel):
+    """A resolved incident with a confirmed cause, frozen as a test case for the triage agent.
+
+    ``evidence`` holds the tool results the agent saw, so a replay serves the same
+    data without reading the live platform.
+    """
+
+    id: str = Field(default_factory=lambda: new_id("triage_case"))
+    incident_id: str
+    kind: str
+    title: str
+    details: dict[str, Any] = Field(default_factory=dict)
+    evidence: list[dict[str, Any]] = Field(default_factory=list)
+    confirmed_category: str
+    confirmed_cause: str = ""
+    original_category: str | None = None
+    status: GoldenCaseStatus = GoldenCaseStatus.CANDIDATE
+    reviewed_by: str | None = None
+    review_note: str = ""
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+
+class DeskQuestion(BaseModel):
+    """A question asked of the desk and its answer, with the evidence the answer cites."""
+
+    id: str = Field(default_factory=lambda: new_id("desk"))
+    question: str
+    asked_by: str | None = None
+    # answer, confidence, claims (readonly_agent.py); None when it failed.
+    answer: dict[str, Any] | None = None
+    error: str | None = None
+    evidence: list[dict[str, Any]] = Field(default_factory=list)
+    evidence_gate: dict[str, Any] | None = None
+    usage: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime = Field(default_factory=utc_now)

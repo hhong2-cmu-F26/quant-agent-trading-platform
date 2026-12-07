@@ -14,7 +14,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 
 def to_utc(dt: datetime) -> datetime:
@@ -45,8 +45,13 @@ def market_today() -> str:
 
 
 def get_current_date() -> str:
-    """Today's date, YYYY-MM-DD."""
-    return date.today().strftime("%Y-%m-%d")
+    """Today's date on the market's clock, YYYY-MM-DD.
+
+    Trade dates are market dates (``market_today``), so "is this run in the past"
+    must use the same clock: on a UTC host the local date turns over at 7 or 8 PM
+    New York time, which made today's runs look historical every evening.
+    """
+    return market_today()
 
 
 def is_historical(run_date) -> bool:
@@ -98,7 +103,9 @@ def as_of(requested: str | None, trade_date: str) -> str | None:
     if not trade_date:
         return requested
     parsed = _parse(requested)
-    return requested if parsed is not None and parsed <= _parse(trade_date) else trade_date
+    return (
+        requested if parsed is not None and parsed <= _parse(trade_date) else trade_date
+    )
 
 
 def as_of_window(start_date: str, end_date: str, trade_date: str) -> tuple[str, str]:
@@ -110,7 +117,9 @@ def as_of_window(start_date: str, end_date: str, trade_date: str) -> tuple[str, 
     start, old_end = _parse(start_date), _parse(end_date)
     if end == end_date or start is None or start <= _parse(end):
         return start_date, end
-    span = (old_end - start) if old_end is not None and old_end >= start else timedelta(0)
+    span = (
+        (old_end - start) if old_end is not None and old_end >= start else timedelta(0)
+    )
     return f"{_parse(end) - span:%Y-%m-%d}", end
 
 
@@ -159,7 +168,9 @@ def withhold_undisclosed_trades(as_of_date: str | None, label: str) -> str | Non
     )
 
 
-def withhold_undated_statements(as_of_date: str | None, label: str, title: str) -> str | None:
+def withhold_undated_statements(
+    as_of_date: str | None, label: str, title: str
+) -> str | None:
     """Notice to serve instead of a statement with no filing date, or None to serve it.
 
     A vendor that dates a statement by the period it covers (Yahoo, Alpha

@@ -19,6 +19,18 @@ from ..store import Repository
 
 
 REFLECTION_USAGE_EVENT = "research_reflection_usage"
+# Token use of the triage agent (triage/agent.py), counted in the same daily budget.
+TRIAGE_USAGE_EVENT = "triage_usage"
+# Token use of the desk's answers (desk.py).
+DESK_USAGE_EVENT = "desk_usage"
+# Token use of an analyst plan whose run stopped before it was saved (research/planner.py).
+PLANNER_USAGE_EVENT = "research_planner_usage"
+USAGE_EVENTS = {
+    REFLECTION_USAGE_EVENT,
+    TRIAGE_USAGE_EVENT,
+    DESK_USAGE_EVENT,
+    PLANNER_USAGE_EVENT,
+}
 
 
 class BudgetExceeded(RuntimeError):
@@ -30,14 +42,17 @@ def _digest(text: str) -> str:
 
 
 def tokens_spent_today(store: Repository, today: str | None = None) -> int:
-    """Tokens recorded on research runs and standalone settlements for a UTC date."""
+    """Tokens recorded on research runs, standalone settlements and triage for a UTC date."""
     today = today or datetime.now(UTC).strftime("%Y-%m-%d")
     total = 0
     for run in store.list_research_runs(limit=10_000):
         if run.created_at.strftime("%Y-%m-%d") == today:
             total += int((run.usage or {}).get("total_tokens", 0))
     for event in store.list_audit_events():
-        if event["event_type"] == REFLECTION_USAGE_EVENT and event["payload"]["budget_date"] == today:
+        if (
+            event["event_type"] in USAGE_EVENTS
+            and event["payload"].get("budget_date") == today
+        ):
             total += event["payload"]["total_tokens"]
     return total
 
@@ -45,8 +60,13 @@ def tokens_spent_today(store: Repository, today: str | None = None) -> int:
 class RunGuard(BaseCallbackHandler):
     raise_error = True  # LangChain swallows callback errors unless this is set
 
-    def __init__(self, max_run_seconds: float | None = None, daily_token_budget: int | None = None,
-                 spent_before: int = 0, clock=time.monotonic):
+    def __init__(
+        self,
+        max_run_seconds: float | None = None,
+        daily_token_budget: int | None = None,
+        spent_before: int = 0,
+        clock=time.monotonic,
+    ):
         self.max_run_seconds = max_run_seconds
         self.daily_token_budget = daily_token_budget
         self.spent_before = spent_before
@@ -64,19 +84,33 @@ class RunGuard(BaseCallbackHandler):
     def check(self) -> None:
         elapsed = self._clock() - self.started
         if self.max_run_seconds is not None and elapsed > self.max_run_seconds:
-            raise BudgetExceeded(f"research run exceeded its {self.max_run_seconds:g}s time limit")
-        if self.daily_token_budget is not None and self.spent_before + self.total_tokens >= self.daily_token_budget:
-            raise BudgetExceeded(f"daily LLM token budget of {self.daily_token_budget} is spent")
+            raise BudgetExceeded(
+                f"research run exceeded its {self.max_run_seconds:g}s time limit"
+            )
+        if (
+            self.daily_token_budget is not None
+            and self.spent_before + self.total_tokens >= self.daily_token_budget
+        ):
+            raise BudgetExceeded(
+                f"daily LLM token budget of {self.daily_token_budget} is spent"
+            )
 
     def usage(self) -> dict[str, Any]:
-        return {"input_tokens": self.input_tokens, "output_tokens": self.output_tokens,
-                "total_tokens": self.total_tokens, "call_count": len(self.calls), "calls": self.calls}
+        return {
+            "input_tokens": self.input_tokens,
+            "output_tokens": self.output_tokens,
+            "total_tokens": self.total_tokens,
+            "call_count": len(self.calls),
+            "calls": self.calls,
+        }
 
     # -- callbacks ----------------------------------------------------------------
 
     def on_chat_model_start(self, serialized, messages, *, run_id, **kwargs):
         self.check()
-        self._prompts[run_id] = "\n".join(str(getattr(m, "content", m)) for batch in messages for m in batch)
+        self._prompts[run_id] = "\n".join(
+            str(getattr(m, "content", m)) for batch in messages for m in batch
+        )
 
     def on_llm_start(self, serialized, prompts, *, run_id, **kwargs):
         self.check()
@@ -88,19 +122,26 @@ class RunGuard(BaseCallbackHandler):
             for generation in batch:
                 message = getattr(generation, "message", None)
                 usage = getattr(message, "usage_metadata", None) or {}
-                text = getattr(message, "content", None) or getattr(generation, "text", "")
+                text = getattr(message, "content", None) or getattr(
+                    generation, "text", ""
+                )
                 tool_calls = getattr(message, "tool_calls", None) or []
                 if tool_calls:
                     text = f"{text}\n{tool_calls}"
                 self.input_tokens += int(usage.get("input_tokens", 0))
                 self.output_tokens += int(usage.get("output_tokens", 0))
-                self.calls.append({
-                    "model": (getattr(message, "response_metadata", None) or {}).get("model_name")
-                    or (response.llm_output or {}).get("model_name"),
-                    "input_tokens": int(usage.get("input_tokens", 0)),
-                    "output_tokens": int(usage.get("output_tokens", 0)),
-                    "prompt_sha256": _digest(prompt), "response_sha256": _digest(str(text)),
-                })
+                self.calls.append(
+                    {
+                        "model": (
+                            getattr(message, "response_metadata", None) or {}
+                        ).get("model_name")
+                        or (response.llm_output or {}).get("model_name"),
+                        "input_tokens": int(usage.get("input_tokens", 0)),
+                        "output_tokens": int(usage.get("output_tokens", 0)),
+                        "prompt_sha256": _digest(prompt),
+                        "response_sha256": _digest(str(text)),
+                    }
+                )
 
     def on_llm_error(self, error, *, run_id, **kwargs):
         self._prompts.pop(run_id, None)
