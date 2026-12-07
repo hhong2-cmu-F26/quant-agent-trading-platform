@@ -1,13 +1,15 @@
 # Status: what's built and what's missing
 
-As of `main` at `4bdd118` (2026-12-06), after PRs #1–#14. The plan this tracks is
+As of `main` at `3a6df66` (2026-12-06), after PRs #1–#23, plus the review fixes
+in PR #25 (open). The plan this tracks is
 [tradingagents-improvement-plan.md](tradingagents-improvement-plan.md); the older
 build plans are [execution-plan.md](execution-plan.md) and
 [step-by-step-implementation-plan.md](step-by-step-implementation-plan.md).
 
-CI runs on every PR. On PR #14 all six jobs passed: format, lint, pylint,
-595 offline API tests (one Bedrock test is skipped without `langchain_aws`),
-the dashboard type-check and build, and the compose check.
+CI runs on every PR: format, lint, pylint, the offline API tests, the
+dashboard type-check and build, and the compose check. On the PR #25 branch
+686 tests pass locally (one test is skipped on Windows, and one Bedrock test is
+skipped without `langchain_aws`).
 
 ## Built
 
@@ -33,7 +35,8 @@ the dashboard type-check and build, and the compose check.
 | K.2 Golden evals | Cases mined from settled decisions and realized broker trades, with the stored data the agents saw copied in; operator approval; `research.eval` replays the set from that data only; research setting changes need an eval to be approved; Evals tab with case-by-case comparison | #18 |
 | K.3 Triage agent | Failed tasks, safety errors, reconciliation mismatches, broker rejections and unknown agent orders open incidents that a read-only agent diagnoses with cited, checked evidence; the operator confirms the cause; confirmed incidents become replayable triage cases; Triage tab | #19 |
 | K.4 Ask the desk | A read-only chat that answers questions about what the platform did from stored research runs, proposals, broker orders, outcomes and the audit log; its claims cite evidence and are checked like the Portfolio Manager's; Ask tab | #20 |
-| K.4 Dynamic specialists | `analyst_selection: dynamic` lets a quick-model planner narrow the approved analysts and tool rounds per symbol and day; recorded on each run and shown on the AI Desk; approval needs its golden-set eval to beat the fixed graph's | `phase/k4-dynamic-specialists` |
+| K.4 Dynamic specialists | `analyst_selection: dynamic` lets a quick-model planner narrow the approved analysts and tool rounds per symbol and day; recorded on each run and shown on the AI Desk; approval needs its golden-set eval to beat the fixed graph's | #21 (reached `main` through #23) |
+| Review of PRs #1–#21 | Paper book locked across processes, no fills on a bar already known when the order was placed, no sells past the shares held; blocked exits retried and shares left after a partial sell protected again; backtest lessons kept inside their backtest and backtest runs never proposed; token budget counted by market date; scheduler errors and bad closed dates no longer stop the worker, and a pre-open cycle is skipped after the close; dynamic selection must match the fixed graph's directional calls on fully scored evals; runs sharing a checkpoint thread take turns; MCP credentials written owner-only | #25 (open) |
 
 ## Missing
 
@@ -87,7 +90,11 @@ the dashboard type-check and build, and the compose check.
   diagnosis recorded; a call it didn't make returns "unavailable".
 - **Evals share the daily token budget.** A replay is a real model run, so its
   tokens count against `TRADING_PLATFORM_LLM_DAILY_TOKEN_BUDGET`. A large eval
-  run early in the day can leave too little for the scheduled cycle.
+  run early in the day can leave too little for the scheduled cycle. The budget
+  day is the New York market date (from PR #25).
+- **Concurrent runs can overshoot the budget together.** Each run reads the
+  day's spend once when it starts, so two runs started near the limit can both
+  go ahead. `tokens_spent_today` also scans at most the newest 10,000 runs.
 
 - **Duplicate key in the Live Safety table.** Two issues with the same code and
   message share a React key, so the dashboard shows a "1 Issue" warning in
@@ -104,8 +111,17 @@ the dashboard type-check and build, and the compose check.
 
 ### Planned next
 
-- **Phase K.4**: a read-only chat on the dashboard, dynamic specialists and an
-  entity graph. K.1 to K.3 are built.
+- **Phase K.4 entity graph**: the last K.4 item. The desk and dynamic
+  specialists are built.
+- **Findings left from the review of PRs #1–#21** (listed in PR #25):
+  - Dotted US share-class tickers can match a foreign benchmark suffix.
+  - Evidence doesn't record the arguments of a tool called positionally.
+  - The eval's per-rating `mean_alpha` is the raw outcome return, not alpha.
+  - CI tests on Python 3.13 only, though the code targets 3.11.
+  - The desk and triage tools don't tell the model when a scan limit cut off
+    the records they searched.
+  - Text from outside the platform (vendor and broker errors) reaches the triage
+    model unlabelled.
 
 ### Left out on purpose
 
