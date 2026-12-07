@@ -11,6 +11,8 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
+from .credit import CreditConfig
+from .credit_prompts import credit_records, records_shown
 from .leans import missing_leans, run_leans
 from ..data.date_window import market_today
 from ..data.ingestion import BarIngestionService
@@ -165,6 +167,7 @@ class ResearchService:
         instrument_context: str | None = None,
         tools: dict[str, tuple] | None = None,
         data_store: Repository | None = None,
+        credit_agent_id: str | None = None,
     ) -> ResearchRun:
         """Run the graph for ``symbol`` on ``trade_date`` and save the run.
 
@@ -173,6 +176,8 @@ class ResearchService:
         ``tools`` that read only the case's stored data. Such a run is never
         checkpointed. ``data_store`` is where the analyst planner reads bars and
         documents (the case's frozen data in a replay); it defaults to the store.
+        ``credit_agent_id`` names whose credit records the prompts show when it isn't
+        ``agent_id``: a replay shows the original agent's records.
         """
         symbol = normalize_symbol(symbol)
         today = market_today()
@@ -277,12 +282,15 @@ class ResearchService:
                 run.past_context = self.memory.past_context(
                     symbol, as_of=trade_date, agent_id=agent_id
                 )
+            if records_shown(params):
+                run.credit_records = self._credit_records(run, params, credit_agent_id)
             state = initial_state(
                 symbol,
                 trade_date,
                 instrument_context=run.instrument_context,
                 portfolio_context=portfolio_context,
                 past_context=run.past_context,
+                credit_records=run.credit_records,
             )
             invoke_config: dict[str, Any] = {
                 "recursion_limit": config.recursion_limit,
@@ -400,6 +408,7 @@ class ResearchService:
             run.instrument_context,
             run.portfolio_context,
             run.past_context,
+            sorted(run.credit_records.items()),
         )
         thread = checkpoint_thread_id(run.symbol, run.trade_date, signature)
         # Two runs with the same inputs (the worker and the dashboard, say) share a thread:
@@ -448,6 +457,26 @@ class ResearchService:
             evidence.add(item.tool, item.args, item.text)
         ledger.clear_file()
         return final, evidence
+
+    def _credit_records(
+        self, run: ResearchRun, params: dict[str, Any], agent_id: str | None
+    ) -> dict[str, str]:
+        """The record blocks for the run's prompts; none if they can't be built.
+
+        A failure here mustn't stop the research: the run goes ahead without them,
+        and the audit log says why.
+        """
+        try:
+            return credit_records(
+                self.store, run, CreditConfig.from_params(params), agent_id=agent_id
+            )
+        except Exception as exc:  # noqa: BLE001 - the records are advisory
+            self.store.audit(
+                "credit_records_failed",
+                research_run_id=run.id,
+                error=f"{type(exc).__name__}: {exc}",
+            )
+            return {}
 
     @staticmethod
     def _fill(run: ResearchRun, final: dict[str, Any]) -> None:

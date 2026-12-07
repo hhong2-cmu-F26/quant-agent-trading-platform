@@ -21,7 +21,11 @@ from datetime import datetime, timedelta
 
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 
-from ..context import get_instrument_context_from_state, get_language_instruction
+from ..context import (
+    get_credit_record_from_state,
+    get_instrument_context_from_state,
+    get_language_instruction,
+)
 from ..schemas import SentimentReport, render_sentiment_report
 from ..structured import (
     CITE_EVIDENCE,
@@ -89,6 +93,7 @@ def create_sentiment_analyst(llm, feeds):
             ]
         )
 
+        system_message += get_credit_record_from_state(state, "sentiment_analyst")
         prompt = prompt.partial(system_message=system_message)
         prompt = prompt.partial(current_date=end_date)
         prompt = prompt.partial(instrument_context=instrument_context)

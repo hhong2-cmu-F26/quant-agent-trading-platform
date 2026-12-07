@@ -405,6 +405,8 @@ class ResearchRun(BaseModel):
     analyst_plan: dict[str, Any] | None = None
     # Each analyst's lean (research/leans.py), keyed by report: direction, confidence, rating.
     analyst_leans: dict[str, dict[str, str]] = Field(default_factory=dict)
+    # The credit record block each scored role saw (research/credit_prompts.py), by role.
+    credit_records: dict[str, str] = Field(default_factory=dict)
     # TRADING_PLATFORM_BROKER_GATEWAY when the run was made (paper or live credit).
     broker_mode: str | None = None
 

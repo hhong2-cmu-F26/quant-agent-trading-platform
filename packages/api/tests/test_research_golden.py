@@ -121,6 +121,7 @@ def test_miner_freezes_inputs_and_skips_noise_and_known_runs(store_kind, tmp_pat
     result = mine_golden_cases(store)
     assert result["added"] == 3
     assert result["by_selection"] == {
+        "costly_loss": 0,
         "clear_win": 1,
         "clear_loss": 1,
         "disagreement": 1,

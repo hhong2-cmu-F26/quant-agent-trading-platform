@@ -35,6 +35,7 @@ from .budget import BudgetExceeded
 from .evaluation import DIRECTION
 from .golden import outcome_return, outcome_sign
 from .market_tools import MarketDataToolkit
+from .credit_prompts import records_shown
 from .planner import is_dynamic
 from .parameters import active_research_parameters, validate_research_parameters
 from .research_tools import (
@@ -166,6 +167,7 @@ def run_golden_eval(
             rows.append(_row(case, error=f"not run: {stopped}"))
             continue
         data = case_store(case)
+        original = store.get_research_run(case.research_run_id)
         try:
             run = replayer.analyze(
                 case.symbol,
@@ -178,6 +180,9 @@ def run_golden_eval(
                 instrument_context=case.instrument_context,
                 tools=replay_tools(case, data),
                 data_store=data,
+                # Credit records (credit_mode prompt) are the original agent's as of
+                # the case date; "-" is the key part of a run with no agent.
+                credit_agent_id=(original.agent_id if original else None) or "-",
             )
         except BudgetExceeded as exc:
             stopped = str(exc)
@@ -361,7 +366,40 @@ def require_eval(store: Repository, change: StrategyParameterChange) -> EvalRun:
             raise ValueError(
                 f"dynamic analyst selection didn't beat the fixed graph: {reason}"
             )
+    if records_shown(change.proposed_parameters) and not records_shown(active):
+        base = active_eval(store)
+        if base is None:
+            raise ValueError(
+                "showing agents their credit records needs an eval of the active "
+                "parameters (without records) to compare with; run research.eval "
+                "without a change_id"
+            )
+        fine, reason = no_worse_with_records(base, record)
+        if not fine:
+            raise ValueError(f"the eval with credit records is worse: {reason}")
     return record
+
+
+def comparison_evidence(
+    store: Repository, change: StrategyParameterChange, record: EvalRun
+) -> dict[str, Any]:
+    """What an approval stores beside its eval: the base eval it was measured against.
+
+    Set when the change turns on dynamic selection or credit records, which are
+    judged against an eval of the active parameters; empty otherwise.
+    """
+    active, _ = active_research_parameters(store)
+    compared = (is_dynamic(change.proposed_parameters) and not is_dynamic(active)) or (
+        records_shown(change.proposed_parameters) and not records_shown(active)
+    )
+    base = active_eval(store) if compared else None
+    if base is None:
+        return {}
+    comparison = compare_evals(base, record)
+    return {
+        "base_eval_id": base.id,
+        "comparison": {k: v for k, v in comparison.items() if k != "rows"},
+    }
 
 
 def beats_fixed(base: EvalRun, candidate: EvalRun) -> tuple[bool, str]:
@@ -371,13 +409,38 @@ def beats_fixed(base: EvalRun, candidate: EvalRun) -> tuple[bool, str]:
     pass rate and a number of directional calls no lower than the fixed graph's. Both
     evals must have scored every case, so the means cover the same cases.
     """
+    return _against(base, candidate, ("fixed", "dynamic"), "the fixed graph", True)
+
+
+def no_worse_with_records(base: EvalRun, candidate: EvalRun) -> tuple[bool, str]:
+    """Whether ``candidate`` (with credit records in the prompts) does at least as well as ``base``.
+
+    The same measures as ``beats_fixed``, but an equal mean directional alpha passes:
+    the records must not make the decisions worse (docs/agent-credit.md, M.3).
+    """
+    return _against(
+        base,
+        candidate,
+        ("without records", "with records"),
+        "the run without records",
+        False,
+    )
+
+
+def _against(
+    base: EvalRun,
+    candidate: EvalRun,
+    names: tuple[str, str],
+    base_label: str,
+    strictly: bool,
+) -> tuple[bool, str]:
     if set(base.case_ids) != set(candidate.case_ids):
         return False, (
             f"evals {base.id} and {candidate.id} ran on different golden sets; "
             "rerun both on the current set"
         )
     a, b = base.metrics, candidate.metrics
-    for record, name in ((base, "fixed"), (candidate, "dynamic")):
+    for record, name in ((base, names[0]), (candidate, names[1])):
         failed = int(record.metrics.get("failed_count") or 0)
         if failed:
             return False, (
@@ -387,22 +450,26 @@ def beats_fixed(base: EvalRun, candidate: EvalRun) -> tuple[bool, str]:
     # Holding on the hard cases would raise the mean over fewer calls.
     if int(b.get("directional_count") or 0) < int(a.get("directional_count") or 0):
         return False, (
-            f"the dynamic eval made {b.get('directional_count') or 0} directional calls, "
-            f"fewer than the fixed graph's {a.get('directional_count') or 0}"
+            f"the {names[1]} eval made {b.get('directional_count') or 0} directional "
+            f"calls, fewer than {base_label}'s {a.get('directional_count') or 0}"
         )
     if b.get("mean_directional_alpha") is None:
-        return False, "the dynamic eval has no directional alpha to compare"
+        return False, f"the {names[1]} eval has no directional alpha to compare"
     if a.get("mean_directional_alpha") is None:
-        return False, "the fixed eval has no directional alpha to compare"
-    if not b["mean_directional_alpha"] > a["mean_directional_alpha"]:
+        return False, f"the {names[0]} eval has no directional alpha to compare"
+    better = b["mean_directional_alpha"] > a["mean_directional_alpha"]
+    if not better and (
+        strictly or b["mean_directional_alpha"] < a["mean_directional_alpha"]
+    ):
         return False, (
-            f"mean directional alpha {b['mean_directional_alpha']:.4f} is not above "
-            f"the fixed graph's {a['mean_directional_alpha']:.4f}"
+            f"mean directional alpha {b['mean_directional_alpha']:.4f} is "
+            f"{'not above' if strictly else 'below'} {base_label}'s "
+            f"{a['mean_directional_alpha']:.4f}"
         )
     for key, name in (("hit_rate", "hit rate"), ("gate_pass_rate", "gate pass rate")):
         if a.get(key) is not None and (b.get(key) is None or b[key] < a[key]):
-            return False, f"{name} {b.get(key)} is below the fixed graph's {a[key]}"
-    return True, "beats the fixed graph"
+            return False, f"{name} {b.get(key)} is below {base_label}'s {a[key]}"
+    return True, f"{'beats' if strictly else 'is no worse than'} {base_label}"
 
 
 def active_eval(store: Repository) -> EvalRun | None:

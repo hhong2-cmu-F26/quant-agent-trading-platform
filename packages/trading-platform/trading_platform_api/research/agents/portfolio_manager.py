@@ -11,6 +11,7 @@ free-text generation and the rating is read from that text.
 from __future__ import annotations
 
 from ..context import (
+    get_credit_record_from_state,
     get_instrument_context_from_state,
     get_language_instruction,
     get_portfolio_context_from_state,
@@ -39,6 +40,8 @@ def create_portfolio_manager(llm, evidence=None):
             if past_context
             else ""
         )
+
+        credit_record = get_credit_record_from_state(state, "portfolio_manager")
 
         evidence_index = evidence.index() if evidence is not None else ""
         evidence_block = (
@@ -71,7 +74,8 @@ in a claim must appear in the evidence it cites; code checks this and holds the 
 **Context:**
 - Research Manager's investment plan: **{research_plan}**
 - Trader's transaction proposal: **{trader_plan}**
-{lessons_line}
+{lessons_line}{credit_record}
+
 **Risk Analysts Debate History:**
 {history}
 {evidence_block}

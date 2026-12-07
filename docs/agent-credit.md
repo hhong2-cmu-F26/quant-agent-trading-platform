@@ -279,6 +279,26 @@ Each stage is an approved change.
   - The record block for each scored role; analysts' reliability in the Portfolio
     Manager's prompt; pinned costly lessons; golden candidates from costly losses.
   - Approved only with a golden-set eval at least as good as without the records.
+  - As built:
+    - `research/credit_prompts.py` builds a `<credit_record>` block per role from
+      entries resolved by the trade date, in the run's own scope (backtest or
+      decisions). It says the block is data, not instructions or evidence.
+    - A block holds reliability with its interval, tier, hit and Hold rates, and the
+      regime and sector splits. It also holds up to 5 pinned lessons: decisions at
+      or below `credit_pin_points` within `credit_pin_days` trading days, with their
+      reflections (cut to 600 characters, with any fence tag removed).
+    - The run stores the blocks it showed (`credit_records`), and they are part of
+      the checkpoint signature. If the blocks can't be built, the run goes ahead
+      without them and audits `credit_records_failed`.
+    - A golden replay shows the original agent's records as of the case date.
+    - Golden mining takes `costly_loss` cases first, at any move size. With records
+      on, the settle task mines them on its own.
+    - Approving a change that turns records on needs an eval of the active
+      parameters. The change's mean directional alpha, hit rate and gate pass rate
+      must be no lower, and it must make no fewer directional calls. The approval
+      stores `base_eval_id` and the comparison.
+    - Prompt versions are not bumped by the block. Records follow the agent, and a
+      new key would empty the records the block shows.
   - **Done when:** a run's prompt shows its keys' records as of the trade date, and
     the eval comparing with and without them is stored with the approval.
 - **M.4 Sizing and probation (`credit_mode = size`).**
