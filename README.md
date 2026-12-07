@@ -4,7 +4,6 @@ LLM-assisted quant trading platform with a deterministic trading core and a Robi
 
 The platform coordinates trading agents through:
 
-- agent skill definitions
 - registration and identity
 - heartbeat/task polling
 - immutable signal/order records
@@ -47,7 +46,7 @@ each with its own README:
 - [Worker](packages/worker/README.md) runs durable tasks and the scheduler.
 - [Dashboard](packages/web/README.md) is the Next.js operator interface.
 - [Trading platform package](packages/trading-platform/README.md) contains the shared Python implementation.
-- [Design and operations docs](docs/) and [agent instructions](agent_skills/) cover the platform as a whole.
+- [Design and operations docs](docs/) cover the platform as a whole.
 
 The plan is [docs/implementation-plan.md](docs/implementation-plan.md), and
 [docs/status.md](docs/status.md) tracks what is done and what is not.
