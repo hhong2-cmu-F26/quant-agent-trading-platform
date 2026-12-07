@@ -34,6 +34,7 @@ from .budget import BudgetExceeded
 from .evaluation import DIRECTION
 from .golden import outcome_return, outcome_sign
 from .market_tools import MarketDataToolkit
+from .planner import is_dynamic
 from .parameters import active_research_parameters, validate_research_parameters
 from .research_tools import (
     DataSources,
@@ -73,9 +74,9 @@ def case_store(case: GoldenCase) -> InMemoryStore:
     return store
 
 
-def replay_tools(case: GoldenCase) -> dict[str, Any]:
+def replay_tools(case: GoldenCase, data: InMemoryStore | None = None) -> dict[str, Any]:
     """Analyst tools that serve only the case's frozen data."""
-    data = case_store(case)
+    data = data or case_store(case)
     vendor = _StoredOnlyVendor()
     sources = DataSources(yahoo=vendor)
     return {
@@ -163,6 +164,7 @@ def run_golden_eval(
         if stopped:
             rows.append(_row(case, error=f"not run: {stopped}"))
             continue
+        data = case_store(case)
         try:
             run = replayer.analyze(
                 case.symbol,
@@ -173,7 +175,8 @@ def run_golden_eval(
                 parameters=params,
                 parameter_snapshot_id=snapshot_id,
                 instrument_context=case.instrument_context,
-                tools=replay_tools(case),
+                tools=replay_tools(case, data),
+                data_store=data,
             )
         except BudgetExceeded as exc:
             stopped = str(exc)
@@ -343,7 +346,47 @@ def require_eval(store: Repository, change: StrategyParameterChange) -> EvalRun:
         raise ValueError(
             f"eval {record.id} ran with different parameters than this change"
         )
+    active, _ = active_research_parameters(store)
+    if is_dynamic(change.proposed_parameters) and not is_dynamic(active):
+        base = active_eval(store)
+        if base is None:
+            raise ValueError(
+                "turning on dynamic analyst selection needs an eval of the active "
+                "(fixed) parameters to compare with; run research.eval without a change_id"
+            )
+        beats, reason = beats_fixed(base, record)
+        if not beats:
+            raise ValueError(
+                f"dynamic analyst selection didn't beat the fixed graph: {reason}"
+            )
     return record
+
+
+def beats_fixed(base: EvalRun, candidate: EvalRun) -> tuple[bool, str]:
+    """Whether ``candidate`` (dynamic selection) beats ``base`` (the fixed graph) on the same cases.
+
+    It must reach a higher mean directional alpha, with a hit rate and an
+    evidence-gate pass rate no lower than the fixed graph's.
+    """
+    if set(base.case_ids) != set(candidate.case_ids):
+        return False, (
+            f"evals {base.id} and {candidate.id} ran on different golden sets; "
+            "rerun both on the current set"
+        )
+    a, b = base.metrics, candidate.metrics
+    if b.get("mean_directional_alpha") is None:
+        return False, "the dynamic eval has no directional alpha to compare"
+    if a.get("mean_directional_alpha") is not None and not (
+        b["mean_directional_alpha"] > a["mean_directional_alpha"]
+    ):
+        return False, (
+            f"mean directional alpha {b['mean_directional_alpha']:.4f} is not above "
+            f"the fixed graph's {a['mean_directional_alpha']:.4f}"
+        )
+    for key, name in (("hit_rate", "hit rate"), ("gate_pass_rate", "gate pass rate")):
+        if a.get(key) is not None and (b.get(key) is None or b[key] < a[key]):
+            return False, f"{name} {b.get(key)} is below the fixed graph's {a[key]}"
+    return True, "beats the fixed graph"
 
 
 def active_eval(store: Repository) -> EvalRun | None:

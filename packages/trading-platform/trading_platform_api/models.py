@@ -401,6 +401,8 @@ class ResearchRun(BaseModel):
     evidence: list[dict[str, Any]] = Field(default_factory=list)
     # The evidence gate's check of the decision's claims; None for runs made before it.
     evidence_gate: dict[str, Any] | None = None
+    # The dynamic analyst planner's choice (research/planner.py); None with fixed selection.
+    analyst_plan: dict[str, Any] | None = None
 
 
 class ResearchDocument(BaseModel):

@@ -248,6 +248,7 @@ AI Desk and the run report show each claim and its evidence.
 
 Research settings are governed like strategy parameters. The research
 strategy `llm_multi_agent_v1` accepts `deep_model`, `quick_model`, `analysts`,
+`analyst_selection`,
 `max_debate_rounds`, `max_risk_rounds`, `max_tool_rounds` and the bridge's
 `target_notional`, `overweight_fraction`, `underweight_fraction`,
 `limit_price_buffer_pct`, `max_entry_deviation_pct`, `default_max_loss_pct` and
@@ -276,6 +277,18 @@ Eval runs are never settled into decision memory or proposed as orders, and
 they are left out of `GET /research/runs` unless `include_evals=true`. Their
 tokens count against the daily token budget like any run, so run a large eval
 after the day's cycle. An eval counts for an approval only if every case ran.
+
+`analyst_selection` is `fixed` (the default: every approved analyst runs) or
+`dynamic`. With `dynamic`, a planner on the quick model reads a short brief of
+the symbol on the trade date (its 20-day move and volatility, the past week's
+headlines, the latest fundamentals date). It picks which approved analysts run
+and how many tool rounds they get. It can only narrow the approved setup, so a
+run never costs more than the fixed graph. If the planner fails, the approved
+setup runs. A task that names its analysts is never re-planned. Each run
+records the plan, and the AI Desk shows it. Turning `dynamic` on needs more
+than an eval: the eval must beat an eval of the active fixed settings on the
+same golden cases, with a higher mean directional alpha and no lower hit rate or
+evidence-gate pass rate.
 
 ## Triage of the platform's own failures
 

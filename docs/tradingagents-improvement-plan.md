@@ -391,7 +391,7 @@ read-only; nothing here places or changes an order.
 - **Ask the desk.** (Built: `desk.py`.) A read-only chat on the dashboard that answers questions
   such as "why did we buy NVDA on the 3rd?" from stored runs, proposals and the
   audit log, citing evidence the same way.
-- **Dynamic specialists.** A primary agent chooses which analysts and tools each
+- **Dynamic specialists.** (Built: `research/planner.py`.) A primary agent chooses which analysts and tools each
   symbol gets (for example a deeper fundamentals pass in earnings week), within
   the approved analyst set and the token budget. Adopt it only if it beats the
   fixed graph on the K.2 set.
