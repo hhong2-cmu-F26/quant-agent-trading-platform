@@ -1,7 +1,12 @@
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 
+from ..leans import LEAN_INSTRUCTION
 from .turn import take_turn
-from ..context import get_instrument_context_from_state, get_language_instruction
+from ..context import (
+    get_credit_record_from_state,
+    get_instrument_context_from_state,
+    get_language_instruction,
+)
 
 
 # Tools only some runs have (Robinhood needs a sign-in); the prompt names only those present.
@@ -26,6 +31,8 @@ def create_fundamentals_analyst(llm, tools):
             + " Make sure to append a Markdown table at the end of the report to organize key points in the report, organized and easy to read."
             + " Use the available tools: `get_fundamentals` for comprehensive company analysis, `get_balance_sheet`, `get_cashflow`, and `get_income_statement` for specific financial statements, and `get_insider_transactions` for recent insider buying and selling."
             + "".join(_EXTRA_GUIDE[t.name] for t in tools if t.name in _EXTRA_GUIDE)
+            + get_credit_record_from_state(state, "fundamentals_analyst")
+            + LEAN_INSTRUCTION
             + get_language_instruction()
         )
 

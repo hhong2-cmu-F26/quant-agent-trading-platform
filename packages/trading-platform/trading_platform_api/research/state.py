@@ -66,6 +66,10 @@ class AgentState(MessagesState):
         str,
         "Memory log context injected at run start (same-ticker decisions + cross-ticker lessons)",
     ]
+    credit_records: Annotated[
+        dict[str, str],
+        "Each scored role's credit record block (credit_mode prompt or size); empty otherwise",
+    ]
     portfolio_context: Annotated[
         str,
         "Caller-supplied holdings and cash, rendered at run start; empty when not provided",

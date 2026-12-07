@@ -17,6 +17,7 @@ from typing import Any
 
 from ..store import Repository
 from .bridge import STRATEGY_ID, BridgeConfig
+from .credit import CREDIT_MODE_KEY, CREDIT_NUMBER_KEYS, validate_credit_parameters
 from .graph import DEFAULT_ANALYSTS, ResearchGraphConfig
 
 MODEL_KEYS = ("deep_model", "quick_model")
@@ -48,6 +49,8 @@ ALLOWED_KEYS = {
     *ROUND_KEYS,
     *BRIDGE_KEYS,
     *GATE_KEYS,
+    CREDIT_MODE_KEY,
+    *CREDIT_NUMBER_KEYS,
 }
 
 
@@ -108,6 +111,7 @@ def validate_research_parameters(parameters: dict[str, Any]) -> dict[str, Any]:
         and cleaned["default_max_loss_pct"] > cleaned["max_stop_distance_pct"]
     ):
         raise ValueError("default_max_loss_pct can't be above max_stop_distance_pct")
+    cleaned.update(validate_credit_parameters(parameters))
     return cleaned
 
 

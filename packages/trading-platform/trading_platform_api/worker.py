@@ -599,8 +599,38 @@ class ResearchTaskHandlers:
         if self.research.memory is None:
             raise ValueError("decision memory is disabled")
         settled = self.research.memory.settle_pending(task.payload.get("symbol"))
+        from .research.credit import CreditConfig, CreditService
+        from .research.parameters import active_research_parameters
+
+        params: dict[str, Any] = {}
+        try:
+            params, _ = active_research_parameters(self.research.store)
+            credit = CreditService.from_memory(
+                self.research.store,
+                self.research.memory,
+                CreditConfig.from_params(params),
+            ).post_pending()
+        except Exception as exc:  # noqa: BLE001 - settlement is saved; credit retries next time
+            credit = {"error": f"{type(exc).__name__}: {exc}"}
+        golden = None
+        try:
+            from .research.credit_prompts import records_shown
+
+            if records_shown(params):
+                from .research.golden import mine_golden_cases
+
+                # Costly losses become golden candidates for an operator to review.
+                golden = mine_golden_cases(
+                    self.research.store,
+                    selections=("costly_loss",),
+                    audit_empty=False,
+                )["added"]
+        except Exception as exc:  # noqa: BLE001 - mining retries next time
+            golden = {"error": f"{type(exc).__name__}: {exc}"}
         return {
             "settled": len(settled),
+            "credit_entries": credit,
+            "golden_candidates": golden,
             "outcomes": [
                 o.model_dump(mode="json", exclude={"reflection"}) for o in settled
             ],

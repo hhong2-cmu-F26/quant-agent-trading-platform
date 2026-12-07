@@ -329,6 +329,43 @@ Operator steps, run against the paper broker and then the real broker, with code
 
 **Done when:** the drill report shows ten passing days, `reply_check` reports every tool verified, and the live-model figures have been read and accepted.
 
+### Phase M: Agent credit
+
+Agents earn credit for calls that prove right and trades that make money, and lose
+it for wrong calls and losing trades. The credit decides how much the platform
+listens to them. The full design is in [agent-credit.md](agent-credit.md).
+
+- **What's scored, and by whom:**
+  - Each settled decision is scored by code from stored prices, never by a model.
+  - The direction score is the settled alpha divided by the symbol's volatility over the window.
+  - A closed trade adds its realized result per unit of initial risk.
+  - Hold earns little and loses on big moves, so always holding doesn't pay.
+  - `REVIEW` isn't punished, but its rate is tracked.
+- **Who earns it:** a credit key per role, agent and model.
+  - Scored: the Portfolio Manager, Trader, Research Manager and each analyst (from a new structured lean).
+  - Not scored: the bull and bear researchers, who are assigned a side.
+  - Backtests keep a separate ledger. Eval replays earn nothing.
+- **The record:**
+  - An append-only ledger of points, and a balance.
+  - The platform acts on a reliability score: the weighted mean score, shrunk toward zero, decaying with a 60-day half-life, with an 80% interval.
+- **What it changes:**
+  - The agents' prompts: each scored role sees its record, and the Portfolio Manager sees each analyst's.
+  - Costly mistakes become pinned lessons and golden-eval candidates.
+  - Sizing, by tier: Trusted, Standard, Watch ×0.5 with a person's approval, and Probation, shadow-only until the record recovers.
+  - Credit can cut risk by itself. Adding risk needs an approved change. No gate or risk limit is ever skipped.
+- **Steps:**
+  - **M.1** Ledger and score, observe only.
+  - **M.2** Analyst leans.
+  - **M.3** Records in prompts, approved with a golden-set eval.
+  - **M.4** Sizing and probation, after Phase L passes and 40 trading days of M.1.
+  - **M.5** Later: the risk debaters and the planner.
+
+**Done when:**
+
+- every settled decision and closed trade has exactly one ledger entry
+- a run's prompt shows the records as they stood on its trade date
+- a key on probation keeps being scored but makes no proposals, and leaves probation only with an approval
+
 ## 5. Order
 
 | Phase | Depends on |
@@ -346,6 +383,7 @@ Operator steps, run against the paper broker and then the real broker, with code
 | J Closing the gaps | I |
 | K Trusting the reasoning | J |
 | L Live rollout | G, I, K.1 |
+| M Agent credit | F, I, K.2; M.1–M.3 can run during L, M.4 needs L |
 
 Phase D is the most important code: it is where a model's opinion becomes a bounded,
 reviewable order.

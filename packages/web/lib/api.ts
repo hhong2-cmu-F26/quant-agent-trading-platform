@@ -808,3 +808,54 @@ export async function loadDeskQuestion(questionId: string) {
 export async function askDesk(question: string) {
   return postJson<DeskQuestion>("/desk/questions", { question });
 }
+
+export type CreditGroup = { decisions: number; reliability: number };
+
+export type CreditRecord = {
+  key: string;
+  role: string;
+  agent_id: string;
+  model: string;
+  prompt_version: string;
+  decisions: number;
+  weighted_decisions: number;
+  balance: number;
+  reliability: number;
+  interval: [number, number];
+  tier: "probation" | "watch" | "standard" | "trusted";
+  hit_rate: number | null;
+  hold_rate: number | null;
+  review_rate?: number | null;
+  by_sector: Record<string, CreditGroup>;
+  by_regime: Record<string, CreditGroup>;
+};
+
+export type CreditBoard = {
+  mode: string;
+  scope: "decisions" | "backtest";
+  as_of: string | null;
+  agents: CreditRecord[];
+};
+
+export type CreditEntry = {
+  id: string;
+  kind: "direction" | "money";
+  key: string;
+  research_run_id: string;
+  symbol: string;
+  trade_date: string;
+  resolution_date: string;
+  rating: string | null;
+  scope: string;
+  z: number | null;
+  r_multiple: number | null;
+  points: number;
+};
+
+export async function getAgentCredit(scope: "decisions" | "backtest" = "decisions") {
+  return getJson<CreditBoard>(`/agents/credit?scope=${scope}`);
+}
+
+export async function getCreditLedger(key: string) {
+  return getJson<{ key: string; entries: CreditEntry[] }>(`/agents/credit/ledger?key=${encodeURIComponent(key)}`);
+}

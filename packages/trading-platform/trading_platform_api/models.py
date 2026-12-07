@@ -403,6 +403,12 @@ class ResearchRun(BaseModel):
     evidence_gate: dict[str, Any] | None = None
     # The dynamic analyst planner's choice (research/planner.py); None with fixed selection.
     analyst_plan: dict[str, Any] | None = None
+    # Each analyst's lean (research/leans.py), keyed by report: direction, confidence, rating.
+    analyst_leans: dict[str, dict[str, str]] = Field(default_factory=dict)
+    # The credit record block each scored role saw (research/credit_prompts.py), by role.
+    credit_records: dict[str, str] = Field(default_factory=dict)
+    # TRADING_PLATFORM_BROKER_GATEWAY when the run was made (paper or live credit).
+    broker_mode: str | None = None
 
 
 class ResearchDocument(BaseModel):
@@ -615,4 +621,40 @@ class DeskQuestion(BaseModel):
     evidence: list[dict[str, Any]] = Field(default_factory=list)
     evidence_gate: dict[str, Any] | None = None
     usage: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class CreditEntry(BaseModel):
+    """One line of an agent's credit ledger (research/credit.py). Written once, never edited.
+
+    ``kind`` is "direction" (the call against the settled alpha) or "money" (the
+    realized result of the position the decision opened). ``s`` is the entry's share
+    of the decision's score; points are ``round(100 * s)``.
+    """
+
+    id: str  # "<run id>:<role>:<kind>", so posting twice is a no-op
+    kind: str
+    key: str
+    role: str
+    agent_id: str | None = None
+    model: str = ""
+    prompt_version: str = ""
+    research_run_id: str
+    proposal_id: str | None = None
+    scope: str  # "live", "paper" or "backtest"
+    symbol: str
+    trade_date: str
+    resolution_date: str
+    rating: str | None = None
+    traded: bool = False
+    alpha: float | None = None
+    sigma: float | None = None
+    z: float | None = None
+    s_dir: float | None = None
+    s_money: float | None = None
+    r_multiple: float | None = None
+    s: float
+    points: int
+    sector: str | None = None
+    regime: str | None = None
     created_at: datetime = Field(default_factory=utc_now)

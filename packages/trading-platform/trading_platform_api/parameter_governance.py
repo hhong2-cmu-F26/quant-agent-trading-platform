@@ -91,9 +91,15 @@ class ParameterGovernanceService:
             raise ValueError("parameter change is not proposed")
         eval_id = None
         if self._requires_approval(change.strategy_id):
-            from .research.golden_eval import require_eval
+            from .research.golden_eval import comparison_evidence, require_eval
 
-            eval_id = require_eval(self.store, change).id
+            record = require_eval(self.store, change)
+            eval_id = record.id
+            # The eval it was measured against, kept with the approval.
+            change.evidence = {
+                **change.evidence,
+                **comparison_evidence(self.store, change, record),
+            }
         self._deactivate_strategy(change.strategy_id)
         snapshot = self.store.save_parameter_snapshot(
             StrategyParameterSnapshot(

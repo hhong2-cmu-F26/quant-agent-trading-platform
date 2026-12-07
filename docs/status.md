@@ -30,9 +30,10 @@ skipped without `langchain_aws`).
 | K.3 Triage agent | Done; scripted model only | #19 |
 | K.4 Ask the desk | Done; scripted model only | #20 |
 | K.4 Dynamic specialists | Done; off until an eval beats the fixed graph | #21 (via #23) |
-| K.4 Entity graph | Done; not run on a live model | #26 (open) |
-| L Live rollout | Tooling done; the drill and live checks not run | #27 (open) |
-| Review of PRs #1–#21 | Done, in review | #25 (open) |
+| K.4 Entity graph | Done; not run on a live model | #26 |
+| L Live rollout | Tooling done; the drill and live checks not run | #27, #29 |
+| Review of PRs #1–#21 | Done | #25 |
+| M Agent credit | M.1 to M.3 built (observe by default) | [agent-credit.md](agent-credit.md) |
 
 ## Done
 
@@ -136,9 +137,9 @@ skipped without `langchain_aws`).
 - [x] K.3 Triage agent (#19): incidents from failures, cited diagnosis, operator confirmation, replayable cases, Triage tab
 - [x] K.4 Ask the desk (#20): read-only chat with checked citations, Ask tab
 - [x] K.4 Dynamic specialists (#21): planner narrows analysts and tool rounds; approval needs an eval that beats the fixed graph
-- [x] K.4 Entity graph (#26, open): built in code from stored documents, point-in-time. It links followed companies through sector and industry, shared top holders, politicians' disclosed trades and news naming another followed company. Holders and politician trades are ingested by a new post-close `market_data.ingest_relations` job. The fundamentals analyst gets `get_entity_links`, and `GET /research/entity-graph` returns the graph
+- [x] K.4 Entity graph (#26): built in code from stored documents, point-in-time. It links followed companies through sector and industry, shared top holders, politicians' disclosed trades and news naming another followed company. Holders and politician trades are ingested by a new post-close `market_data.ingest_relations` job. The fundamentals analyst gets `get_entity_links`, and `GET /research/entity-graph` returns the graph
 
-### Review of PRs #1–#21 (#25, open)
+### Review of PRs #1–#21 (#25)
 
 - [x] Paper book locked across processes; no fills on a bar known when the order was placed; no sells past the shares held
 - [x] Blocked exits retried; shares left after a partial sell protected again
@@ -160,11 +161,31 @@ skipped without `langchain_aws`).
 
 ### Planned work
 
-Nothing planned beyond Phase L. Every phase up to K is built.
+Every phase up to K is built. Next is Phase M, agent credit
+([agent-credit.md](agent-credit.md)). M.1 to M.3 can be built while the Phase L drill
+runs. M.4 waits for L.
+
+- [x] **M.1 Ledger and score, observe only:**
+  - credit entries for settled decisions and closed positions, posted by the post-close settle task
+  - the reliability score, its interval, and the tier each key would have
+  - `GET /agents/credit`, `GET /agents/credit/ledger`, the Credit tab and a line in the daily review
+- [x] **M.2 Analyst leans:** each analyst opens its report with a lean (direction and confidence; the sentiment analyst's comes from its band header). It's read in code, stored on the run (`analyst_leans`) and scored like a rating: high confidence counts as Buy or Sell, the rest as Overweight or Underweight.
+- [x] **M.3 Records in prompts** (`credit_mode` prompt or size):
+  - each scored role sees its record as of the trade date, in a fenced data block stored on the run (`credit_records`)
+  - the Portfolio Manager also sees the analysts' records
+  - costly mistakes are pinned with their reflections and become `costly_loss` golden candidates
+  - turning records on needs a golden-set eval no worse than one without them; the approval keeps both eval ids
+- [ ] **M.4 Sizing and probation:**
+  - tier multipliers
+  - Watch proposals need a person's approval
+  - probation is shadow-only
+  - moves that add risk need an approved change
+  - starts after Phase L passes and 40 trading days of M.1
+- [ ] **M.5 Later:** the risk debaters scored against a sizing counterfactual; the planner reads analysts' sector records.
 
 ### Phase L: Live rollout
 
-The tooling is built (PR #27, open). Running it is an operator step against the
+The tooling is built (PR #27; manual approval and the protection gate in #29). Running it is an operator step against the
 paper broker, then the real broker.
 
 - [x] **Drill report:** `python -m trading_platform_api.drill` and `GET /live/drill`

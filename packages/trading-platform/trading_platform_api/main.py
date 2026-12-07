@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from fastapi import FastAPI, HTTPException
@@ -267,6 +267,41 @@ async def send_message(message: AgentMessage) -> AgentMessage:
 @app.get("/agents/messages")
 async def list_messages(unread_only: bool = False, limit: int = 50) -> dict:
     return {"messages": repository.list_messages(unread_only=unread_only, limit=limit)}
+
+
+@app.get("/agents/credit")
+async def agent_credit(scope: str = "decisions", as_of: str | None = None) -> dict:
+    """Every credit key's record: live and paper decisions, or ``scope=backtest``."""
+    from .research.credit import CreditConfig, leaderboard
+    from .research.parameters import active_research_parameters
+
+    if scope not in ("decisions", "backtest"):
+        raise HTTPException(
+            status_code=400, detail="scope must be decisions or backtest"
+        )
+    if as_of is not None:
+        try:
+            date.fromisoformat(as_of)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400, detail="as_of must be YYYY-MM-DD"
+            ) from exc
+    params, _ = active_research_parameters(repository)
+    config = CreditConfig.from_params(params)
+    return {
+        "mode": config.mode,
+        "scope": scope,
+        "as_of": as_of,
+        "agents": leaderboard(repository, scope, as_of, config),
+    }
+
+
+@app.get("/agents/credit/ledger")
+async def agent_credit_ledger(key: str, limit: int = 200) -> dict:
+    """A credit key's ledger entries, newest first."""
+    from .research.credit import ledger
+
+    return {"key": key, "entries": ledger(repository, key, max(1, min(limit, 2000)))}
 
 
 @app.post("/agents/{agent_id}/heartbeat")

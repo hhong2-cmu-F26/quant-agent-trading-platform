@@ -8,6 +8,9 @@ miner selects cases rather than sampling them:
   least the threshold.
 * ``clear_loss``: such a call that was wrong by at least the threshold.
 * ``disagreement``: a Hold that missed a move of at least the threshold.
+* ``costly_loss``: a decision that cost an agent's credit key at least the pin
+  threshold (``credit_pin_points``, docs/agent-credit.md). It is taken first, and
+  whatever the move's size.
 
 Within each kind the largest moves come first. Moves under the threshold are
 skipped as noise. Each case keeps a copy of the stored bars, news and
@@ -35,12 +38,15 @@ from ..models import (
 )
 from ..store import Repository
 from .bridge import STRATEGY_ID
+from .credit import CreditConfig
+from .credit_prompts import costly_runs
+from .parameters import active_research_parameters
 from .evaluation import DIRECTION
 from .market_tools import WARMUP_DAYS
 
 DEFAULT_THRESHOLD = 0.02
 DEFAULT_PER_SELECTION = 10
-SELECTIONS = ("clear_win", "clear_loss", "disagreement")
+SELECTIONS = ("costly_loss", "clear_win", "clear_loss", "disagreement")
 NEWS_LOOKBACK_DAYS = 90
 MAX_NEWS = 200
 
@@ -221,12 +227,23 @@ def mine_golden_cases(
     *,
     threshold: float = DEFAULT_THRESHOLD,
     per_selection: int = DEFAULT_PER_SELECTION,
+    selections: tuple[str, ...] = SELECTIONS,
+    audit_empty: bool = True,
 ) -> dict[str, Any]:
-    """Add candidate cases for decisions not yet considered. Returns what was added and skipped."""
+    """Add candidate cases for decisions not yet considered. Returns what was added and skipped.
+
+    ``selections`` limits which kinds are added: the settle task adds only costly
+    losses on its own, and with ``audit_empty`` off it audits only when it adds one.
+    """
     if threshold <= 0:
         raise ValueError("threshold must be positive")
     if per_selection < 1:
         raise ValueError("per_selection must be at least 1")
+    unknown = set(selections) - set(SELECTIONS)
+    if unknown:
+        raise ValueError(f"unknown selections: {sorted(unknown)}")
+    params, _ = active_research_parameters(store)
+    costly = costly_runs(store, CreditConfig.from_params(params))
     known = {c.research_run_id for c in store.list_golden_cases(limit=100_000)}
     ranked: dict[str, list[tuple[float, ResearchRun, dict[str, Any]]]] = {
         s: [] for s in SELECTIONS
@@ -240,7 +257,11 @@ def mine_golden_cases(
         if run is None or run.status != ResearchRunStatus.COMPLETED or is_eval_run(run):
             skipped["not_research"] += 1
             continue
-        picked = classify(run.rating, entry["outcome"], threshold)
+        picked = (
+            ("costly_loss", float(-costly[run_id]))
+            if run_id in costly
+            else classify(run.rating, entry["outcome"], threshold)
+        )
         if picked is None:
             skipped["noise"] += 1
             continue
@@ -249,7 +270,7 @@ def mine_golden_cases(
 
     added: list[GoldenCase] = []
     no_bars = 0
-    for selection in SELECTIONS:
+    for selection in selections:
         taken = 0
         for score, run, entry in sorted(
             ranked[selection], key=lambda x: (-x[0], x[1].trade_date, x[1].symbol)
@@ -287,7 +308,8 @@ def mine_golden_cases(
         "skipped": skipped,
         "threshold": threshold,
     }
-    store.audit("golden_cases_mined", **result)
+    if added or audit_empty:
+        store.audit("golden_cases_mined", **result)
     return result
 
 

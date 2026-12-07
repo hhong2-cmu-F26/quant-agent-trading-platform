@@ -171,6 +171,15 @@ def report_or_absent(text: str, source: str) -> str:
     )
 
 
+def get_credit_record_from_state(state: Mapping[str, Any], role: str) -> str:
+    """The role's credit record block (research/credit_prompts.py), set apart, or ""."""
+    records = state.get("credit_records") or {}
+    block = records.get(role) if isinstance(records, Mapping) else None
+    if not isinstance(block, str) or not block.strip():
+        return ""
+    return f"\n\n{block}\n\n"
+
+
 def get_portfolio_context_from_state(state: Mapping[str, Any]) -> str:
     """Return the caller's portfolio block, or a notice that none was given.
 

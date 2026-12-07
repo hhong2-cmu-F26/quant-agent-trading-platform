@@ -229,6 +229,7 @@ def initial_state(
     instrument_context: str = "",
     portfolio_context: str = "",
     past_context: str = "",
+    credit_records: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     return {
         "messages": [("human", symbol)],
@@ -237,6 +238,7 @@ def initial_state(
         "instrument_context": instrument_context,
         "trade_date": str(trade_date),
         "past_context": past_context,
+        "credit_records": dict(credit_records or {}),
         "portfolio_context": portfolio_context,
         "investment_debate_state": InvestDebateState(
             bull_history="", bear_history="", history="", current_response="", count=0
