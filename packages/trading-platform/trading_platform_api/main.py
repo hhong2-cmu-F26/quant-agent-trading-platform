@@ -293,6 +293,10 @@ async def agent_credit(scope: str = "decisions", as_of: str | None = None) -> di
         "scope": scope,
         "as_of": as_of,
         "agents": leaderboard(repository, scope, as_of, config),
+        # The tier in force per Portfolio Manager key (credit_mode size), with any pending raise.
+        "tiers": {
+            s.key: s.model_dump(mode="json") for s in repository.list_credit_tiers()
+        },
     }
 
 
@@ -302,6 +306,32 @@ async def agent_credit_ledger(key: str, limit: int = 200) -> dict:
     from .research.credit import ledger
 
     return {"key": key, "entries": ledger(repository, key, max(1, min(limit, 2000)))}
+
+
+class CreditTierApproval(BaseModel):
+    key: str
+    approved_by: str
+
+
+@app.get("/agents/credit/tiers")
+async def agent_credit_tiers() -> dict:
+    """The tier in force for each Portfolio Manager key, and any raise awaiting approval."""
+    return {
+        "tiers": [s.model_dump(mode="json") for s in repository.list_credit_tiers()]
+    }
+
+
+@app.post("/agents/credit/tiers/approve")
+async def approve_credit_tier(request: CreditTierApproval) -> dict:
+    """Put a key's pending tier raise in force (it raises risk, so a person decides)."""
+    from .research.credit_tiers import approve_raise
+
+    try:
+        return approve_raise(repository, request.key, request.approved_by).model_dump(
+            mode="json"
+        )
+    except ValueError as exc:
+        raise bad_request(exc) from exc
 
 
 @app.post("/agents/{agent_id}/heartbeat")

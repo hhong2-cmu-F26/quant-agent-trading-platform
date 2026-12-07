@@ -38,6 +38,7 @@ from .models import (
     TriageCase,
     DeskQuestion,
     CreditEntry,
+    CreditTierState,
     utc_now,
 )
 
@@ -532,6 +533,16 @@ class SQLiteStore:
                 ),
             )
             return cursor.rowcount == 1
+
+    def save_credit_tier(self, state: CreditTierState) -> CreditTierState:
+        self._put("credit_tier", state.key, state)
+        return state
+
+    def get_credit_tier(self, key: str) -> CreditTierState | None:
+        return self._get("credit_tier", key, CreditTierState)
+
+    def list_credit_tiers(self) -> list[CreditTierState]:
+        return sorted(self._list("credit_tier", CreditTierState), key=lambda s: s.key)
 
     def list_credit_entries(self) -> list[CreditEntry]:
         return sorted(

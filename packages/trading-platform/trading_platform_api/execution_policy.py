@@ -4,7 +4,7 @@ import os
 from dataclasses import dataclass
 from datetime import UTC
 
-from .models import ExecutionPolicyDecision, OrderProposal, utc_now
+from .models import ExecutionPolicyDecision, OrderProposal, OrderSide, utc_now
 
 
 @dataclass(frozen=True)
@@ -113,10 +113,17 @@ class ExecutionPolicy:
                             "review the proposal again"
                         )
 
+        if proposal.credit_tier:
+            checks["credit_tier"] = proposal.credit_tier
         if approved_by:
             checks["approved_by"] = approved_by
         elif not self.config.allow_auto_submit:
             reasons.append("manual execution approval required")
+        elif proposal.credit_tier == "watch":
+            # A key on watch (docs/agent-credit.md, M.4) trades only with a person's yes.
+            reasons.append("credit tier watch: a person must approve this proposal")
+        elif proposal.credit_tier == "probation" and proposal.side == OrderSide.BUY:
+            reasons.append("credit tier probation: shadow only, no buys")
 
         return ExecutionPolicyDecision(
             approved=not reasons, reasons=reasons, checks=checks

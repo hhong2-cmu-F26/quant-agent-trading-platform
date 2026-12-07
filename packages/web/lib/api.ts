@@ -835,6 +835,16 @@ export type CreditBoard = {
   scope: "decisions" | "backtest";
   as_of: string | null;
   agents: CreditRecord[];
+  tiers: Record<string, CreditTierState>;
+};
+
+export type CreditTierState = {
+  key: string;
+  tier: string;
+  computed_tier: string;
+  pending_tier: string | null;
+  requested_at: string | null;
+  approved_by: string | null;
 };
 
 export type CreditEntry = {
@@ -854,6 +864,10 @@ export type CreditEntry = {
 
 export async function getAgentCredit(scope: "decisions" | "backtest" = "decisions") {
   return getJson<CreditBoard>(`/agents/credit?scope=${scope}`);
+}
+
+export async function approveCreditTier(key: string, approvedBy: string) {
+  return postJson<CreditTierState>("/agents/credit/tiers/approve", { key, approved_by: approvedBy });
 }
 
 export async function getCreditLedger(key: string) {

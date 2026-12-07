@@ -28,6 +28,7 @@ from .models import (
     TriageCase,
     DeskQuestion,
     CreditEntry,
+    CreditTierState,
 )
 
 
@@ -195,6 +196,9 @@ class Repository(Protocol):
     def save_desk_question(self, question: DeskQuestion) -> DeskQuestion: ...
     def add_credit_entry(self, entry: CreditEntry) -> bool: ...
     def list_credit_entries(self) -> list[CreditEntry]: ...
+    def save_credit_tier(self, state: CreditTierState) -> CreditTierState: ...
+    def get_credit_tier(self, key: str) -> CreditTierState | None: ...
+    def list_credit_tiers(self) -> list[CreditTierState]: ...
     def get_desk_question(self, question_id: str) -> DeskQuestion | None: ...
     def list_desk_questions(self, limit: int = 50) -> list[DeskQuestion]: ...
     def audit(self, event_type: str, **payload) -> None: ...
@@ -277,6 +281,7 @@ class InMemoryStore:
     triage_cases: dict[str, TriageCase] = field(default_factory=dict)
     desk_questions: dict[str, DeskQuestion] = field(default_factory=dict)
     credit_entries: dict[str, CreditEntry] = field(default_factory=dict)
+    credit_tiers: dict[str, CreditTierState] = field(default_factory=dict)
     audit_events: list[dict] = field(default_factory=list)
     _research_plan_lock: Lock = field(
         default_factory=Lock, init=False, repr=False, compare=False
@@ -686,6 +691,16 @@ class InMemoryStore:
         return sorted(
             self.credit_entries.values(), key=lambda e: (e.resolution_date, e.id)
         )
+
+    def save_credit_tier(self, state: CreditTierState) -> CreditTierState:
+        self.credit_tiers[state.key] = state
+        return state
+
+    def get_credit_tier(self, key: str) -> CreditTierState | None:
+        return self.credit_tiers.get(key)
+
+    def list_credit_tiers(self) -> list[CreditTierState]:
+        return sorted(self.credit_tiers.values(), key=lambda s: s.key)
 
     def audit(self, event_type: str, **payload) -> None:
         self.audit_events.append(
