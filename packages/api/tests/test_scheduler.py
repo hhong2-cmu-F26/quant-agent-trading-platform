@@ -34,20 +34,21 @@ def test_jobs_queue_once_after_their_time():
         "daily_review.generate",
         "market_data.ingest_fundamentals",
         "market_data.ingest_news",
+        "market_data.ingest_relations",
         "research.settle_decisions",
     ]
     assert scheduler.tick(at(3, 18, 0)) == []
     assert (
         len(scheduler.tick(at(4, 15, 0))) == 1
     )  # the pre-open cycle, late but before the close
-    assert len(scheduler.tick(at(4, 17, 0))) == 4
+    assert len(scheduler.tick(at(4, 17, 0))) == 5
 
 
 def test_a_pre_open_cycle_is_skipped_after_the_close():
     store, scheduler = make()
     queued = scheduler.tick(at(3, 17, 0))  # the worker first ticks after the close
     assert "pipeline.run_cycle" not in {t.kind for t in queued}
-    assert len(queued) == 4
+    assert len(queued) == 5
     assert scheduler.tick(at(3, 18, 0)) == []
     skipped = [
         e
@@ -128,7 +129,7 @@ def test_scheduler_skips_holidays_and_extra_closures(monkeypatch):
     assert scheduler.tick(good_friday) == []
     monkeypatch.setenv("TRADING_PLATFORM_MARKET_CLOSED_DATES", "2025-01-09")
     assert scheduler.tick(datetime(2025, 1, 9, 17, 0, tzinfo=NEW_YORK)) == []
-    assert len(scheduler.tick(datetime(2025, 1, 10, 17, 0, tzinfo=NEW_YORK))) == 4
+    assert len(scheduler.tick(datetime(2025, 1, 10, 17, 0, tzinfo=NEW_YORK))) == 5
 
 
 def test_tick_command_queues_due_jobs_once(monkeypatch, tmp_path, capsys):
@@ -146,10 +147,10 @@ def test_tick_command_queues_due_jobs_once(monkeypatch, tmp_path, capsys):
     )
 
     assert worker_service.main(["--tick"]) == 0
-    assert "queued=4" in capsys.readouterr().out  # after the close: no pre-open cycle
+    assert "queued=5" in capsys.readouterr().out  # after the close: no pre-open cycle
     assert worker_service.main(["--tick"]) == 0
     assert "queued=0" in capsys.readouterr().out
     assert (
         len(SQLiteStore(tmp_path / "tick.db").list_tasks(status="pending", limit=100))
-        == 4
+        == 5
     )

@@ -40,12 +40,16 @@ def run_readonly_agent(
     max_tool_rounds: int,
     name: str,
 ) -> dict[str, Any]:
-    """Run the loop and return {answer, error, evidence, gate}.
+    """Run the loop and return {answer, error, evidence, gate, tool_rounds}.
+
+    ``tool_rounds`` is {used, cap, hit_cap}: ``hit_cap`` means the model still
+    wanted tools when the last allowed round ended, so the answer may be partial.
 
     ``ledger`` may already hold evidence the opening message shows (the incident,
     say). ``final_prompt`` may contain ``{index}``, filled with the evidence index.
     """
-    tools = list(with_evidence(tools, ledger))
+    # the records these agents read quote outside text, so results are fenced as data
+    tools = list(with_evidence(tools, ledger, fenced=True))
     by_name = {t.name: t for t in tools}
     config = {"callbacks": [guard]}
     messages: list[Any] = [
@@ -53,11 +57,15 @@ def run_readonly_agent(
         HumanMessage(content=opening),
     ]
     bound = llm.bind_tools(tools)
-    for _ in range(max_tool_rounds):
+    used, hit_cap = 0, False
+    for round_number in range(max_tool_rounds):
         reply = bound.invoke(messages, config=config)
         messages.append(reply)
         if not getattr(reply, "tool_calls", None):
             break
+        used = round_number + 1
+        # still asking for tools in the last allowed round: the cap cut it off
+        hit_cap = used == max_tool_rounds
         for call in reply.tool_calls:
             chosen = by_name.get(call["name"])
             output = (
@@ -79,21 +87,39 @@ def run_readonly_agent(
         structured.with_config(config) if structured else None, prompt, name
     )
     evidence = [item.as_dict() for item in ledger.items()]
+    rounds = {"used": used, "cap": max_tool_rounds, "hit_cap": hit_cap}
     if answer is None:
         return {
             "answer": None,
             "error": "the model returned no structured answer",
             "evidence": evidence,
             "gate": None,
+            "tool_rounds": rounds,
         }
     if isinstance(answer, dict):
         answer = schema.model_validate(answer)
     data = answer.model_dump(mode="json")
     gate = check_claims(data.get("claims") or [], ledger, gate_config)
-    return {"answer": data, "error": None, "evidence": evidence, "gate": gate}
+    return {
+        "answer": data,
+        "error": None,
+        "evidence": evidence,
+        "gate": gate,
+        "tool_rounds": rounds,
+    }
 
 
 def opening_with_evidence(ledger: EvidenceLedger, evidence_id: str, tool: str) -> str:
     """The labelled text of evidence already in the ledger, for an opening message."""
     item = ledger.get(evidence_id)
-    return label(evidence_id, tool, item.text if item else "")
+    return label(evidence_id, tool, item.text if item else "", fenced=True)
+
+
+def scan_note(scanned: int, cap: int, what: str) -> str:
+    """A line telling the model a scan stopped at its cap, or "" when it didn't."""
+    if scanned < cap:
+        return ""
+    return (
+        f"\n<the search stopped at {cap} {what}; others may exist that were not "
+        "searched, so a record missing here may still exist>"
+    )

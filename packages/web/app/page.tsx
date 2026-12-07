@@ -371,8 +371,8 @@ function Operations({ data }: { data: DashboardData }) {
                 <td>No active safety issues</td>
               </tr>
             ) : (
-              data.safety.issues.map((issue) => (
-                <tr key={`${issue.code}-${issue.message}`}>
+              data.safety.issues.map((issue, index) => (
+                <tr key={`${index}-${issue.code}-${issue.message}`}>
                   <td><Badge value={issue.severity} /></td>
                   <td>{issue.code}</td>
                   <td>{issue.message}</td>

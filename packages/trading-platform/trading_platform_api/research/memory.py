@@ -92,6 +92,17 @@ BENCHMARK_MAP = {
 }
 
 
+# Exchanges whose codes always contain a digit (Tokyo: 7203.T, 130A.T). A
+# letters-only base with one of these one-letter suffixes is a US share class
+# (as BRK.B is), not a listing on that exchange.
+_DIGIT_CODE_SUFFIXES = frozenset({".T"})
+
+
+def _is_us_share_class(symbol: str, suffix: str) -> bool:
+    base = symbol[: -len(suffix)]
+    return suffix.upper() in _DIGIT_CODE_SUFFIXES and base.isalpha()
+
+
 def resolve_benchmark(
     symbol: str,
     explicit: str | None = None,
@@ -101,7 +112,9 @@ def resolve_benchmark(
 
     ``explicit`` (or ``TRADING_PLATFORM_BENCHMARK``) overrides everything; otherwise the
     longest matching exchange suffix wins, and anything unmatched (including US tickers
-    with dots such as BRK.B) takes the no-suffix entry. Returns are compared as
+    with dots such as BRK.B, and letters-only bases on a digit-code exchange such as
+    ABC.T) takes the no-suffix entry. London (.L) tickers are letters too, so a US
+    class L can't be told apart; pass ``explicit`` for one. Returns are compared as
     percentages, each in its own currency.
     """
     explicit = explicit or os.getenv("TRADING_PLATFORM_BENCHMARK") or None
@@ -110,7 +123,7 @@ def resolve_benchmark(
     mapping = BENCHMARK_MAP if benchmark_map is None else benchmark_map
     upper = normalize_symbol(symbol) if symbol.strip() else ""
     for suffix in sorted((k for k in mapping if k), key=len, reverse=True):
-        if upper.endswith(suffix.upper()):
+        if upper.endswith(suffix.upper()) and not _is_us_share_class(upper, suffix):
             return mapping[suffix]
     return mapping.get("", "SPY")
 

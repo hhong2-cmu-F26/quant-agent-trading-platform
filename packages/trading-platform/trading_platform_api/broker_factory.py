@@ -40,10 +40,16 @@ def build_broker_gateway_from_env(store=None) -> BrokerGateway:
             ),
         )
     if mode in {"robinhood_mcp", "mcp", "robinhood"}:
-        return RobinhoodMCPGateway(
+        gateway = RobinhoodMCPGateway(
             robinhood_transport_from_env(),
             account_number=os.getenv("ROBINHOOD_MCP_ACCOUNT_NUMBER") or None,
         )
+        if store is not None:
+            # Phase L: keep the live server's real reply shapes for reply_check
+            from .reply_check import ReplyJournal
+
+            gateway.reply_journal = ReplyJournal(store)
+        return gateway
     raise ValueError(f"unsupported broker gateway mode: {mode}")
 
 

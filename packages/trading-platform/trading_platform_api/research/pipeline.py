@@ -6,7 +6,10 @@
     -> reconcile submitted orders
 
 The cycle never submits an order. A proposal the policy approves is marked
-approved for execution; submission stays a separate, explicit step.
+approved for execution; submission stays a separate, explicit step. With
+TRADING_PLATFORM_ALLOW_AUTO_SUBMIT off (the default for a live broker) the cycle
+stops at the policy with "manual execution approval required", and a person
+approves the proposal through ``POST /orders/proposals/{id}/approve``.
 """
 
 from __future__ import annotations
@@ -37,8 +40,14 @@ class PipelineConfig:
 
 
 class PipelineService:
-    def __init__(self, workflow: OrderWorkflow, research: ResearchService, ingestion: BarIngestionService,
-                 bridge: ResearchBridgeService | None = None, config: PipelineConfig | None = None):
+    def __init__(
+        self,
+        workflow: OrderWorkflow,
+        research: ResearchService,
+        ingestion: BarIngestionService,
+        bridge: ResearchBridgeService | None = None,
+        config: PipelineConfig | None = None,
+    ):
         self.workflow = workflow
         self.store = workflow.store
         self.research = research
@@ -50,51 +59,102 @@ class PipelineService:
         self.safety = LiveSafetyService(self.store, workflow.broker)
         from ..broker_oversight import BrokerOversightService, OversightConfig
 
-        self.oversight = BrokerOversightService(self.store, workflow.broker, OversightConfig.from_env())
+        self.oversight = BrokerOversightService(
+            self.store, workflow.broker, OversightConfig.from_env()
+        )
 
-    def run_cycle(self, watchlist: list[str], agent_id: str, trade_date: str | None = None,
-                  analysts: list[str] | None = None) -> dict[str, Any]:
-        symbols = list(dict.fromkeys(s.strip().upper() for s in watchlist if s and s.strip()))
+    def run_cycle(
+        self,
+        watchlist: list[str],
+        agent_id: str,
+        trade_date: str | None = None,
+        analysts: list[str] | None = None,
+    ) -> dict[str, Any]:
+        symbols = list(
+            dict.fromkeys(s.strip().upper() for s in watchlist if s and s.strip())
+        )
         if not symbols:
             raise ValueError("watchlist is empty")
         if len(symbols) > self.config.max_symbols:
-            raise ValueError(f"watchlist has {len(symbols)} symbols; the limit is {self.config.max_symbols}")
+            raise ValueError(
+                f"watchlist has {len(symbols)} symbols; the limit is {self.config.max_symbols}"
+            )
         trade_date = trade_date or market_today()
-        summary: dict[str, Any] = {"trade_date": trade_date, "symbols": symbols, "steps": {}, "results": []}
-        self.store.audit("pipeline_cycle_started", trade_date=trade_date, symbols=symbols)
+        summary: dict[str, Any] = {
+            "trade_date": trade_date,
+            "symbols": symbols,
+            "steps": {},
+            "results": [],
+        }
+        self.store.audit(
+            "pipeline_cycle_started", trade_date=trade_date, symbols=symbols
+        )
 
         summary["steps"]["portfolio_sync"] = self._step(
-            lambda: {"position_count": asyncio.run(self.portfolio_sync.sync())["position_count"]})
-        summary["steps"]["ingest"] = self._step(lambda: self._ingest(symbols, trade_date))
+            lambda: {
+                "position_count": asyncio.run(self.portfolio_sync.sync())[
+                    "position_count"
+                ]
+            }
+        )
+        summary["steps"]["ingest"] = self._step(
+            lambda: self._ingest(symbols, trade_date)
+        )
         # An order the customer has not approved in time should not execute at a stale price.
-        summary["steps"]["stale_approvals"] = self._step(lambda: asyncio.run(self.oversight.decline_stale()))
+        summary["steps"]["stale_approvals"] = self._step(
+            lambda: asyncio.run(self.oversight.decline_stale())
+        )
 
         safety = asyncio.run(self.safety.check())
-        summary["steps"]["live_safety"] = {"passed": safety.passed, "issues": [i.code for i in safety.issues]}
+        summary["steps"]["live_safety"] = {
+            "passed": safety.passed,
+            "issues": [i.code for i in safety.issues],
+        }
         if not safety.passed and self.config.abort_on_safety_errors:
             summary["aborted"] = "live safety check failed"
-            self.store.audit("pipeline_cycle_aborted", trade_date=trade_date, reason=summary["aborted"],
-                             issues=summary["steps"]["live_safety"]["issues"])
+            self.store.audit(
+                "pipeline_cycle_aborted",
+                trade_date=trade_date,
+                reason=summary["aborted"],
+                issues=summary["steps"]["live_safety"]["issues"],
+            )
             return summary
 
         for symbol in symbols:
-            summary["results"].append(self._symbol(symbol, agent_id, trade_date, analysts))
+            summary["results"].append(
+                self._symbol(symbol, agent_id, trade_date, analysts)
+            )
 
         summary["steps"]["reconcile"] = self._step(
-            lambda: {k: v for k, v in asyncio.run(self.order_sync.sync_submitted()).items()
-                     if k in {"reconciled", "exits", "exit_updates"}})
+            lambda: {
+                k: v
+                for k, v in asyncio.run(self.order_sync.sync_submitted()).items()
+                if k in {"reconciled", "exits", "exit_updates"}
+            }
+        )
         summary["aborted"] = None
-        self.store.audit("pipeline_cycle_completed", trade_date=trade_date,
-                         ratings={r["symbol"]: r.get("rating") for r in summary["results"]},
-                         proposals=[r["proposal_id"] for r in summary["results"] if r.get("proposal_id")])
+        self.store.audit(
+            "pipeline_cycle_completed",
+            trade_date=trade_date,
+            safety_passed=safety.passed,
+            safety_issues=summary["steps"]["live_safety"]["issues"],
+            ratings={r["symbol"]: r.get("rating") for r in summary["results"]},
+            proposals=[
+                r["proposal_id"] for r in summary["results"] if r.get("proposal_id")
+            ],
+        )
         return summary
 
     def _ingest(self, symbols: list[str], trade_date: str) -> dict[str, Any]:
         memory = getattr(self.research, "memory", None)
-        benchmarks = ({memory.benchmark_for(s) for s in symbols} if memory is not None else set()) or {
-            self.config.benchmark}
-        result = self.ingestion.ingest(list(dict.fromkeys([*symbols, *sorted(benchmarks)])), end=trade_date,
-                                       lookback_days=self.config.ingest_lookback_days)
+        benchmarks = (
+            {memory.benchmark_for(s) for s in symbols} if memory is not None else set()
+        ) or {self.config.benchmark}
+        result = self.ingestion.ingest(
+            list(dict.fromkeys([*symbols, *sorted(benchmarks)])),
+            end=trade_date,
+            lookback_days=self.config.ingest_lookback_days,
+        )
         return {"succeeded": result["succeeded"], "failed": result["failed"]}
 
     @staticmethod
@@ -105,17 +165,25 @@ class PipelineService:
             logger.warning("pipeline step failed: %s", exc)
             return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
-    def _symbol(self, symbol: str, agent_id: str, trade_date: str, analysts: list[str] | None) -> dict[str, Any]:
+    def _symbol(
+        self, symbol: str, agent_id: str, trade_date: str, analysts: list[str] | None
+    ) -> dict[str, Any]:
         result: dict[str, Any] = {"symbol": symbol}
         step = "research"
         try:
-            run = self.research.analyze(symbol, trade_date=trade_date, analysts=analysts, agent_id=agent_id)
+            run = self.research.analyze(
+                symbol, trade_date=trade_date, analysts=analysts, agent_id=agent_id
+            )
             result.update(research_run_id=run.id, rating=run.rating)
 
             step = "proposal planning"
             planned = self.bridge.propose(run.id, agent_id=agent_id)
             proposal_id = planned.get("proposal_id")
-            result.update(action=planned["action"], bridge_reason=planned["reason"], proposal_id=proposal_id)
+            result.update(
+                action=planned["action"],
+                bridge_reason=planned["reason"],
+                proposal_id=proposal_id,
+            )
             if proposal_id and planned["action"] != "existing":
                 step = "proposal review"
                 result["gates"] = self._review(proposal_id)
@@ -133,14 +201,26 @@ class PipelineService:
         proposal = wf.protection_review(proposal_id)
         gates["protection"] = proposal.protection.approved
         if not proposal.protection.approved:
-            return {**gates, "stopped_at": "protection", "reasons": proposal.protection.reasons}
+            return {
+                **gates,
+                "stopped_at": "protection",
+                "reasons": proposal.protection.reasons,
+            }
         proposal = asyncio.run(wf.broker_review(proposal_id))
         gates["broker"] = proposal.broker_review.approved
         if not proposal.broker_review.approved:
-            return {**gates, "stopped_at": "broker", "reasons": proposal.broker_review.warnings}
+            return {
+                **gates,
+                "stopped_at": "broker",
+                "reasons": proposal.broker_review.warnings,
+            }
         proposal = wf.policy_review(proposal_id)
         gates["policy"] = proposal.execution_policy.approved
         if not proposal.execution_policy.approved:
-            return {**gates, "stopped_at": "policy", "reasons": proposal.execution_policy.reasons}
+            return {
+                **gates,
+                "stopped_at": "policy",
+                "reasons": proposal.execution_policy.reasons,
+            }
         wf.approve_for_execution(proposal_id)
         return {**gates, "stopped_at": None, "status": "approved_for_execution"}

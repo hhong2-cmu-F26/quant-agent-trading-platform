@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import FastAPI, HTTPException
@@ -478,10 +478,20 @@ async def broker_review(proposal_id: str):
         raise bad_request(exc) from exc
 
 
+class ExecutionApprovalRequest(BaseModel):
+    approved_by: str | None = Field(default=None, max_length=100)
+
+
 @app.post("/orders/proposals/{proposal_id}/approve")
-async def approve(proposal_id: str):
+async def approve(proposal_id: str, request: ExecutionApprovalRequest | None = None):
+    """A person's approval, so it doesn't need TRADING_PLATFORM_ALLOW_AUTO_SUBMIT."""
+    approved_by = (
+        (request.approved_by if request else None) or ""
+    ).strip() or "operator"
     try:
-        return order_workflow.approve_for_execution(proposal_id)
+        return order_workflow.approve_for_execution(
+            proposal_id, approved_by=approved_by
+        )
     except ValueError as exc:
         raise bad_request(exc) from exc
 
@@ -856,6 +866,65 @@ async def propose_from_research(
 @app.get("/research/outcomes")
 async def list_decision_outcomes(symbol: str | None = None, limit: int = 100):
     return {"outcomes": repository.list_decision_outcomes(symbol=symbol, limit=limit)}
+
+
+@app.get("/research/entity-graph")
+async def research_entity_graph(symbol: str | None = None, as_of: str | None = None):
+    """The entity graph built from stored documents known by ``as_of`` (YYYY-MM-DD, default today).
+
+    With ``symbol``, also the links the analyst tool shows for it."""
+    from .research.entity_graph import build_entity_graph, render_links
+
+    day = as_of or datetime.now(UTC).date().isoformat()
+    try:
+        graph = build_entity_graph(repository, day)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="as_of must be YYYY-MM-DD") from exc
+    data = graph.as_dict()
+    if symbol:
+        data["links"] = render_links(graph, symbol.strip().upper())
+    return data
+
+
+def _day_param(value: str | None, name: str):
+    from datetime import date
+
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400, detail=f"{name} must be YYYY-MM-DD"
+        ) from exc
+
+
+@app.get("/live/drill")
+async def live_drill(since: str | None = None):
+    """The dry-run drill judged day by day against docs/dry-run-drill.md (Phase L)."""
+    from .drill import judge_days
+
+    return judge_days(repository, _day_param(since, "since"))
+
+
+@app.get("/live/replies")
+async def live_replies(since: str | None = None):
+    """The live broker replies recorded so far, checked against what the parser expects."""
+    from .reply_check import report
+
+    day = _day_param(since, "since")
+    start = datetime.combine(day, datetime.min.time(), tzinfo=UTC) if day else None
+    return report(repository, start)
+
+
+@app.get("/live/model-checks")
+async def live_model_checks(since: str | None = None):
+    """Evidence-gate and tool-round figures from live-model runs (Phase L)."""
+    from .live_model import report
+
+    day = _day_param(since, "since")
+    start = datetime.combine(day, datetime.min.time(), tzinfo=UTC) if day else None
+    return report(repository, start)
 
 
 @app.get("/research/runs/{run_id}/report", response_class=PlainTextResponse)

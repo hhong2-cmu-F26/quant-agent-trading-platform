@@ -11,7 +11,13 @@ if str(API_DIR) not in sys.path:
 from trading_platform_api.agent_os import AgentOS
 from trading_platform_api.broker import MockRobinhoodGateway
 from trading_platform_api.execution_policy import ExecutionPolicy, ExecutionPolicyConfig
-from trading_platform_api.models import Agent, AgentRole, OrderProposalCreate, OrderSide, OrderType
+from trading_platform_api.models import (
+    Agent,
+    AgentRole,
+    OrderProposalCreate,
+    OrderSide,
+    OrderType,
+)
 from trading_platform_api.orders import OrderWorkflow
 from trading_platform_api.risk import RiskEngine
 from trading_platform_api.store import InMemoryStore
@@ -31,7 +37,9 @@ def build_workflow() -> tuple[AgentOS, OrderWorkflow, InMemoryStore]:
 
 def test_order_flow_requires_risk_before_broker_review():
     agent_os, workflow, _ = build_workflow()
-    agent = agent_os.register_agent(Agent(name="exec-agent-test", role=AgentRole.EXECUTION))
+    agent = agent_os.register_agent(
+        Agent(name="exec-agent-test", role=AgentRole.EXECUTION)
+    )
     proposal = workflow.create_proposal(
         OrderProposalCreate(
             agent_id=agent.id,
@@ -53,7 +61,9 @@ def test_order_flow_requires_risk_before_broker_review():
 
 def test_full_order_flow_reaches_submitted_with_mock_broker():
     agent_os, workflow, _ = build_workflow()
-    agent = agent_os.register_agent(Agent(name="exec-agent-full", role=AgentRole.EXECUTION))
+    agent = agent_os.register_agent(
+        Agent(name="exec-agent-full", role=AgentRole.EXECUTION)
+    )
     proposal = workflow.create_proposal(
         OrderProposalCreate(
             agent_id=agent.id,
@@ -62,11 +72,13 @@ def test_full_order_flow_reaches_submitted_with_mock_broker():
             quantity=2,
             order_type=OrderType.LIMIT,
             limit_price=100,
+            protection_plan={"max_loss_pct": 5},
             rationale="test proposal",
         )
     )
 
     workflow.risk_review(proposal.id)
+    workflow.protection_review(proposal.id)
     asyncio.run(workflow.broker_review(proposal.id))
     workflow.approve_for_execution(proposal.id)
     submitted = asyncio.run(workflow.submit(proposal.id))
@@ -78,7 +90,9 @@ def test_full_order_flow_reaches_submitted_with_mock_broker():
 
 def test_submitted_order_can_be_cancelled_with_mock_broker():
     agent_os, workflow, store = build_workflow()
-    agent = agent_os.register_agent(Agent(name="exec-agent-cancel", role=AgentRole.EXECUTION))
+    agent = agent_os.register_agent(
+        Agent(name="exec-agent-cancel", role=AgentRole.EXECUTION)
+    )
     proposal = workflow.create_proposal(
         OrderProposalCreate(
             agent_id=agent.id,
@@ -87,11 +101,13 @@ def test_submitted_order_can_be_cancelled_with_mock_broker():
             quantity=2,
             order_type=OrderType.LIMIT,
             limit_price=100,
+            protection_plan={"max_loss_pct": 5},
             rationale="cancel test",
         )
     )
 
     workflow.risk_review(proposal.id)
+    workflow.protection_review(proposal.id)
     asyncio.run(workflow.broker_review(proposal.id))
     workflow.approve_for_execution(proposal.id)
     asyncio.run(workflow.submit(proposal.id))
@@ -104,7 +120,9 @@ def test_submitted_order_can_be_cancelled_with_mock_broker():
 
 def test_cancel_requires_submitted_order():
     agent_os, workflow, _ = build_workflow()
-    agent = agent_os.register_agent(Agent(name="exec-agent-cancel-block", role=AgentRole.EXECUTION))
+    agent = agent_os.register_agent(
+        Agent(name="exec-agent-cancel-block", role=AgentRole.EXECUTION)
+    )
     proposal = workflow.create_proposal(
         OrderProposalCreate(
             agent_id=agent.id,
@@ -145,7 +163,9 @@ def test_execution_policy_blocks_broker_warnings_by_default():
     store = InMemoryStore()
     agent_os = AgentOS(store)
     workflow = OrderWorkflow(store, RiskEngine(), MockRobinhoodGateway())
-    agent = agent_os.register_agent(Agent(name="warning-agent", role=AgentRole.EXECUTION))
+    agent = agent_os.register_agent(
+        Agent(name="warning-agent", role=AgentRole.EXECUTION)
+    )
     proposal = workflow.create_proposal(
         OrderProposalCreate(
             agent_id=agent.id,

@@ -2,11 +2,11 @@
 
 Tracks [implementation-plan.md](implementation-plan.md), phase by phase. As of
 `main` at `3a6df66` (2026-12-06), after PRs #1–#23, plus the review fixes in
-PR #25 (open).
+PR #25, the entity graph in PR #26 and the Phase L tooling in PR #27 (all open).
 
 CI runs on every PR: format, lint, pylint, the offline API tests, the
-dashboard type-check and build, and the compose check. On the PR #25 branch
-686 tests pass locally (one test is skipped on Windows, and one Bedrock test is
+dashboard type-check and build, and the compose check. On the PR #28 branch
+721 tests pass locally (one test is skipped on Windows, and one Bedrock test is
 skipped without `langchain_aws`).
 
 ## Summary
@@ -24,15 +24,15 @@ skipped without `langchain_aws`).
 | G Live readiness | Done in code; not verified against the real broker | #8, #10 |
 | H Data and provider breadth | Done | #9 |
 | I Robinhood features | Done in code; parsing not verified on real replies | #11, #12 |
-| J Closing the gaps | Done; Docker images and keychain not verified here | #13, #14 |
+| J Closing the gaps | Done; Docker stack and OS keychain verified | #13, #14, #28 |
 | K.1 Evidence gate | Done; not run on a live model | #15 |
 | K.2 Golden evals | Done; golden set empty | #18 |
 | K.3 Triage agent | Done; scripted model only | #19 |
 | K.4 Ask the desk | Done; scripted model only | #20 |
 | K.4 Dynamic specialists | Done; off until an eval beats the fixed graph | #21 (via #23) |
-| K.4 Entity graph | **Not done** | none |
-| L Live rollout | **Not done** | none |
-| Review of PRs #1–#21 | Fixes in review; six findings left | #25 (open) |
+| K.4 Entity graph | Done; not run on a live model | #26 (open) |
+| L Live rollout | Tooling done; the drill and live checks not run | #27 (open) |
+| Review of PRs #1–#21 | Done, in review | #25 (open) |
 
 ## Done
 
@@ -136,6 +136,7 @@ skipped without `langchain_aws`).
 - [x] K.3 Triage agent (#19): incidents from failures, cited diagnosis, operator confirmation, replayable cases, Triage tab
 - [x] K.4 Ask the desk (#20): read-only chat with checked citations, Ask tab
 - [x] K.4 Dynamic specialists (#21): planner narrows analysts and tool rounds; approval needs an eval that beats the fixed graph
+- [x] K.4 Entity graph (#26, open): built in code from stored documents, point-in-time. It links followed companies through sector and industry, shared top holders, politicians' disclosed trades and news naming another followed company. Holders and politician trades are ingested by a new post-close `market_data.ingest_relations` job. The fundamentals analyst gets `get_entity_links`, and `GET /research/entity-graph` returns the graph
 
 ### Review of PRs #1–#21 (#25, open)
 
@@ -147,54 +148,91 @@ skipped without `langchain_aws`).
 - [x] Dynamic selection must match the fixed graph's directional calls on fully scored evals
 - [x] Runs sharing a checkpoint thread take turns
 - [x] MCP credentials written owner-only
+- [x] Letters-only bases on Tokyo's `.T` are US share classes, scored against SPY
+- [x] Evidence records positional tool arguments by name
+- [x] The eval's per-rating figure is renamed `mean_outcome_return` (alpha when settled, realized return for closed trades)
+- [x] CI also runs the API tests on Python 3.11
+- [x] Desk and triage tools say when a search stopped at its scan cap
+- [x] Desk and triage tool results are fenced as data; their prompts say not to follow text inside them
+- [x] Live Safety table rows have unique React keys
 
 ## Not done
 
 ### Planned work
 
-- [ ] **K.4 Entity graph**: links between companies, sectors, suppliers, fund
-  holdings and politicians from stored documents, as an analyst tool.
-- [ ] **Findings left from the review of PRs #1–#21:**
-  - [ ] Dotted US share-class tickers can match a foreign benchmark suffix.
-  - [ ] Evidence doesn't record the arguments of a tool called positionally.
-  - [ ] The eval's per-rating `mean_alpha` is the raw outcome return, not alpha.
-  - [ ] CI tests on Python 3.13 only, though the code targets 3.11.
-  - [ ] The desk and triage tools don't tell the model when a scan limit cut
-    off the records they searched.
-  - [ ] Text from outside the platform (vendor and broker errors) reaches the
-    triage model unlabelled.
-- [ ] **Duplicate key in the Live Safety table.** Two issues with the same code
-  and message share a React key, so React may drop or repeat a row.
+Nothing planned beyond Phase L. Every phase up to K is built.
 
 ### Phase L: Live rollout
 
-- [ ] **Dry-run drill** ([dry-run-drill.md](dry-run-drill.md)): ten trading
-  days of paper cycles with no safety-check errors, then a week of manual small
-  live orders, before auto-submit is considered.
-- [ ] **A real order through the platform.** The Robinhood agent account is
-  unfunded, so only reads and simulated reviews have run. The reply shapes of
-  `place_equity_order` and `place_advanced_order` are inferred from the
-  server's guide text.
-- [ ] **Approvals, exit orders and closed-trade history on real replies.** All
-  were empty on the account; parsing follows the documentation.
-- [ ] **Evidence gate on a live model.** Tests use a scripted model. A real
-  model may cite less than the default 80% or restate figures in forms the
-  checker doesn't recognise. Watch the cited share on the AI Desk during the drill.
-- [ ] **Triage and the desk on a live model.** A live model may stop at the six
-  tool rounds before finding the record it needs, or name a cause the evidence
-  doesn't settle.
+The tooling is built (PR #27, open). Running it is an operator step against the
+paper broker, then the real broker.
+
+- [x] **Drill report:** `python -m trading_platform_api.drill` and `GET /live/drill`
+  judge each trading day against the runbook's pass criteria and count the
+  streak. The count restarts after an approved parameter change.
+- [x] **Reply journal:** the live gateway records each new reply shape, and
+  each reply missing a field the parser relies on, for orders, exits, cancels,
+  approvals and trade history. `python -m trading_platform_api.reply_check` and
+  `GET /live/replies` report what is verified.
+- [x] **Live-model figures:** `GET /live/model-checks` gives the evidence gate's
+  pass rate and cited share, and how often the desk and triage hit the
+  tool-round cap. Every desk answer and diagnosis now records its tool rounds.
+- [x] **Manual approval with auto-submit off:** `POST /orders/proposals/{id}/approve`
+  is a person's approval (`approved_by`, recorded in the audit log), so it works
+  with `TRADING_PLATFORM_ALLOW_AUTO_SUBMIT` off. Before, the flag blocked it too,
+  so no live order could be placed. The flag now covers only approvals the
+  platform makes by itself. An approval needs reviews from the last hour
+  (`TRADING_PLATFORM_MAX_REVIEW_AGE_MINUTES`), since a person may approve long
+  after the cycle ran.
+- [x] **Protection review on every path:** the execution policy, and so every
+  approval, needs an approved protection review, and `submit` checks it again.
+  Before, only the scheduled cycle stopped on it; the direct API path could skip it.
+- [ ] **Run the dry-run drill**: ten passing trading days on the paper broker
+  ([dry-run-drill.md](dry-run-drill.md)).
+- [ ] **A week of small manual live orders**, including a cancel, an exit order
+  and a closed trade, until `reply_check` reports every tool verified. The
+  Robinhood agent account is unfunded, so no real order has been placed yet.
+- [ ] **Evidence gate, desk and triage on a live model:** read `/live/model-checks`
+  after the drill. Tests so far use a scripted model.
 - [ ] **Dynamic specialists proven.** Stays off until a live-model eval on the
   golden set beats the fixed graph.
+- [ ] **Decide on auto-submit** (`TRADING_PLATFORM_ALLOW_AUTO_SUBMIT`). Only after
+  all of the above.
 
-### Not verified in this environment
+### Verified by hand in this environment (2026-12-07, Windows 11)
 
-- [ ] **Docker images built.** The Docker daemon wasn't running here. The
-  compose file validates and the dashboard build passes, but
-  `docker compose up --build` is untested.
-- [ ] **A real OS keychain.** Tested with a stand-in; `keyring` isn't installed
-  in the project environment.
+These were checked once on this machine. CI runs neither.
+
+- [x] **Docker stack** (Docker Desktop 25.0.3). `docker compose build` builds the
+  api, worker and web images, and `docker compose up` runs all three. The API
+  turns healthy, the dashboard serves its page, and a state-changing request
+  returns 401 without the API token and 200 with it. A task queued through the
+  API is completed by the worker container, so the shared database volume works.
+  Not covered: Linux hosts (create the sign-in folder first, see README.md) and a
+  live broker inside the containers.
+- [x] **A real OS keychain.** `test_keyring_integration.py` writes the refresh
+  token to Windows Credential Manager through the real backend, reads it back,
+  rotates it, deletes it, and checks that a missing entry asks you to sign in
+  again. No entry is left behind. It is an `integration` test, so CI skips it:
+  run `pytest -m integration packages/api/tests/test_keyring_integration.py`
+  after `pip install keyring`. macOS Keychain and Linux Secret Service are untested.
+- [x] **Dashboard dependencies.** `npm audit fix` cleared the critical Next.js
+  advisory and the nanoid, sharp and source-map-js ones.
 
 ### Known limits (accepted for now)
+
+- **Two npm advisories remain in the dashboard** (one high, one moderate). Both
+  are in packages pinned inside Next.js 15, such as its bundled postcss, and
+  clear only with a breaking Next.js major upgrade (`npm audit fix --force`).
+
+- **London (`.L`) symbols and a US share class L can't be told apart.** Both use
+  letters, so a ticker ending `.L` is scored against the FTSE. Pass an explicit
+  benchmark for a US class L.
+- **Entity graph links from news are keyword matches.** A news link's tag
+  (supply, customer, partner, competitor) comes from words near the mention, not
+  from reading the article. The graph covers only companies with stored
+  documents. A golden-case replay sees only that case's own documents, so its
+  entity links are thinner than a live run's.
 
 - **The gate checks figures, not reasoning.** A claim with correct numbers and a
   wrong conclusion passes; the golden evals measure conclusions.

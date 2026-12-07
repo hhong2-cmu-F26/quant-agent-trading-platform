@@ -62,6 +62,34 @@ def sec_statements():
     return fetch
 
 
+def robinhood_politician_trades():
+    """Disclosed politician trades from Robinhood; None when it is disabled or not signed in.
+
+    The Robinhood transport is built on the first call, so news and fundamentals
+    ingestion, which share the document service, never depend on it.
+    """
+    disabled = {
+        v.strip().lower()
+        for v in os.getenv("TRADING_PLATFORM_DISABLED_VENDORS", "").split(",")
+    }
+    if "robinhood" in disabled:
+        return None
+    from .broker_factory import robinhood_credentials_available
+
+    if not robinhood_credentials_available():
+        return None
+    vendor: list[Any] = []
+
+    def fetch(symbol: str) -> list[dict[str, Any]]:
+        if not vendor:
+            from .data.vendors.robinhood import RobinhoodResearchVendor
+
+            vendor.append(RobinhoodResearchVendor.from_env())
+        return vendor[0].politician_trade_rows(symbol)
+
+    return fetch
+
+
 @dataclass
 class TaskRunSummary:
     processed: int
@@ -205,7 +233,9 @@ class MarketDataTaskHandlers:
     def documents(self) -> DocumentIngestionService:
         if self._documents is None:
             self._documents = DocumentIngestionService(
-                self.store, statements=sec_statements()
+                self.store,
+                statements=sec_statements(),
+                politician_trades=robinhood_politician_trades(),
             )
         return self._documents
 
@@ -223,6 +253,36 @@ class MarketDataTaskHandlers:
                 for symbol in self._symbols(task)
             ]
         }
+
+    def ingest_relations(self, task: AgentTask) -> dict[str, Any]:
+        """Holders and politician trades, the entity graph's inputs beyond news and fundamentals."""
+        documents = self.documents()
+
+        def attempt(ingest, symbol: str) -> dict[str, Any]:
+            # one symbol or source failing shouldn't drop the rest
+            try:
+                return ingest(symbol)
+            except Exception as exc:  # noqa: BLE001
+                return {"symbol": symbol, "error": f"{type(exc).__name__}: {exc}"}
+
+        results = [
+            {
+                "holders": attempt(documents.ingest_holders, symbol),
+                "politician_trades": attempt(
+                    documents.ingest_politician_trades, symbol
+                ),
+            }
+            for symbol in self._symbols(task)
+        ]
+        errors = [
+            r[source]["error"]
+            for r in results
+            for source in ("holders", "politician_trades")
+            if "error" in r[source]
+        ]
+        if errors and len(errors) == 2 * len(results):
+            raise RuntimeError(f"every relation ingestion failed: {errors[0]}")
+        return {"results": results}
 
     def quality_check(self, task: AgentTask) -> dict[str, Any]:
         symbol = str(task.payload.get("symbol") or "").strip()
@@ -732,6 +792,9 @@ def build_default_worker(
     worker.register("market_data.ingest_news", market_data_handlers.ingest_news)
     worker.register(
         "market_data.ingest_fundamentals", market_data_handlers.ingest_fundamentals
+    )
+    worker.register(
+        "market_data.ingest_relations", market_data_handlers.ingest_relations
     )
     worker.register("market_data.quality_check", market_data_handlers.quality_check)
     worker.register("market_data.quote_snapshot", market_data_handlers.quote_snapshot)

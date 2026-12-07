@@ -9,14 +9,20 @@ was known on a past date instead of having it withheld.
   skipped, since they can't be placed in time.
 * Fundamentals: the overview (and, when available, statements as filed) is
   stored as a snapshot whose ``published_at`` is the fetch time.
+* Holders: the top institutional and fund holders, one snapshot a day, published
+  at the fetch time. They feed the entity graph (research/entity_graph.py).
+* Politician trades: each disclosed trade is its own document, published on its
+  disclosure date, so a past date sees only the trades disclosed by then.
 
 Reads take an ``as_of`` and never return a document published after it.
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from ..models import ResearchDocument, utc_now
 from ..store import Repository, document_id
@@ -36,6 +42,7 @@ class DocumentIngestionService:
         yahoo=None,
         statements: Callable[[str], dict[str, str]] | None = None,
         clock: Callable[[], datetime] = utc_now,
+        politician_trades: Callable[[str], list[dict[str, Any]]] | None = None,
     ):
         if yahoo is None:
             from .vendors.yahoo_research import YahooResearchVendor
@@ -45,6 +52,7 @@ class DocumentIngestionService:
         self.yahoo = yahoo
         self.statements = statements
         self.clock = clock
+        self.politician_trades = politician_trades
 
     def ingest_news(self, symbol: str) -> dict:
         symbol = normalize_symbol(symbol)
@@ -120,6 +128,89 @@ class DocumentIngestionService:
         }
         self.store.audit("research_documents_ingested", kind="fundamentals", **result)
         return result
+
+    def ingest_holders(self, symbol: str) -> dict:
+        symbol = normalize_symbol(symbol)
+        fetched = self.clock()
+        rows = self.yahoo.holders(symbol)
+        documents = (
+            [
+                ResearchDocument(
+                    id=document_id("holders", symbol, fetched.date().isoformat()),
+                    kind="holders",
+                    symbol=symbol,
+                    title="top holders",
+                    body=json.dumps(rows),
+                    source="yfinance",
+                    published_at=fetched,
+                    fetched_at=fetched,
+                )
+            ]
+            if rows
+            else []
+        )
+        saved = self.store.save_research_documents(documents)
+        result = {"symbol": symbol, "holders": len(rows), "saved": saved}
+        self.store.audit("research_documents_ingested", kind="holders", **result)
+        return result
+
+    def ingest_politician_trades(self, symbol: str) -> dict:
+        symbol = normalize_symbol(symbol)
+        if self.politician_trades is None:
+            return {"symbol": symbol, "skipped": "no politician-trade source"}
+        fetched = self.clock()
+        documents, undated = [], 0
+        for trade in self.politician_trades(symbol):
+            disclosed = _disclosure_time(trade.get("disclosure_date"))
+            name = str(trade.get("politician_name") or "").strip()
+            if disclosed is None or not name:
+                undated += 1
+                continue
+            amount = trade.get("amount_range") or {}
+            row = {
+                "politician": name,
+                "party": trade.get("party"),
+                "type": trade.get("transaction_type"),
+                "traded": trade.get("transaction_date"),
+                "disclosed": disclosed.date().isoformat(),
+                "amount_min": amount.get("min"),
+                "amount_max": amount.get("max"),
+            }
+            key = "|".join(
+                str(row[k])
+                for k in ("politician", "traded", "type", "amount_min", "amount_max")
+            )
+            documents.append(
+                ResearchDocument(
+                    id=document_id("politician_trades", symbol, key),
+                    kind="politician_trades",
+                    symbol=symbol,
+                    title=name,
+                    body=json.dumps(row),
+                    source="robinhood",
+                    published_at=disclosed,
+                    fetched_at=fetched,
+                )
+            )
+        saved = self.store.save_research_documents(documents)
+        result = {
+            "symbol": symbol,
+            "trades": len(documents),
+            "saved": saved,
+            "skipped_undated": undated,
+        }
+        self.store.audit(
+            "research_documents_ingested", kind="politician_trades", **result
+        )
+        return result
+
+
+def _disclosure_time(value: Any) -> datetime | None:
+    """End of the disclosure day (UTC): the trade is known from that day on."""
+    try:
+        return end_of_day(str(value)[:10]) if value else None
+    except ValueError:
+        return None
 
 
 def stored_news(

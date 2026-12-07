@@ -7,10 +7,22 @@ if str(API_DIR) not in sys.path:
     sys.path.insert(0, str(API_DIR))
 
 from trading_platform_api.agent_os import AgentOS
-from trading_platform_api.backtest import MomentumBacktestConfig, MomentumBacktestEngine, backtest_record_from_result
+from trading_platform_api.backtest import (
+    MomentumBacktestConfig,
+    MomentumBacktestEngine,
+    backtest_record_from_result,
+)
 from trading_platform_api.broker import MockRobinhoodGateway
 from trading_platform_api.execution_policy import ExecutionPolicy, ExecutionPolicyConfig
-from trading_platform_api.models import Agent, AgentMessage, AgentRole, AgentTask, OrderProposalCreate, OrderSide, OrderType
+from trading_platform_api.models import (
+    Agent,
+    AgentMessage,
+    AgentRole,
+    AgentTask,
+    OrderProposalCreate,
+    OrderSide,
+    OrderType,
+)
 from trading_platform_api.orders import OrderWorkflow
 from trading_platform_api.risk import RiskEngine
 from trading_platform_api.sqlite_store import SQLiteStore
@@ -20,9 +32,13 @@ def test_sqlite_store_persists_agents_messages_and_heartbeat_state(tmp_path):
     db_path = tmp_path / "platform.db"
     store = SQLiteStore(db_path)
     agent_os = AgentOS(store)
-    agent = agent_os.register_agent(Agent(name="persistent-agent", role=AgentRole.MONITORING))
+    agent = agent_os.register_agent(
+        Agent(name="persistent-agent", role=AgentRole.MONITORING)
+    )
     agent_os.create_task(AgentTask(agent_id=agent.id, kind="portfolio_sync"))
-    message = agent_os.send_message(AgentMessage(agent_id=agent.id, kind="notice", content="check orders"))
+    message = agent_os.send_message(
+        AgentMessage(agent_id=agent.id, kind="notice", content="check orders")
+    )
 
     reloaded = SQLiteStore(db_path)
     reloaded_os = AgentOS(reloaded)
@@ -37,7 +53,9 @@ def test_sqlite_store_persists_order_workflow_state(tmp_path):
     db_path = tmp_path / "platform.db"
     store = SQLiteStore(db_path)
     agent_os = AgentOS(store)
-    agent = agent_os.register_agent(Agent(name="persistent-exec", role=AgentRole.EXECUTION))
+    agent = agent_os.register_agent(
+        Agent(name="persistent-exec", role=AgentRole.EXECUTION)
+    )
     workflow = OrderWorkflow(
         store,
         RiskEngine(),
@@ -52,11 +70,13 @@ def test_sqlite_store_persists_order_workflow_state(tmp_path):
             quantity=1,
             order_type=OrderType.LIMIT,
             limit_price=100,
+            protection_plan={"max_loss_pct": 5},
             rationale="persistence test",
         )
     )
 
     workflow.risk_review(proposal.id)
+    workflow.protection_review(proposal.id)
     asyncio.run(workflow.broker_review(proposal.id))
     workflow.approve_for_execution(proposal.id)
     asyncio.run(workflow.submit(proposal.id))
@@ -86,8 +106,12 @@ def test_sqlite_store_lists_proposals_and_messages(tmp_path):
     db_path = tmp_path / "platform.db"
     store = SQLiteStore(db_path)
     agent_os = AgentOS(store)
-    agent = agent_os.register_agent(Agent(name="query-persist-agent", role=AgentRole.MONITORING))
-    message = agent_os.send_message(AgentMessage(agent_id=agent.id, kind="notice", content="hello"))
+    agent = agent_os.register_agent(
+        Agent(name="query-persist-agent", role=AgentRole.MONITORING)
+    )
+    message = agent_os.send_message(
+        AgentMessage(agent_id=agent.id, kind="notice", content="hello")
+    )
     workflow = OrderWorkflow(
         store,
         RiskEngine(),
@@ -128,7 +152,9 @@ def test_sqlite_store_persists_backtest_records(tmp_path):
         )
         for index in range(40)
     ]
-    config = MomentumBacktestConfig(lookback=20, min_momentum=0.01, target_notional=1_000)
+    config = MomentumBacktestConfig(
+        lookback=20, min_momentum=0.01, target_notional=1_000
+    )
     result = MomentumBacktestEngine(config).run(bars)
     store = SQLiteStore(tmp_path / "platform.db")
     record = store.save_backtest(backtest_record_from_result(result, config))

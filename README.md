@@ -391,10 +391,18 @@ results (`broker.realized_results`) and the day's LLM tokens. Set
 dollar cost.
 
 A cycle never submits orders; policy-approved proposals stop at
-`approved_for_execution`. The execution policy approves a reviewed proposal only
-when `TRADING_PLATFORM_ALLOW_AUTO_SUBMIT` allows it: unset, it is on for the mock
-and paper brokers and off for a live broker. `TRADING_PLATFORM_MAX_REVIEWED_NOTIONAL`
-(default 1000) caps the notional it approves.
+`approved_for_execution`. `TRADING_PLATFORM_ALLOW_AUTO_SUBMIT`
+decides whether the platform may approve a reviewed proposal by itself: unset, it
+is on for the mock and paper brokers and off for a live broker. With it off the
+cycle stops at the policy with "manual execution approval required", and a person
+approves through `POST /orders/proposals/{id}/approve` (optional body
+`{"approved_by": "name"}`; the audit log records it, and approvals from the
+dashboard, which sends no name, are recorded as `operator`). A manual approval
+skips only that one check. The reviews must be recent: past
+`TRADING_PLATFORM_MAX_REVIEW_AGE_MINUTES` (default 60; 0 turns it off) run the
+risk, protection and broker reviews again before approving. Every approval, manual or automatic, needs approved risk,
+protection and broker reviews, and `TRADING_PLATFORM_MAX_REVIEWED_NOTIONAL`
+(default 1000) caps the notional either one approves.
 
 For a one-shot batch useful in local checks:
 
@@ -481,6 +489,15 @@ reach into containers, so use the file there. The dashboard's API address is
 fixed when the image is built (`NEXT_PUBLIC_API_BASE_URL`, default
 `http://localhost:8000`). Paste the API token into the dashboard as
 `localStorage.tradingPlatformApiToken`.
+
+On Linux, create the sign-in folder yourself before the first `docker compose up`
+and give it to the containers' user (uid 10001). If it is missing, Docker creates
+it owned by root, and the containers can't save a rotated refresh token:
+
+```bash
+mkdir -p ~/.quant-agent-trading-platform
+sudo chown 10001 ~/.quant-agent-trading-platform
+```
 
 ## Continuous integration
 

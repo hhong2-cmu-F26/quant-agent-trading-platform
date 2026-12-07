@@ -444,6 +444,22 @@ class SQLiteStore:
         ]
         return filter_documents(documents, symbol, kind, as_of, since, limit)
 
+    def list_research_document_symbols(self, kind: str) -> list[str]:
+        """Symbols with at least one stored document of ``kind`` (ids are kind:SYMBOL:hash)."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id FROM objects WHERE kind = ? AND id LIKE ?",
+                ("research_document", f"{kind}:%"),
+            ).fetchall()
+        prefix = f"{kind}:"
+        return sorted(
+            {
+                row["id"].split(":")[1]
+                for row in rows
+                if row["id"].startswith(prefix) and row["id"].count(":") >= 2
+            }
+        )
+
     def save_golden_case(self, case: GoldenCase) -> GoldenCase:
         self._put("golden_case", case.id, case)
         return case

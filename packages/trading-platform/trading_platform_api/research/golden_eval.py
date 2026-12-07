@@ -5,8 +5,9 @@ case's frozen bars, news and fundamentals: no vendor is called, no data is
 fetched, no portfolio or memory context is added. The same set therefore gives
 the same inputs every time, and two parameter sets can be compared case by case.
 
-The replay records the hit rate against the known outcome, mean alpha per
-rating, the evidence gate's pass rate and tokens. A research parameter change
+The replay records the hit rate against the known outcome, the mean outcome
+return per rating (alpha for settled decisions, the realized return for closed
+trades), the evidence gate's pass rate and tokens. A research parameter change
 needs such a result before it can be approved (``require_eval``).
 """
 
@@ -265,7 +266,8 @@ def summarize_eval(rows: list[dict[str, Any]]) -> dict[str, Any]:
         by_rating[rating] = {
             "count": len(mine),
             "hit_rate": _rate(hits),
-            "mean_alpha": sum(returns) / len(returns) if returns else None,
+            # alpha for settled cases, the realized return for closed trades
+            "mean_outcome_return": sum(returns) / len(returns) if returns else None,
         }
     signed = [
         DIRECTION[r["rating"]] * r["outcome_return"]

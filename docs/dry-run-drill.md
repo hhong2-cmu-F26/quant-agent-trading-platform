@@ -40,8 +40,14 @@ After it finishes:
 3. After 16:30 the scheduler settles decisions and writes the daily review.
    Ingest the day's bars (`market_data.ingest_bars`) so paper orders fill, then
    run `broker.reconcile_submitted` and `portfolio.sync`.
-4. Record in a drill log: the cycle's safety check, failed runs, tokens used,
-   orders proposed, submitted and filled, and anything you overrode.
+4. Check the day in the drill report: `python -m trading_platform_api.drill`
+   (or `GET /live/drill`). It judges each trading day from the platform's own
+   records: the cycle and its safety check, research runs that failed on a
+   budget or time limit, the audit events every run and proposal must have, and
+   whether submitted orders were filled or cancelled before the next cycle. It
+   lists tokens used and orders proposed and submitted, and it marks for review
+   anything only you can judge: proposals at `approved_for_execution` and
+   research failures other than a limit. Note anything you overrode.
 
 ## Pass criteria
 
@@ -57,8 +63,11 @@ All of these must hold on every day of the drill:
 - The audit log has a `research_run_started` / `completed` pair for every run
   and a `research_bridge_planned` event for every proposal.
 
-Restart the count after any code or configuration change that affects
-research, sizing or the order gates.
+The drill report counts the streak of passing trading days and restarts it
+after an approved parameter change. Restart it by hand after any code or
+configuration change that affects research, sizing or the order gates:
+`python -m trading_platform_api.drill --since <the first day after the change>`.
+The drill passes when the streak reaches ten.
 
 ## Before going live
 
@@ -66,7 +75,25 @@ research, sizing or the order gates.
   It must report every tool `ok`.
 - Set the live gateway with auto-submit still off. Run one more week with
   manual submission of small orders (notional under
-  `TRADING_PLATFORM_MAX_REVIEWED_NOTIONAL`).
+  `TRADING_PLATFORM_MAX_REVIEWED_NOTIONAL`). The cycle stops each proposal at
+  the policy; approve the ones you want with
+  `POST /orders/proposals/{id}/approve` and `{"approved_by": "<you>"}`, then
+  `POST /orders/proposals/{id}/submit`. The approval still needs passing risk,
+  protection and broker reviews, run within the last hour
+  (`TRADING_PLATFORM_MAX_REVIEW_AGE_MINUTES`); run them again for an older
+  proposal.
+- During that week the gateway records the live server's replies to orders,
+  exits, cancels, approvals and trade history. Then run
+  `python -m trading_platform_api.reply_check` (or `GET /live/replies`). It
+  reports each tool whose replies are missing a field the parser relies on, and
+  each tool with no real reply yet. Fix the parser for every problem it lists
+  before going further. Make sure the week includes a cancel, an exit order and a
+  closed trade, so every tool gets a real reply.
+- Check the live model with `GET /live/model-checks?since=<drill start>`. It
+  gives the evidence gate's pass rate and cited share on research runs, and how
+  often the desk and triage stopped at the tool-round cap. A low pass rate
+  means the live model cites in ways the checker misses. Read the held runs
+  before relying on the gate.
 - Only then decide whether `TRADING_PLATFORM_ALLOW_AUTO_SUBMIT=true` is
   warranted. Nothing in this repository submits an order on its own; that
   remains a manual step or an explicit `submit` call.

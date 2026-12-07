@@ -29,7 +29,9 @@ from trading_platform_api.store import InMemoryStore
 
 def build_submitted_buy(store, symbol="AAPL", quantity=10, price=100):
     agent_os = AgentOS(store)
-    agent = agent_os.register_agent(Agent(name=f"agent-{symbol}", role=AgentRole.EXECUTION))
+    agent = agent_os.register_agent(
+        Agent(name=f"agent-{symbol}", role=AgentRole.EXECUTION)
+    )
     workflow = OrderWorkflow(
         store,
         RiskEngine(),
@@ -44,10 +46,12 @@ def build_submitted_buy(store, symbol="AAPL", quantity=10, price=100):
             quantity=quantity,
             order_type=OrderType.LIMIT,
             limit_price=price,
+            protection_plan={"max_loss_pct": 5},
             rationale="reconciliation test",
         )
     )
     workflow.risk_review(proposal.id)
+    workflow.protection_review(proposal.id)
     asyncio.run(workflow.broker_review(proposal.id))
     workflow.approve_for_execution(proposal.id)
     return asyncio.run(workflow.submit(proposal.id))
@@ -151,4 +155,3 @@ def test_reconciled_position_persists_in_sqlite(tmp_path):
     assert position.quantity == 3
     assert position.average_price == 201
     assert proposal.status == "filled"
-

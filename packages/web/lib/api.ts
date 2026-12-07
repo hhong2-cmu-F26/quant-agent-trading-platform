@@ -482,8 +482,8 @@ export async function runPolicyReview(proposalId: string) {
   return postJson<OrderProposal>(`/orders/proposals/${proposalId}/policy-review`, {});
 }
 
-export async function approveOrderProposal(proposalId: string) {
-  return postJson<OrderProposal>(`/orders/proposals/${proposalId}/approve`, {});
+export async function approveOrderProposal(proposalId: string, approvedBy?: string) {
+  return postJson<OrderProposal>(`/orders/proposals/${proposalId}/approve`, { approved_by: approvedBy ?? null });
 }
 
 export async function submitOrderProposal(proposalId: string) {
@@ -611,7 +611,7 @@ export type EvalMetrics = {
   directional_count: number;
   hit_rate: number | null;
   mean_directional_alpha: number | null;
-  by_rating: Record<string, { count: number; hit_rate: number | null; mean_alpha: number | null }>;
+  by_rating: Record<string, { count: number; hit_rate: number | null; mean_outcome_return: number | null }>;
   gate_pass_rate: number | null;
   total_tokens: number;
   mean_tokens: number | null;

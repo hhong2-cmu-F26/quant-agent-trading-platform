@@ -28,11 +28,39 @@ from ..symbols import normalize_symbol
 QUARTER_LAG_DAYS = 45
 ANNUAL_LAG_DAYS = 90
 # Index tickers the router may be asked for, by the names other vendors use.
-INDEX_SYMBOLS = {"^GSPC": "SPX", "SPX": "SPX", "^SPX": "SPX", "^NDX": "NDX", "NDX": "NDX", "^VIX": "VIX",
-                 "VIX": "VIX", "^RUT": "RUT", "RUT": "RUT", "^DJI": "DJX", "DJX": "DJX"}
-INDICATORS = ("ema", "sma", "rsi", "momentum", "roc", "cci", "williams_r", "atr", "mfi", "adx",
-              "donchian_channels", "bollinger_bands", "macd", "keltner_channels", "supertrend", "vwap", "obv",
-              "pivot_points")
+INDEX_SYMBOLS = {
+    "^GSPC": "SPX",
+    "SPX": "SPX",
+    "^SPX": "SPX",
+    "^NDX": "NDX",
+    "NDX": "NDX",
+    "^VIX": "VIX",
+    "VIX": "VIX",
+    "^RUT": "RUT",
+    "RUT": "RUT",
+    "^DJI": "DJX",
+    "DJX": "DJX",
+}
+INDICATORS = (
+    "ema",
+    "sma",
+    "rsi",
+    "momentum",
+    "roc",
+    "cci",
+    "williams_r",
+    "atr",
+    "mfi",
+    "adx",
+    "donchian_channels",
+    "bollinger_bands",
+    "macd",
+    "keltner_channels",
+    "supertrend",
+    "vwap",
+    "obv",
+    "pivot_points",
+)
 
 ToolCall = Callable[[str, dict[str, Any]], dict[str, Any]]
 
@@ -98,49 +126,110 @@ class RobinhoodResearchVendor:
         if index:
             return self._index_bars(symbol, index, start, end_exclusive)
         canonical = normalize_symbol(symbol)
-        data = self._call("get_equity_historicals", {"symbols": [canonical], "start_time": start,
-                                                     "end_time": end_exclusive, "interval": "day",
-                                                     "adjustment_type": "none"})
+        data = self._call(
+            "get_equity_historicals",
+            {
+                "symbols": [canonical],
+                "start_time": start,
+                "end_time": end_exclusive,
+                "interval": "day",
+                "adjustment_type": "none",
+            },
+        )
         bars = []
         for result in data.get("results") or []:
             for bar in result.get("bars") or []:
                 if bar.get("interpolated"):
                     continue
-                values = [_num(bar.get(k)) for k in ("open_price", "high_price", "low_price", "close_price")]
+                values = [
+                    _num(bar.get(k))
+                    for k in ("open_price", "high_price", "low_price", "close_price")
+                ]
                 if None in values:
                     continue
-                bars.append(PriceBar(symbol=canonical, timestamp=datetime.fromisoformat(
-                    bar["begins_at"].replace("Z", "+00:00")), open=values[0], high=values[1], low=values[2],
-                    close=values[3], volume=_num(bar.get("volume")) or 0.0, price_basis="as_traded"))
+                bars.append(
+                    PriceBar(
+                        symbol=canonical,
+                        timestamp=datetime.fromisoformat(
+                            bar["begins_at"].replace("Z", "+00:00")
+                        ),
+                        open=values[0],
+                        high=values[1],
+                        low=values[2],
+                        close=values[3],
+                        volume=_num(bar.get("volume")) or 0.0,
+                        price_basis="as_traded",
+                    )
+                )
         if not bars:
-            raise NoMarketDataError(symbol, canonical, f"Robinhood has no daily bars {start}..{end}")
+            raise NoMarketDataError(
+                symbol, canonical, f"Robinhood has no daily bars {start}..{end}"
+            )
         return bars
 
-    def _index_bars(self, symbol: str, index: str, start: str, end_exclusive: str) -> list[PriceBar]:
+    def _index_bars(
+        self, symbol: str, index: str, start: str, end_exclusive: str
+    ) -> list[PriceBar]:
         if index not in self._index_ids:
             found = self._call("get_indexes", {"symbols": index}).get("indexes") or []
-            match = next((i for i in found if str(i.get("symbol", "")).upper() == index and i.get("id")), None)
+            match = next(
+                (
+                    i
+                    for i in found
+                    if str(i.get("symbol", "")).upper() == index and i.get("id")
+                ),
+                None,
+            )
             if match is None:
                 raise NoMarketDataError(symbol, index, "Robinhood lists no such index")
             self._index_ids[index] = match["id"]
         bars, cursor = [], date.fromisoformat(start)
         stop = date.fromisoformat(end_exclusive)
-        while cursor < stop:  # the index tool allows at most ~4 years of daily bars per call
+        while (
+            cursor < stop
+        ):  # the index tool allows at most ~4 years of daily bars per call
             chunk_end = min(stop, cursor + timedelta(days=1400))
-            data = self._call("get_index_historicals", {"instrument_ids": [self._index_ids[index]],
-                                                        "start_time": cursor.isoformat(),
-                                                        "end_time": chunk_end.isoformat(), "interval": "day"})
+            data = self._call(
+                "get_index_historicals",
+                {
+                    "instrument_ids": [self._index_ids[index]],
+                    "start_time": cursor.isoformat(),
+                    "end_time": chunk_end.isoformat(),
+                    "interval": "day",
+                },
+            )
             for result in data.get("results") or []:
                 for bar in result.get("bars") or []:
-                    values = [_num(bar.get(k)) for k in ("open_value", "high_value", "low_value", "close_value")]
+                    values = [
+                        _num(bar.get(k))
+                        for k in (
+                            "open_value",
+                            "high_value",
+                            "low_value",
+                            "close_value",
+                        )
+                    ]
                     if bar.get("interpolated") or None in values:
                         continue
-                    bars.append(PriceBar(symbol=symbol.upper(), timestamp=datetime.fromisoformat(
-                        bar["begins_at"].replace("Z", "+00:00")), open=values[0], high=values[1], low=values[2],
-                        close=values[3], volume=0.0, price_basis="as_traded"))
+                    bars.append(
+                        PriceBar(
+                            symbol=symbol.upper(),
+                            timestamp=datetime.fromisoformat(
+                                bar["begins_at"].replace("Z", "+00:00")
+                            ),
+                            open=values[0],
+                            high=values[1],
+                            low=values[2],
+                            close=values[3],
+                            volume=0.0,
+                            price_basis="as_traded",
+                        )
+                    )
             cursor = chunk_end
         if not bars:
-            raise NoMarketDataError(symbol, index, f"Robinhood has no index bars {start}..{end_exclusive}")
+            raise NoMarketDataError(
+                symbol, index, f"Robinhood has no index bars {start}..{end_exclusive}"
+            )
         return bars
 
     # -- research text ----------------------------------------------------------------
@@ -148,7 +237,10 @@ class RobinhoodResearchVendor:
     def earnings(self, ticker: str, as_of_date: str) -> str:
         canonical = normalize_symbol(ticker)
         as_of = date.fromisoformat(as_of_date)
-        results = self._call("get_earnings_results", {"symbol": canonical}).get("results") or []
+        results = (
+            self._call("get_earnings_results", {"symbol": canonical}).get("results")
+            or []
+        )
         if not results:
             raise NoMarketDataError(ticker, canonical, "no earnings history")
         lines, upcoming = [], None
@@ -161,15 +253,27 @@ class RobinhoodResearchVendor:
                 continue
             if when <= as_of and eps.get("actual") not in (None, ""):
                 estimate, actual = _num(eps.get("estimate")), _num(eps.get("actual"))
-                surprise = (f"{(actual - estimate) / abs(estimate) * 100:+.1f}%" if estimate and actual is not None
-                            else "n/a")
-                lines.append(f"| {label} | {when} {report.get('timing') or ''} | {_fmt(estimate)} | {_fmt(actual)} | "
-                             f"{surprise} |")
+                surprise = (
+                    f"{(actual - estimate) / abs(estimate) * 100:+.1f}%"
+                    if estimate and actual is not None
+                    else "n/a"
+                )
+                lines.append(
+                    f"| {label} | {when} {report.get('timing') or ''} | {_fmt(estimate)} | {_fmt(actual)} | "
+                    f"{surprise} |"
+                )
             elif when > as_of and upcoming is None and not is_historical(as_of_date):
-                upcoming = f"{label} expected {when} {report.get('timing') or ''}".strip() + (
-                    "" if report.get("verified") else " (tentative)")
-        out = [f"# Earnings history for {canonical} (point-in-time as of {as_of_date}; source: Robinhood)", "",
-               "| Quarter | Reported | EPS estimate | EPS actual | Surprise |", "|---|---|---|---|---|", *lines]
+                upcoming = (
+                    f"{label} expected {when} {report.get('timing') or ''}".strip()
+                    + ("" if report.get("verified") else " (tentative)")
+                )
+        out = [
+            f"# Earnings history for {canonical} (point-in-time as of {as_of_date}; source: Robinhood)",
+            "",
+            "| Quarter | Reported | EPS estimate | EPS actual | Surprise |",
+            "|---|---|---|---|---|",
+            *lines,
+        ]
         if not lines:
             out.append("| (no report on or before this date) | | | | |")
         if upcoming:
@@ -181,81 +285,161 @@ class RobinhoodResearchVendor:
         period = "annual" if (freq or "").lower().startswith("annual") else "quarterly"
         lag = ANNUAL_LAG_DAYS if period == "annual" else QUARTER_LAG_DAYS
         as_of = date.fromisoformat(as_of_date)
-        results = self._call("get_financials", {"symbols": [canonical], "period": period, "limit": 12}).get(
-            "results") or []
+        results = (
+            self._call(
+                "get_financials",
+                {"symbols": [canonical], "period": period, "limit": 12},
+            ).get("results")
+            or []
+        )
         rows = (results[0] or {}).get("financials") if results else None
         if not rows:
             raise NoMarketDataError(ticker, canonical, "no reported financials")
-        kept = [r for r in rows if (_day(r.get("period_end_date")) or as_of) + timedelta(days=lag) <= as_of][:8]
-        out = [f"# Reported financials for {canonical} ({period}; point-in-time as of {as_of_date}; source: Robinhood)",
-               f"Periods ending within {lag} days of the date are omitted: Robinhood dates figures by period end, "
-               "and companies file weeks later.", "",
-               "| Period end | Fiscal | Revenue | Gross profit | Net income | Net margin % |", "|---|---|---|---|---|---|"]
+        kept = [
+            r
+            for r in rows
+            if (_day(r.get("period_end_date")) or as_of) + timedelta(days=lag) <= as_of
+        ][:8]
+        out = [
+            f"# Reported financials for {canonical} ({period}; point-in-time as of {as_of_date}; source: Robinhood)",
+            f"Periods ending within {lag} days of the date are omitted: Robinhood dates figures by period end, "
+            "and companies file weeks later.",
+            "",
+            "| Period end | Fiscal | Revenue | Gross profit | Net income | Net margin % |",
+            "|---|---|---|---|---|---|",
+        ]
         for r in kept:
-            fiscal = f"FY{r.get('fiscal_year')}" + (f" Q{r['fiscal_quarter']}" if r.get("fiscal_quarter") else "")
-            out.append(f"| {r.get('period_end_date')} | {fiscal} | {_fmt(r.get('revenue'))} | "
-                       f"{_fmt(r.get('gross_profit'))} | {_fmt(r.get('net_income'))} | {_fmt(r.get('net_margin'))} |")
+            fiscal = f"FY{r.get('fiscal_year')}" + (
+                f" Q{r['fiscal_quarter']}" if r.get("fiscal_quarter") else ""
+            )
+            out.append(
+                f"| {r.get('period_end_date')} | {fiscal} | {_fmt(r.get('revenue'))} | "
+                f"{_fmt(r.get('gross_profit'))} | {_fmt(r.get('net_income'))} | {_fmt(r.get('net_margin'))} |"
+            )
         if not kept:
-            out.append("| (no period old enough to have been filed by this date) | | | | | |")
+            out.append(
+                "| (no period old enough to have been filed by this date) | | | | | |"
+            )
         return "\n".join(out)
 
     def analyst_ratings(self, ticker: str, as_of_date: str | None) -> str:
         canonical = normalize_symbol(ticker)
         if is_historical(as_of_date):
-            return (f"# Analyst ratings for {canonical}\n# Point-in-time as of: {as_of_date}\n\n"
-                    "Withheld for this date: Robinhood serves only today's ratings and price targets, which would "
-                    f"put post-decision information into a {as_of_date} analysis.")
-        results = self._call("get_equity_analyst_ratings", {"symbols": [canonical]}).get("results") or []
+            return (
+                f"# Analyst ratings for {canonical}\n# Point-in-time as of: {as_of_date}\n\n"
+                "Withheld for this date: Robinhood serves only today's ratings and price targets, which would "
+                f"put post-decision information into a {as_of_date} analysis."
+            )
+        results = (
+            self._call("get_equity_analyst_ratings", {"symbols": [canonical]}).get(
+                "results"
+            )
+            or []
+        )
         ratings = (results[0] or {}).get("ratings") if results else None
         if not ratings:
             raise NoMarketDataError(ticker, canonical, "no analyst coverage")
-        buy, hold, sell = (int(_num(ratings.get(k)) or 0) for k in
-                           ("num_buy_ratings", "num_hold_ratings", "num_sell_ratings"))
-        targets = [ratings.get(k) for k in ("low_price_target", "mean_price_target", "high_price_target")]
-        target_line = ("Price targets: not available" if all(t in (None, "") for t in targets) else
-                       f"Price targets: low {_fmt(targets[0])}, mean {_fmt(targets[1])}, high {_fmt(targets[2])}")
-        return (f"# Analyst ratings for {canonical} (as of {ratings.get('updated_at', 'today')}; source: Robinhood)\n\n"
-                f"Buy {buy} / Hold {hold} / Sell {sell} ({buy + hold + sell} analysts)\n{target_line}")
+        buy, hold, sell = (
+            int(_num(ratings.get(k)) or 0)
+            for k in ("num_buy_ratings", "num_hold_ratings", "num_sell_ratings")
+        )
+        targets = [
+            ratings.get(k)
+            for k in ("low_price_target", "mean_price_target", "high_price_target")
+        ]
+        target_line = (
+            "Price targets: not available"
+            if all(t in (None, "") for t in targets)
+            else f"Price targets: low {_fmt(targets[0])}, mean {_fmt(targets[1])}, high {_fmt(targets[2])}"
+        )
+        return (
+            f"# Analyst ratings for {canonical} (as of {ratings.get('updated_at', 'today')}; source: Robinhood)\n\n"
+            f"Buy {buy} / Hold {hold} / Sell {sell} ({buy + hold + sell} analysts)\n{target_line}"
+        )
 
     def fundamentals(self, ticker: str, as_of_date: str | None) -> str:
         canonical = normalize_symbol(ticker)
         withheld = withhold_live_profile(as_of_date, canonical)
         if withheld:
             return withheld
-        results = self._call("get_equity_fundamentals", {"symbols": [canonical]}).get("results") or []
+        results = (
+            self._call("get_equity_fundamentals", {"symbols": [canonical]}).get(
+                "results"
+            )
+            or []
+        )
         info = results[0] if results else None
         if not info:
             raise NoMarketDataError(ticker, canonical, "no fundamentals")
-        fields = [("Sector", info.get("sector")), ("Industry", info.get("industry")),
-                  ("Market cap", _fmt(info.get("market_cap"))), ("P/E", _fmt(info.get("pe_ratio"))),
-                  ("P/B", _fmt(info.get("pb_ratio"))), ("Dividend yield %", _fmt(info.get("dividend_yield"))),
-                  ("52-week high", f"{_fmt(info.get('high_52_weeks'))} on {info.get('high_52_weeks_date')}"),
-                  ("52-week low", f"{_fmt(info.get('low_52_weeks'))} on {info.get('low_52_weeks_date')}"),
-                  ("Average volume (30d)", _fmt(info.get("average_volume_30_days"))),
-                  ("Shares outstanding", _fmt(info.get("shares_outstanding")))]
-        return f"# Company fundamentals for {canonical} (today; source: Robinhood)\n\n" + "\n".join(
-            f"{label}: {value}" for label, value in fields if value not in (None, "", "n/a"))
+        fields = [
+            ("Sector", info.get("sector")),
+            ("Industry", info.get("industry")),
+            ("Market cap", _fmt(info.get("market_cap"))),
+            ("P/E", _fmt(info.get("pe_ratio"))),
+            ("P/B", _fmt(info.get("pb_ratio"))),
+            ("Dividend yield %", _fmt(info.get("dividend_yield"))),
+            (
+                "52-week high",
+                f"{_fmt(info.get('high_52_weeks'))} on {info.get('high_52_weeks_date')}",
+            ),
+            (
+                "52-week low",
+                f"{_fmt(info.get('low_52_weeks'))} on {info.get('low_52_weeks_date')}",
+            ),
+            ("Average volume (30d)", _fmt(info.get("average_volume_30_days"))),
+            ("Shares outstanding", _fmt(info.get("shares_outstanding"))),
+        ]
+        return (
+            f"# Company fundamentals for {canonical} (today; source: Robinhood)\n\n"
+            + "\n".join(
+                f"{label}: {value}"
+                for label, value in fields
+                if value not in (None, "", "n/a")
+            )
+        )
 
-    def technical_indicator(self, ticker: str, indicator: str, as_of_date: str, look_back_days: int = 30,
-                            period: int | None = None) -> str:
+    def technical_indicator(
+        self,
+        ticker: str,
+        indicator: str,
+        as_of_date: str,
+        look_back_days: int = 30,
+        period: int | None = None,
+    ) -> str:
         canonical = normalize_symbol(ticker)
         indicator = indicator.strip().lower()
         if indicator not in INDICATORS:
             return f"Unknown indicator {indicator!r}; choose one of: {', '.join(INDICATORS)}"
         as_of = date.fromisoformat(as_of_date)
         warmup = max(60, 3 * (period or 26))
-        args = {"symbols": [canonical], "type": indicator, "interval": "day",
-                "start_time": (as_of - timedelta(days=look_back_days + warmup)).isoformat(),
-                "end_time": (as_of + timedelta(days=1)).isoformat(), "output": f"last:{max(1, look_back_days)}"}
-        if period is not None and indicator not in {"macd", "vwap", "obv", "pivot_points"}:
+        args = {
+            "symbols": [canonical],
+            "type": indicator,
+            "interval": "day",
+            "start_time": (as_of - timedelta(days=look_back_days + warmup)).isoformat(),
+            "end_time": (as_of + timedelta(days=1)).isoformat(),
+            "output": f"last:{max(1, look_back_days)}",
+        }
+        if period is not None and indicator not in {
+            "macd",
+            "vwap",
+            "obv",
+            "pivot_points",
+        }:
             args["period"] = period
-        results = self._call("get_equity_technical_indicators", args).get("results") or []
+        results = (
+            self._call("get_equity_technical_indicators", args).get("results") or []
+        )
         indicators = (results[0] or {}).get("indicators") if results else None
         if not indicators:
             raise NoMarketDataError(ticker, canonical, f"no {indicator} values")
-        lines = [f"# {indicator.upper()} for {canonical}, daily, through {as_of_date} (source: Robinhood)"]
+        lines = [
+            f"# {indicator.upper()} for {canonical}, daily, through {as_of_date} (source: Robinhood)"
+        ]
         for series in indicators:
-            lines.append(f"## {series.get('type', indicator)} {series.get('params') or ''}".rstrip())
+            lines.append(
+                f"## {series.get('type', indicator)} {series.get('params') or ''}".rstrip()
+            )
             for point in series.get("series") or []:
                 when = _day(point.get("begins_at"))
                 if when is None or when > as_of:
@@ -265,22 +449,53 @@ class RobinhoodResearchVendor:
                 lines.append(f"{when}: {rendered}")
         return "\n".join(lines)
 
-    def politician_trades(self, ticker: str, as_of_date: str | None, limit: int = 15) -> str:
+    def politician_trade_rows(self, ticker: str) -> list[dict[str, Any]]:
+        """Every disclosed politician trade in ``ticker`` as served (for ingestion)."""
         canonical = normalize_symbol(ticker)
-        trades = self._call("get_politician_trades", {"equity_symbol": canonical}).get("trades") or []
+        trades = (
+            self._call("get_politician_trades", {"equity_symbol": canonical}).get(
+                "trades"
+            )
+            or []
+        )
+        return [t for t in trades if isinstance(t, dict)]
+
+    def politician_trades(
+        self, ticker: str, as_of_date: str | None, limit: int = 15
+    ) -> str:
+        canonical = normalize_symbol(ticker)
+        trades = (
+            self._call("get_politician_trades", {"equity_symbol": canonical}).get(
+                "trades"
+            )
+            or []
+        )
         cutoff = date.fromisoformat(as_of_date) if as_of_date else None
-        kept = [t for t in trades if cutoff is None or ((_day(t.get("disclosure_date")) or cutoff) <= cutoff
-                                                        and t.get("disclosure_date"))]
-        out = [f"# Disclosed politician trades in {canonical} (source: Tip Ranks via Robinhood; "
-               f"disclosed on or before {as_of_date or 'today'})",
-               "Amounts are disclosed ranges; disclosures lag trades by up to 45 days. Historical information, "
-               "not a signal of current positioning.", "",
-               "| Traded | Disclosed | Politician | Party | Type | Amount range |", "|---|---|---|---|---|---|"]
+        kept = [
+            t
+            for t in trades
+            if cutoff is None
+            or (
+                (_day(t.get("disclosure_date")) or cutoff) <= cutoff
+                and t.get("disclosure_date")
+            )
+        ]
+        out = [
+            f"# Disclosed politician trades in {canonical} (source: Tip Ranks via Robinhood; "
+            f"disclosed on or before {as_of_date or 'today'})",
+            "Amounts are disclosed ranges; disclosures lag trades by up to 45 days. Historical information, "
+            "not a signal of current positioning.",
+            "",
+            "| Traded | Disclosed | Politician | Party | Type | Amount range |",
+            "|---|---|---|---|---|---|",
+        ]
         for t in kept[:limit]:
             amount = t.get("amount_range") or {}
-            out.append(f"| {t.get('transaction_date')} | {t.get('disclosure_date')} | {t.get('politician_name')} | "
-                       f"{t.get('party')} | {t.get('transaction_type')} | "
-                       f"${_fmt(amount.get('min'))}-${_fmt(amount.get('max'))} |")
+            out.append(
+                f"| {t.get('transaction_date')} | {t.get('disclosure_date')} | {t.get('politician_name')} | "
+                f"{t.get('party')} | {t.get('transaction_type')} | "
+                f"${_fmt(amount.get('min'))}-${_fmt(amount.get('max'))} |"
+            )
         if not kept:
             out.append("| (none disclosed by this date) | | | | | |")
         return "\n".join(out)

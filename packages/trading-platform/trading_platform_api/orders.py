@@ -2,7 +2,13 @@ from __future__ import annotations
 
 from .broker import BrokerGateway
 from .execution_policy import ExecutionPolicy
-from .models import OrderProposal, OrderProposalCreate, OrderSide, ProposalStatus, utc_now
+from .models import (
+    OrderProposal,
+    OrderProposalCreate,
+    OrderSide,
+    ProposalStatus,
+    utc_now,
+)
 from .protection import ProtectionService
 from .risk import RiskEngine
 from .store import Repository
@@ -23,21 +29,32 @@ class OrderWorkflow:
         self.protection = ProtectionService(store)
         from .protective_orders import ProtectiveOrderConfig, ProtectiveOrderService
 
-        self.protective = ProtectiveOrderService(store, broker, ProtectiveOrderConfig.from_env())
+        self.protective = ProtectiveOrderService(
+            store, broker, ProtectiveOrderConfig.from_env()
+        )
 
     def create_proposal(self, request: OrderProposalCreate) -> OrderProposal:
         proposal = self._prepare_proposal(request)
         self.store.add_proposal(proposal)
-        self.store.audit("order_proposed", proposal_id=proposal.id, agent_id=proposal.agent_id)
+        self.store.audit(
+            "order_proposed", proposal_id=proposal.id, agent_id=proposal.agent_id
+        )
         return proposal
 
     def record_research_plan(
-        self, run_id: str, request: OrderProposalCreate | None, outcome: str,
+        self,
+        run_id: str,
+        request: OrderProposalCreate | None,
+        outcome: str,
     ) -> tuple[str | None, bool]:
         proposal = self._prepare_proposal(request) if request is not None else None
-        proposal_id, recorded = self.store.record_research_plan(run_id, proposal, outcome)
+        proposal_id, recorded = self.store.record_research_plan(
+            run_id, proposal, outcome
+        )
         if recorded and proposal is not None:
-            self.store.audit("order_proposed", proposal_id=proposal.id, agent_id=proposal.agent_id)
+            self.store.audit(
+                "order_proposed", proposal_id=proposal.id, agent_id=proposal.agent_id
+            )
         return proposal_id, recorded
 
     def _prepare_proposal(self, request: OrderProposalCreate) -> OrderProposal:
@@ -51,7 +68,11 @@ class OrderWorkflow:
         proposal = self._get(proposal_id)
         decision = self.risk.review(proposal)
         proposal.risk = decision
-        proposal.status = ProposalStatus.RISK_APPROVED if decision.approved else ProposalStatus.RISK_REJECTED
+        proposal.status = (
+            ProposalStatus.RISK_APPROVED
+            if decision.approved
+            else ProposalStatus.RISK_REJECTED
+        )
         proposal.updated_at = utc_now()
         self.store.save_proposal(proposal)
         self.store.audit(
@@ -100,13 +121,23 @@ class OrderWorkflow:
         )
         return proposal
 
-    def approve_for_execution(self, proposal_id: str) -> OrderProposal:
+    def approve_for_execution(
+        self, proposal_id: str, approved_by: str | None = None
+    ) -> OrderProposal:
+        """Approve a reviewed proposal for submission.
+
+        ``approved_by`` names the person approving it by hand (the API's ``/approve``).
+        Without it the platform approves on its own, which needs
+        ``TRADING_PLATFORM_ALLOW_AUTO_SUBMIT``. Either way the risk, protection and
+        broker reviews must have passed and the policy's other checks apply.
+        """
+        approved_by = (approved_by or "").strip() or None
         proposal = self._get(proposal_id)
         if proposal.status != ProposalStatus.BROKER_REVIEWED:
             raise ValueError("proposal must be broker reviewed before approval")
         if not proposal.broker_review or not proposal.broker_review.approved:
             raise ValueError("broker review did not approve proposal")
-        decision = self.execution_policy.evaluate(proposal)
+        decision = self.execution_policy.evaluate(proposal, approved_by=approved_by)
         proposal.execution_policy = decision
         if not decision.approved:
             proposal.updated_at = utc_now()
@@ -115,12 +146,20 @@ class OrderWorkflow:
                 "order_execution_policy_blocked",
                 proposal_id=proposal.id,
                 reasons=decision.reasons,
+                approved_by=approved_by,
             )
-            raise ValueError(f"execution policy blocked proposal: {', '.join(decision.reasons)}")
+            raise ValueError(
+                f"execution policy blocked proposal: {', '.join(decision.reasons)}"
+            )
         proposal.status = ProposalStatus.APPROVED_FOR_EXECUTION
         proposal.updated_at = utc_now()
         self.store.save_proposal(proposal)
-        self.store.audit("order_approved_for_execution", proposal_id=proposal.id)
+        self.store.audit(
+            "order_approved_for_execution",
+            proposal_id=proposal.id,
+            approval="manual" if approved_by else "automatic",
+            approved_by=approved_by,
+        )
         return proposal
 
     async def submit(self, proposal_id: str) -> OrderProposal:
@@ -129,11 +168,18 @@ class OrderWorkflow:
             raise ValueError("proposal must be approved for execution")
         if not proposal.execution_policy or not proposal.execution_policy.approved:
             raise ValueError("proposal must have approved execution policy")
+        if not proposal.protection or not proposal.protection.approved:
+            # approvals from before the policy checked protection
+            raise ValueError("proposal must have an approved protection review")
         if proposal.side == OrderSide.SELL and self.broker.supports_protective_orders:
             # The broker would reserve the shares for the exit, and both could execute.
             cancelled = await self.protective.cancel_for_exit(proposal)
             if cancelled:
-                self.store.audit("exits_cancelled_for_sell", proposal_id=proposal.id, cancelled=cancelled)
+                self.store.audit(
+                    "exits_cancelled_for_sell",
+                    proposal_id=proposal.id,
+                    cancelled=cancelled,
+                )
         receipt = await self.broker.place_equity_order(proposal)
         proposal.execution = receipt
         proposal.status = ProposalStatus.SUBMITTED
@@ -153,7 +199,9 @@ class OrderWorkflow:
             raise ValueError("proposal must be submitted before cancellation")
         if not proposal.execution:
             raise ValueError("proposal has no broker order to cancel")
-        receipt = await self.broker.cancel_equity_order(proposal.execution.broker_order_id)
+        receipt = await self.broker.cancel_equity_order(
+            proposal.execution.broker_order_id
+        )
         proposal.execution = receipt
         proposal.status = ProposalStatus.CANCELLED
         proposal.updated_at = utc_now()

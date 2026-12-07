@@ -308,7 +308,7 @@ Agents stay read-only. Nothing in this phase places or changes an order.
 - **K.4 Later items:**
   - **Ask the desk:** a read-only chat about what the platform did.
   - **Dynamic specialists:** a planner narrows the analysts per symbol and day. Its approval needs an eval that beats the fixed graph.
-  - **Entity graph:** links between companies, sectors, suppliers, fund holdings and politicians, built from stored documents, as an analyst tool.
+  - **Entity graph:** links between companies, sectors, suppliers, fund holdings and politicians, built in code from stored documents (news, fundamentals, holders, politician trades) read point-in-time. Given to the fundamentals analyst as a tool.
 
 **Done when:**
 
@@ -318,14 +318,16 @@ Agents stay read-only. Nothing in this phase places or changes an order.
 
 ### Phase L: Live rollout
 
-Operator steps, run against the real broker.
+Operator steps, run against the paper broker and then the real broker, with code that judges each step from the platform's records.
 
 - **Dry-run drill** ([dry-run-drill.md](dry-run-drill.md)):
-  1. ten trading days of paper cycles with no safety-check errors
+  1. ten trading days of paper cycles that meet the runbook's pass criteria, judged by the drill report (`trading_platform_api.drill`, `GET /live/drill`)
   2. then a week of small manual live orders
   3. only after that, consider auto-submit
-- **Verify real replies:** check the reply shapes of order placement, exit orders, approvals and trade history against real responses.
-- **Watch the evidence gate and the desk on a live model:** the cited share, and answers that stop at the tool-round cap.
+- **Verify real replies:** the live gateway records the replies to order placement, exits, cancels, approvals and trade history. `trading_platform_api.reply_check` lists every field the parser relies on that a real reply lacks.
+- **Watch the evidence gate and the desk on a live model:** `GET /live/model-checks` gives the gate's pass rate and cited share, and how often the desk and triage stop at the tool-round cap.
+
+**Done when:** the drill report shows ten passing days, `reply_check` reports every tool verified, and the live-model figures have been read and accepted.
 
 ## 5. Order
 
