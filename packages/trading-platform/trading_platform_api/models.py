@@ -589,3 +589,18 @@ class TriageCase(BaseModel):
     review_note: str = ""
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
+
+
+class DeskQuestion(BaseModel):
+    """A question asked of the desk and its answer, with the evidence the answer cites."""
+
+    id: str = Field(default_factory=lambda: new_id("desk"))
+    question: str
+    asked_by: str | None = None
+    # answer, confidence, claims (readonly_agent.py); None when it failed.
+    answer: dict[str, Any] | None = None
+    error: str | None = None
+    evidence: list[dict[str, Any]] = Field(default_factory=list)
+    evidence_gate: dict[str, Any] | None = None
+    usage: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime = Field(default_factory=utc_now)

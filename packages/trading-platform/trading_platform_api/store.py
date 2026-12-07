@@ -26,6 +26,7 @@ from .models import (
     EvalRun,
     Incident,
     TriageCase,
+    DeskQuestion,
 )
 
 
@@ -189,6 +190,9 @@ class Repository(Protocol):
     def list_triage_cases(
         self, status: str | None = None, limit: int = 500
     ) -> list[TriageCase]: ...
+    def save_desk_question(self, question: DeskQuestion) -> DeskQuestion: ...
+    def get_desk_question(self, question_id: str) -> DeskQuestion | None: ...
+    def list_desk_questions(self, limit: int = 50) -> list[DeskQuestion]: ...
     def audit(self, event_type: str, **payload) -> None: ...
     def list_audit_events(self) -> list[dict]: ...
 
@@ -267,6 +271,7 @@ class InMemoryStore:
     eval_runs: dict[str, EvalRun] = field(default_factory=dict)
     incidents: dict[str, Incident] = field(default_factory=dict)
     triage_cases: dict[str, TriageCase] = field(default_factory=dict)
+    desk_questions: dict[str, DeskQuestion] = field(default_factory=dict)
     audit_events: list[dict] = field(default_factory=list)
     _research_plan_lock: Lock = field(
         default_factory=Lock, init=False, repr=False, compare=False
@@ -648,6 +653,17 @@ class InMemoryStore:
         self, status: str | None = None, limit: int = 500
     ) -> list[TriageCase]:
         return select_golden_cases(self.triage_cases.values(), status, limit)
+
+    def save_desk_question(self, question: DeskQuestion) -> DeskQuestion:
+        self.desk_questions[question.id] = question
+        return question
+
+    def get_desk_question(self, question_id: str) -> DeskQuestion | None:
+        return self.desk_questions.get(question_id)
+
+    def list_desk_questions(self, limit: int = 50) -> list[DeskQuestion]:
+        questions = list(self.desk_questions.values())
+        return sorted(questions, key=lambda q: q.created_at, reverse=True)[:limit]
 
     def audit(self, event_type: str, **payload) -> None:
         self.audit_events.append(

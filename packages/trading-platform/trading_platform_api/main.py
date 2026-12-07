@@ -1147,6 +1147,52 @@ async def run_triage_eval_route(request: TriageEvalRequest | None = None):
         raise bad_request(exc) from exc
 
 
+def _desk_agent():
+    from .desk import DeskAgent
+
+    return DeskAgent(
+        repository,
+        lambda: research_service.llms.deep,
+        max_run_seconds=research_service.settings.max_run_seconds,
+        daily_token_budget=research_service.settings.daily_token_budget,
+    )
+
+
+class DeskQuestionRequest(BaseModel):
+    question: str
+    asked_by: str | None = None
+
+
+@app.post("/desk/questions")
+async def ask_desk(request: DeskQuestionRequest):
+    """Ask the desk a question; it answers from stored records with checked citations."""
+    try:
+        return await asyncio.to_thread(
+            _desk_agent().ask, request.question, request.asked_by
+        )
+    except ValueError as exc:
+        raise bad_request(exc) from exc
+
+
+@app.get("/desk/questions")
+async def list_desk_questions(limit: int = 50):
+    """Questions and answers, newest first, without their evidence text."""
+    return {
+        "questions": [
+            q.model_dump(mode="json", exclude={"evidence"})
+            for q in repository.list_desk_questions(limit=limit)
+        ]
+    }
+
+
+@app.get("/desk/questions/{question_id}")
+async def get_desk_question(question_id: str):
+    question = repository.get_desk_question(question_id)
+    if not question:
+        raise HTTPException(status_code=404, detail="desk question not found")
+    return question
+
+
 @app.get("/market-data/bars/{symbol}")
 async def list_price_bars(symbol: str, limit: int = 200, as_of: datetime | None = None):
     return {"bars": repository.list_price_bars(symbol, limit=limit, as_of=as_of)}

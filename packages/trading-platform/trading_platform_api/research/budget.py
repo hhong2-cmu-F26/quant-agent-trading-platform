@@ -21,7 +21,9 @@ from ..store import Repository
 REFLECTION_USAGE_EVENT = "research_reflection_usage"
 # Token use of the triage agent (triage/agent.py), counted in the same daily budget.
 TRIAGE_USAGE_EVENT = "triage_usage"
-USAGE_EVENTS = {REFLECTION_USAGE_EVENT, TRIAGE_USAGE_EVENT}
+# Token use of the desk's answers (desk.py).
+DESK_USAGE_EVENT = "desk_usage"
+USAGE_EVENTS = {REFLECTION_USAGE_EVENT, TRIAGE_USAGE_EVENT, DESK_USAGE_EVENT}
 
 
 class BudgetExceeded(RuntimeError):

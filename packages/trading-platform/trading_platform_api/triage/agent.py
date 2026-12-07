@@ -21,7 +21,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
@@ -33,22 +32,15 @@ from ..models import (
     utc_now,
 )
 from ..store import Repository
-from ..research.agents.turn import _as_text
+from ..readonly_agent import opening_with_evidence, run_readonly_agent
 from ..research.budget import (
     TRIAGE_USAGE_EVENT,
     BudgetExceeded,
     RunGuard,
     tokens_spent_today,
 )
-from ..research.evidence import (
-    EvidenceLedger,
-    GateConfig,
-    check_claims,
-    label,
-    with_evidence,
-)
+from ..research.evidence import EvidenceLedger, GateConfig
 from ..research.schemas import Claim
-from ..research.structured import bind_structured, invoke_structured
 
 logger = logging.getLogger(__name__)
 
@@ -494,55 +486,24 @@ class TriageAgent:
         incident_id = ledger.add(
             "get_incident", {}, incident_text(kind, title, details, created_at)
         )
-        tools = with_evidence(
-            build_tools(self.store, self.safety_report, self.log_path, recorded), ledger
+        result = run_readonly_agent(
+            self._llm(),
+            system_prompt=SYSTEM_PROMPT,
+            opening=opening_with_evidence(ledger, incident_id, "get_incident"),
+            tools=build_tools(self.store, self.safety_report, self.log_path, recorded),
+            ledger=ledger,
+            schema=TriageDiagnosis,
+            final_prompt=FINAL_PROMPT,
+            guard=guard,
+            gate_config=self.gate_config,
+            max_tool_rounds=self.max_tool_rounds,
+            name="Triage",
         )
-        by_name = {t.name: t for t in tools}
-        llm = self._llm()
-        config = {"callbacks": [guard]}
-        messages: list[Any] = [
-            SystemMessage(content=SYSTEM_PROMPT),
-            HumanMessage(
-                content=label(incident_id, "get_incident", ledger.get(incident_id).text)
-            ),
-        ]
-        bound = llm.bind_tools(tools)
-        for _ in range(self.max_tool_rounds):
-            reply = bound.invoke(messages, config=config)
-            messages.append(reply)
-            if not getattr(reply, "tool_calls", None):
-                break
-            for call in reply.tool_calls:
-                chosen = by_name.get(call["name"])
-                output = (
-                    chosen.invoke(call.get("args") or {})
-                    if chosen is not None
-                    else f"<no tool named {call['name']}>"
-                )
-                messages.append(
-                    ToolMessage(
-                        content=str(output), tool_call_id=call["id"], name=call["name"]
-                    )
-                )
-
-        transcript = _as_text(messages)
-        prompt = transcript + [
-            HumanMessage(content=FINAL_PROMPT.format(index=ledger.index()))
-        ]
-        structured = bind_structured(llm, TriageDiagnosis, "Triage")
-        diagnosis = invoke_structured(
-            structured.with_config(config) if structured else None, prompt, "Triage"
-        )
-        evidence = [item.as_dict() for item in ledger.items()]
-        if diagnosis is None:
-            return {
-                "diagnosis": None,
-                "error": "the model returned no structured diagnosis",
-                "evidence": evidence,
-                "gate": None,
-            }
-        if isinstance(diagnosis, dict):
-            diagnosis = TriageDiagnosis.model_validate(diagnosis)
-        data = diagnosis.model_dump(mode="json")
-        gate = check_claims(data["claims"], ledger, self.gate_config)
-        return {"diagnosis": data, "error": None, "evidence": evidence, "gate": gate}
+        if result["answer"] is None:
+            result["error"] = "the model returned no structured diagnosis"
+        return {
+            "diagnosis": result["answer"],
+            "error": result["error"],
+            "evidence": result["evidence"],
+            "gate": result["gate"],
+        }
