@@ -43,7 +43,7 @@ Every deployable service and library lives under [packages/](packages/README.md)
 each with its own README:
 
 - [API](packages/api/README.md) serves the HTTP API and houses the backend tests.
-- [Worker](packages/worker/README.md) runs durable tasks and the scheduler.
+- The worker runs durable tasks and the scheduler from the shared package; see [Run Worker](#run-worker).
 - [Dashboard](packages/web/README.md) is the Next.js operator interface.
 - [Trading platform package](packages/trading-platform/README.md) contains the shared Python implementation.
 - [Design and operations docs](docs/) cover the platform as a whole.

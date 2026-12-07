@@ -2,7 +2,8 @@
 
 The `quant-agent-trading-platform` distribution provides the
 `trading_platform_api` import package for the [API](../api/README.md)
-and [worker](../worker/README.md). It contains the order and risk
+and the worker, which runs as `python -m trading_platform_api.ops.worker_service`
+([Run Worker](../../README.md#run-worker)). It contains the order and risk
 rules, broker adapters, research graph, market data, task processing, and
 persistence.
 

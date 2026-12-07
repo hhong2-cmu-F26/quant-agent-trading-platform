@@ -43,7 +43,7 @@ jobs:
                 continue
               fi
               case "$path" in
-                packages/api/*.py|packages/worker/*.py|packages/trading-platform/*.py) printf '%s\0' "$path" ;;
+                packages/api/*.py|packages/trading-platform/*.py) printf '%s\0' "$path" ;;
               esac
             done | xargs -0 -r python -m ruff format --check --force-exclude --target-version py311 --
 
@@ -62,7 +62,7 @@ jobs:
       - name: Lint the backend and tests
         run: >-
           python -m ruff check --output-format=github
-          packages/trading-platform/trading_platform_api packages/api/tests packages/worker
+          packages/trading-platform/trading_platform_api packages/api/tests
 
   pylint:
     runs-on: ubuntu-latest
@@ -81,7 +81,7 @@ jobs:
         env:
           PYLINTHOME: ${{ runner.temp }}/pylint
         # The file-lock implementation selects one of these modules at runtime.
-        run: python -m pylint --jobs=2 --errors-only --persistent=no --ignored-modules=fcntl,msvcrt packages/trading-platform/trading_platform_api packages/worker/run.py
+        run: python -m pylint --jobs=2 --errors-only --persistent=no --ignored-modules=fcntl,msvcrt packages/trading-platform/trading_platform_api
 
   test:
     runs-on: ubuntu-latest

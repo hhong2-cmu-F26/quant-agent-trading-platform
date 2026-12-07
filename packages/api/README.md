@@ -17,5 +17,5 @@ python -m pytest -q packages/api
 
 The API defaults to port 8000 and stores state under **data/**. Set
 `TRADING_PLATFORM_DB_PATH` to share a different database with the
-[worker](../worker/README.md). The [root README](../../README.md) documents
+[worker](../../README.md#run-worker). The [root README](../../README.md) documents
 broker configuration, API authentication, and Compose.
