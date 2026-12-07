@@ -289,3 +289,118 @@ def test_worker_ingests_relations_for_each_symbol():
     assert [r["holders"]["symbol"] for r in results] == ["AAPL", "MSFT"]
     assert all("skipped" in r["politician_trades"] for r in results)
     assert store.list_research_document_symbols("holders") == ["AAPL", "MSFT"]
+
+
+def test_names_match_case_sensitively():
+    store = InMemoryStore()
+    store.save_research_documents(
+        [
+            overview("TGT", "Target Corporation", "Consumer", "Discount Stores", 2),
+            overview("NVDA", "NVIDIA Corporation", "Technology", "Semiconductors", 2),
+            news("NVDA", "Upgrade", "Analysts raised the price target.", 5),
+            news("NVDA", "Retail", "Target will stock NVIDIA devices.", 6),
+        ]
+    )
+    edges = [
+        e for e in build_entity_graph(store, "2025-03-10").edges if e.relation == "news"
+    ]
+    assert [e.detail for e in edges] == ["mention: Retail"]
+
+
+def test_requested_symbol_survives_the_company_cap(monkeypatch):
+    import trading_platform_api.research.entity_graph as module
+
+    monkeypatch.setattr(module, "MAX_COMPANIES", 2)
+    store = InMemoryStore()
+    seeded(store)  # AAPL, AMD, NVDA, XOM
+    text = entity_links(store, "XOM", "2025-03-10")
+    assert "Exxon Mobil Corporation" in text and "first 2 followed" in text
+
+
+def test_politician_party_is_kept_and_news_is_listed_once():
+    store = InMemoryStore()
+    seeded(store)
+    for i, party in enumerate(["D", None]):
+        store.save_research_documents(
+            [
+                ResearchDocument(
+                    id=document_id("politician_trades", "NVDA", str(i)),
+                    kind="politician_trades",
+                    symbol="NVDA",
+                    title="Jane Doe",
+                    body=json.dumps(
+                        {"politician": "Jane Doe", "party": party, "type": "buy"}
+                    ),
+                    published_at=at(4 + i),
+                )
+            ]
+        )
+    # the same story stored under both companies
+    store.save_research_documents(
+        [news("AMD", "Chip demand", "NVIDIA (NASDAQ: NVDA) rose.", 5)]
+    )
+    text = entity_links(store, "NVDA", "2025-03-10")
+    assert text.count("Jane Doe (D)") == 2
+    assert text.count("Chip demand") == 1
+
+
+def test_one_failing_source_does_not_stop_relation_ingestion():
+    from trading_platform_api.broker import MockRobinhoodGateway
+    from trading_platform_api.models import AgentTask
+    from trading_platform_api.orders import OrderWorkflow
+    from trading_platform_api.risk import RiskEngine
+    from trading_platform_api.worker import MarketDataTaskHandlers
+
+    def down(symbol):
+        raise RuntimeError("MCP down")
+
+    store = InMemoryStore()
+    documents = DocumentIngestionService(
+        store, FakeYahoo(), clock=lambda: at(9), politician_trades=down
+    )
+    handlers = MarketDataTaskHandlers(
+        store,
+        OrderWorkflow(store, RiskEngine(), MockRobinhoodGateway()),
+        documents=documents,
+    )
+    task = AgentTask(
+        agent_id="a",
+        kind="market_data.ingest_relations",
+        payload={"symbols": ["AAPL", "MSFT"]},
+    )
+    results = handlers.ingest_relations(task)["results"]
+    assert [r["holders"]["saved"] for r in results] == [1, 1]
+    assert all("MCP down" in r["politician_trades"]["error"] for r in results)
+
+
+def test_robinhood_trades_source_is_built_on_first_use(monkeypatch):
+    import trading_platform_api.broker_factory as broker_factory
+    import trading_platform_api.data.vendors.robinhood as robinhood
+    from trading_platform_api.worker import robinhood_politician_trades
+
+    monkeypatch.delenv("TRADING_PLATFORM_DISABLED_VENDORS", raising=False)
+    monkeypatch.setattr(broker_factory, "robinhood_credentials_available", lambda: True)
+
+    def broken():
+        raise ValueError("bad transport settings")
+
+    monkeypatch.setattr(
+        robinhood.RobinhoodResearchVendor, "from_env", classmethod(lambda cls: broken())
+    )
+    fetch = robinhood_politician_trades()  # building the source doesn't touch Robinhood
+    assert fetch is not None
+    try:
+        fetch("AAPL")
+    except ValueError as exc:
+        assert "bad transport" in str(exc)
+    else:
+        raise AssertionError("expected the transport error on first use")
+
+
+def test_missing_report_date_is_none():
+    from trading_platform_api.data.vendors.yahoo_research import _day_text
+
+    assert _day_text(pd.NaT) is None
+    assert _day_text(float("nan")) is None
+    assert _day_text(pd.Timestamp("2024-12-31")) == "2024-12-31"
+    assert _day_text("2024-12-31T00:00:00") == "2024-12-31"

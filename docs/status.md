@@ -6,7 +6,7 @@ PR #25 and the entity graph in PR #26 (both open).
 
 CI runs on every PR: format, lint, pylint, the offline API tests, the
 dashboard type-check and build, and the compose check. On the PR #26 branch
-700 tests pass locally (one test is skipped on Windows, and one Bedrock test is
+706 tests pass locally (one test is skipped on Windows, and one Bedrock test is
 skipped without `langchain_aws`).
 
 ## Summary

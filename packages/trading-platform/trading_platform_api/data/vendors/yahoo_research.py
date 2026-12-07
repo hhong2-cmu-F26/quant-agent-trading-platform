@@ -276,11 +276,7 @@ class YahooResearchVendor:
                         "type": holder_type,
                         "pct_held": _number(record.get("pctHeld")),
                         "shares": _number(record.get("Shares")),
-                        "date_reported": (
-                            reported.date().isoformat()
-                            if hasattr(reported, "date")
-                            else (str(reported)[:10] if reported else None)
-                        ),
+                        "date_reported": _day_text(reported),
                     }
                 )
         return rows
@@ -289,6 +285,15 @@ class YahooResearchVendor:
         return (
             yf_retry(lambda: self.ticker_factory(normalize_symbol(ticker)).info) or {}
         )
+
+
+def _day_text(value: Any) -> str | None:
+    """YYYY-MM-DD from a timestamp or date string; None when missing (NaN or NaT)."""
+    if value is None or value != value:  # NaN and NaT are not equal to themselves
+        return None
+    if hasattr(value, "date"):
+        return value.date().isoformat()
+    return str(value)[:10] or None
 
 
 def _number(value: Any) -> float | None:

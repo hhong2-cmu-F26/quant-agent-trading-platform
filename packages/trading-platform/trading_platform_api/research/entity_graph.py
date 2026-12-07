@@ -140,7 +140,8 @@ def _mention_patterns(symbol: str, name: str | None) -> list[re.Pattern]:
         short = short_name(name)
         # one-word names shorter than four letters match too much ordinary text
         if len(short) >= 4:
-            patterns.append(re.compile(rf"\b{re.escape(short)}\b", re.IGNORECASE))
+            # case-sensitive: "Target" the company, not "price target"
+            patterns.append(re.compile(rf"\b{re.escape(short)}\b"))
     return patterns
 
 
@@ -153,9 +154,15 @@ def _relation(sentence: str) -> str:
 
 
 def build_entity_graph(
-    store: Repository, as_of: datetime | str, symbols: list[str] | None = None
+    store: Repository,
+    as_of: datetime | str,
+    symbols: list[str] | None = None,
+    focus: str | None = None,
 ) -> EntityGraph:
-    """The graph of what the store knew by ``as_of`` (a datetime, or a YYYY-MM-DD day's end)."""
+    """The graph of what the store knew by ``as_of`` (a datetime, or a YYYY-MM-DD day's end).
+
+    ``focus`` is always kept when the company count is capped.
+    """
     as_of = _end_of_day(as_of) if isinstance(as_of, str) else as_of
     graph = EntityGraph(as_of=as_of)
     if symbols is None:
@@ -165,7 +172,9 @@ def build_entity_graph(
         symbols = sorted(found)
     if len(symbols) > MAX_COMPANIES:
         graph.truncated = True
-        symbols = symbols[:MAX_COMPANIES]
+        kept = [focus] if focus in symbols else []
+        others = [s for s in symbols if s != focus]
+        symbols = kept + others[: MAX_COMPANIES - len(kept)]
 
     names: dict[str, str] = {}
     for symbol in symbols:
@@ -221,8 +230,9 @@ def build_entity_graph(
             politician = str(row.get("politician") or doc.title).strip()
             node = f"politician:{politician}"
             graph.add_node(node, "politician", politician)
-            party = f" ({row['party']})" if row.get("party") else ""
-            graph.nodes[node]["label"] = politician + party
+            if row.get("party") and "party" not in graph.nodes[node]:
+                graph.nodes[node]["party"] = row["party"]
+                graph.nodes[node]["label"] = f"{politician} ({row['party']})"
             detail = " ".join(
                 str(x)
                 for x in (
@@ -366,9 +376,15 @@ def render_links(graph: EntityGraph, symbol: str) -> str:
         groups["Politician trades"].append(f"{line} (disclosed {edge.date})")
 
     news = sorted(graph.edges_of(me, "news"), key=lambda e: e.date, reverse=True)
-    for edge in news[: MAX_LISTED * 2]:
+    listed: set[tuple[str, str]] = set()
+    for edge in news:
+        if len(listed) >= MAX_LISTED * 2:
+            break
         other = edge.target if edge.source == me else edge.source
         relation, _, title = edge.detail.partition(": ")
+        if (other, title) in listed:
+            continue  # one story stored under both companies
+        listed.add((other, title))
         groups[f"News links (last {NEWS_DAYS} days)"].append(
             f"{_label(graph, other)} [{relation}]: {title} ({edge.date})"
         )
@@ -383,4 +399,5 @@ def render_links(graph: EntityGraph, symbol: str) -> str:
 
 
 def entity_links(store: Repository, symbol: str, as_of: datetime | str) -> str:
-    return render_links(build_entity_graph(store, as_of), symbol.strip().upper())
+    symbol = symbol.strip().upper()
+    return render_links(build_entity_graph(store, as_of, focus=symbol), symbol)
