@@ -25,7 +25,8 @@ portfolio sync
 -> research graph per symbol (LLM agents, evidence-checked)
 -> bridge: rating -> bounded order proposal, sized in code
 -> risk review -> protection review -> broker review -> execution policy
--> stop at approved_for_execution (a person or an explicit submit places it)
+-> stop: at the policy for a person's approval when auto-submit is off (live
+   brokers), or at approved_for_execution; only an explicit submit places it
 -> reconcile against the broker
 ```
 

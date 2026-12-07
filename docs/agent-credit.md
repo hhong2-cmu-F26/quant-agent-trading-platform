@@ -304,8 +304,8 @@ Each stage is an approved change.
 - **M.4 Sizing and probation (`credit_mode = size`).**
   - Tier multipliers in the bridge; Watch proposals need manual approval; probation
     runs are shadow-only.
-  - A move that lowers risk is applied and audited; a move that raises it opens a
-    parameter change for approval.
+  - A move that lowers risk is applied and audited; a move that raises it waits
+    for a person's approval of the tier (see "As built" below).
   - Turned on only after Phase L passes and M.1 has run for at least 40 trading
     days, so the tiers rest on a real record. The code can be built before then.
   - **Done when:** a key on probation makes no proposals but keeps settling; a key

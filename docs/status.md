@@ -7,7 +7,7 @@ unmerged; the M.1 and M.2 work landed through #34.
 
 CI runs on every PR: format, lint, pylint, the offline API tests (also on
 Python 3.11), the dashboard type-check and build, and the compose check.
-Locally on Python 3.13, 796 tests pass and 2 are skipped (the keychain test
+Locally on Python 3.13, 799 tests pass and 2 are skipped (the keychain test
 without `keyring`, and a POSIX-permissions test on Windows).
 
 ## Summary

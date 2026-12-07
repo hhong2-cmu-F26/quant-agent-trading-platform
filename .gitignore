@@ -12,4 +12,6 @@ out/
 *.log
 *.tsbuildinfo
 /data/
+# Older checkouts kept state in apps/; keep it out of commits.
+apps/
 .pytest_tmp/
