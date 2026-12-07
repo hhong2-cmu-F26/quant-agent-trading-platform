@@ -317,6 +317,18 @@ export type ResearchRun = {
   bridge_outcome?: string | null;
   evidence?: EvidenceItem[];
   evidence_gate?: EvidenceGate | null;
+  analyst_plan?: AnalystPlan | null;
+};
+
+export type AnalystPlan = {
+  mode: "dynamic";
+  approved_analysts: string[];
+  approved_max_tool_rounds: number;
+  analysts: string[];
+  max_tool_rounds: number;
+  reason: string;
+  error?: string | null;
+  dropped?: string[];
 };
 
 export type EvidenceItem = {

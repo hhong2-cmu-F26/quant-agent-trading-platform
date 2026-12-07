@@ -1656,6 +1656,15 @@ function ResearchDetail({ run }: { run: ResearchRun }) {
         {" | "}
         <a href={researchReportUrl(run.id)} target="_blank" rel="noreferrer">Full report</a>
       </p>
+      {run.analyst_plan && (
+        <p className="hint">
+          Analysts chosen by the planner: <strong>{run.analyst_plan.analysts.join(", ")}</strong>{" "}
+          ({run.analyst_plan.max_tool_rounds} tool rounds; approved {run.analyst_plan.approved_analysts.join(", ")},{" "}
+          {run.analyst_plan.approved_max_tool_rounds} rounds)
+          {run.analyst_plan.reason ? `. ${run.analyst_plan.reason}` : ""}
+          {run.analyst_plan.error ? `. ${run.analyst_plan.error}` : ""}
+        </p>
+      )}
       {run.evidence_gate && <EvidenceCheck gate={run.evidence_gate} evidence={run.evidence ?? []} />}
       {sections.filter(([, text]) => text).map(([title, text]) => (
         <details key={title}>

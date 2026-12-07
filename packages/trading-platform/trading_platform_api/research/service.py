@@ -8,7 +8,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from ..data.date_window import market_today
@@ -25,7 +25,12 @@ from .checkpointer import (
     run_signature,
 )
 from .checkpointer import thread_id as checkpoint_thread_id
-from .budget import BudgetExceeded, RunGuard, tokens_spent_today
+from .budget import (
+    PLANNER_USAGE_EVENT,
+    BudgetExceeded,
+    RunGuard,
+    tokens_spent_today,
+)
 from .context import build_instrument_context, resolve_instrument_identity
 from .parameters import MODEL_KEYS, active_research_parameters, apply_graph
 from .evidence import EvidenceLedger, GateConfig, check_claims
@@ -38,6 +43,7 @@ from .graph import (
 from .llm import LLMPair, LLMSettings
 from .market_tools import MarketDataToolkit
 from .memory import DecisionMemory, Reflector
+from .planner import is_dynamic, plan_analysts
 from .portfolio_context import render_portfolio_context
 from .rating import run_rating
 from .research_tools import (
@@ -155,13 +161,15 @@ class ResearchService:
         parameter_snapshot_id: str | None = None,
         instrument_context: str | None = None,
         tools: dict[str, tuple] | None = None,
+        data_store: Repository | None = None,
     ) -> ResearchRun:
         """Run the graph for ``symbol`` on ``trade_date`` and save the run.
 
         An eval replay (research/golden_eval.py) passes ``parameters`` to run with
         instead of the active snapshot's, a frozen ``instrument_context``, and
         ``tools`` that read only the case's stored data. Such a run is never
-        checkpointed.
+        checkpointed. ``data_store`` is where the analyst planner reads bars and
+        documents (the case's frozen data in a replay); it defaults to the store.
         """
         symbol = normalize_symbol(symbol)
         today = market_today()
@@ -203,6 +211,30 @@ class ResearchService:
             instrument_context = build_instrument_context(
                 symbol, "stock", identity, trade_date
             )
+        analyst_plan = None
+        if is_dynamic(params):
+            # An explicit analyst list (a scheduled cycle's, say) is the set the
+            # planner may narrow, as the approved list is otherwise.
+            config, analyst_plan = plan_analysts(
+                self.llms.quick,
+                data_store or self.store,
+                symbol,
+                trade_date,
+                config,
+                callbacks=[guard],
+            )
+            try:
+                guard.check()
+            except BudgetExceeded:
+                # No run is saved, so its usage would otherwise go uncounted.
+                if guard.calls:
+                    self.store.audit(
+                        PLANNER_USAGE_EVENT,
+                        budget_date=datetime.now(UTC).date().isoformat(),
+                        symbol=symbol,
+                        **{k: v for k, v in guard.usage().items() if k != "calls"},
+                    )
+                raise
         run = ResearchRun(
             symbol=symbol,
             trade_date=trade_date,
@@ -215,6 +247,7 @@ class ResearchService:
             portfolio_context=portfolio_context,
             past_context=past_context or "",
             parameter_snapshot_id=snapshot_id,
+            analyst_plan=analyst_plan,
         )
         self.store.save_research_run(run)
         self.store.audit(
@@ -223,6 +256,7 @@ class ResearchService:
             symbol=symbol,
             trade_date=trade_date,
             analysts=run.analysts,
+            analyst_plan_reason=(analyst_plan or {}).get("reason"),
             deep_model=run.deep_model,
             quick_model=run.quick_model,
             parameter_snapshot_id=snapshot_id,
@@ -346,6 +380,7 @@ class ResearchService:
     ) -> tuple[dict[str, Any], EvidenceLedger]:
         signature = run_signature(
             ",".join(config.analysts),
+            config.max_tool_rounds,
             config.max_debate_rounds,
             config.max_risk_rounds,
             self.settings.provider,
