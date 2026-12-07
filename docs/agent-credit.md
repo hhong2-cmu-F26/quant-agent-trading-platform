@@ -25,8 +25,9 @@ selection and sizing. Fine-tuning is left out (section 9).
 
 ## 2. Who earns credit
 
-Credit is kept per **credit key**: the role, the registered agent (`agent_id`) and the
-model the role ran on. A new model or a new prompt version starts a new key (section 6).
+Credit is kept per **credit key**: the role, the registered agent (`agent_id`), the
+model the role ran on and the role's prompt version. A new model or a new prompt
+version starts a new key (section 6).
 
 | Role | The call it's scored on | From |
 |---|---|---|
@@ -57,8 +58,9 @@ prices and broker results. No model scores itself.
 ### 3.1 Direction: was the call right?
 
 - `z = alpha / σ`, where `alpha` is the settled alpha over the window and
-  `σ = daily volatility × √holding_days`. The volatility is the symbol's alpha over
-  the 60 trading days before the decision.
+  `σ = daily volatility × √holding_days`. The daily volatility is the standard
+  deviation of the symbol's daily excess return over its benchmark, across the 60
+  trading days before the decision.
 - Dividing by `σ` stops a volatile name from swamping the record, and keeps a quiet
   name's small move from looking like skill.
 
@@ -66,7 +68,7 @@ prices and broker results. No model scores itself.
 |---|---|
 | Buy / Sell | `clip(d · z, −3, 3)` |
 | Overweight / Underweight | `0.5 · clip(d · z, −3, 3)` |
-| Hold | `clip(0.5 − |z|, −1, 0.25)` |
+| Hold | `clip(0.5 − abs(z), −1, 0.25)` |
 | `REVIEW` or no rating | not scored; the review rate is tracked |
 
 Here `d` is +1 for a bullish rating and −1 for a bearish one.
@@ -79,20 +81,26 @@ review rate shows on the dashboard.
 
 ### 3.2 Money: did the trade earn?
 
-When the decision became an order that filled and has closed, the realized result
-also counts. It comes from Phase I's realized results, attributed through the
+When the decision opened a position that filled and has since closed, the realized
+result also counts. It comes from Phase I's realized results, attributed through the
 proposal to its research run.
 
-- `R = realized gain after fees / initial risk`, where the initial risk is quantity ×
-  (entry − stop), from the proposal's protection plan.
+- The result belongs to the run that **opened** the position (the buy). The run whose
+  Sell closed it is scored on direction only: it didn't choose the entry, so the
+  entry's gain or loss says nothing about it.
+- `R = realized gain after fees / initial risk`. The initial risk comes from the
+  entry's protection plan: quantity × (entry − stop) when the plan has a stop, and
+  otherwise quantity × entry × `max_loss_pct` / 100. When both are set, the smaller
+  risk is used, as the protection review enforces both.
 - `s_money = clip(R, −2, 3)`
 
 ### 3.3 Combined
 
 - `s = 0.6 · s_dir + 0.4 · s_money` when the decision traded, and `s = s_dir` when it
   didn't.
-- Each entry posts `points = round(100 · s)` to the ledger: a right Buy at one `σ`
-  earns 60 to 100, and a wrong one loses as much.
+- Each entry posts `points = round(100 · s)` to the ledger. A Buy that's right by one
+  `σ` earns 100 if it didn't trade. If it traded, it earns 60 plus 40 × R (from −20
+  to +180). A wrong one loses the same way.
 - The weights, clips and window are research parameters, changed only through an
   approved change (section 7).
 
@@ -102,11 +110,14 @@ Daily runs on the same symbol overlap in time, so one move can be scored five ti
 A decision's weight is `1 / (decisions by that key on that symbol whose windows
 overlap it)`. That's the same idea as memory's one-lesson-per-symbol-and-date rule.
 
+Decisions made later can still overlap an entry already posted, so the weight is
+computed whenever the reliability is read, from the entries settled by then. It isn't
+stored on the entry.
+
 ## 4. The ledger and the score
 
 - **Ledger.** Every settled decision posts one `CreditEntry`: credit key, run,
-  proposal (if any), scope (live, paper or backtest), `s_dir`, `s_money`, weight and
-  points.
+  proposal (if any), scope (live, paper or backtest), `s_dir`, `s_money` and points.
   - Entries are written once and never edited.
   - Settlement is idempotent: running it again posts nothing new.
   - A correction posts a reversing entry, and every entry is audited.
@@ -137,7 +148,9 @@ overlap it)`. That's the same idea as memory's one-lesson-per-symbol-and-date ru
   `_plan_buy`. The risk limits still bound the result, and every gate still applies.
 - **Getting out.** An agent on probation keeps making shadow decisions, and they
   settle and score like any other. When its reliability is back in the Standard
-  range it returns. Without this, one bad month would end an agent for good.
+  range, the platform opens a parameter change to restore it. The agent returns once
+  a person approves the change. Without a way back, one bad month would end an agent
+  for good.
 - **Who changes a tier.**
   - A move that lowers risk (to Watch or Probation) applies on its own and is audited.
   - A move that raises risk (out of Watch or Probation, or Trusted above ×1.0) is
@@ -153,7 +166,7 @@ overlap it)`. That's the same idea as memory's one-lesson-per-symbol-and-date ru
 Each scored role gets a short block, fenced as data like other tool output:
 
 ```
-Your record (credit key pm/research-agent/gpt-x, 64 decisions, Standard):
+Your record (credit key pm/research-agent/gpt-x/pm-v3, 64 decisions, Standard):
 reliability +0.06 (80%: −0.02 to +0.13), hit rate 56%, Hold rate 31%, review rate 4%
 Costliest recent calls:
 - 2026-11-03 NVDA Buy, alpha −7.9% (z −2.1): <the reflection's lesson>
