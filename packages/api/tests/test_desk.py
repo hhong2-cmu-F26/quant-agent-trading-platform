@@ -155,7 +155,13 @@ def test_desk_tokens_count_toward_the_daily_budget():
         e for e in store.list_audit_events() if e["event_type"] == DESK_USAGE_EVENT
     ]
     assert len(usage) == 1
-    assert tokens_spent_today(store) >= before
+    # The scripted model reports no tokens, so count a recorded event directly.
+    store.audit(
+        DESK_USAGE_EVENT,
+        budget_date=datetime.now(UTC).date().isoformat(),
+        total_tokens=1234,
+    )
+    assert tokens_spent_today(store) == before + 1234
 
 
 def test_an_exhausted_budget_is_kept_on_the_question():
@@ -230,3 +236,39 @@ def test_desk_routes(tmp_path, monkeypatch):
     assert len(client.get(f"/desk/questions/{answered['id']}").json()["evidence"]) == 2
     assert client.get("/desk/questions/nope").status_code == 404
     assert client.post("/desk/questions", json={"question": ""}).status_code == 400
+
+
+def test_tools_handle_case_dates_and_eval_runs():
+    store = InMemoryStore()
+    run, proposal = seed(store)
+    store.audit("proposal_created", proposal_id=proposal.id, symbol="NVDA")
+    replay = next(r for r in store.list_research_runs() if r.agent_id)
+    tools = {t.name: t for t in build_tools(store)}
+    assert proposal.id in tools["get_audit_events"].invoke({"contains": "nvda"})
+    assert run.id in tools["list_research_runs"].invoke(
+        {"date_from": "2024-06-03T00:00:00", "date_to": "2024-06-03"}
+    )
+    assert tools["list_research_runs"].invoke({"date_from": "June 3"}) == (
+        "<dates must be YYYY-MM-DD>"
+    )
+    assert "eval replay" in tools["get_research_run"].invoke({"run_id": replay.id})
+
+
+def test_a_failed_run_keeps_the_evidence_it_read():
+    store = InMemoryStore()
+    seed(store)
+    model = desk_model()
+    answer_with_tools = model.responder
+
+    def failing(messages, tools):
+        if sum(getattr(m, "type", "") == "tool" for m in messages) == 2:
+            raise RuntimeError("provider timed out")
+        return answer_with_tools(messages, tools)
+
+    model.responder = failing
+    record = DeskAgent(store, lambda: model).ask("Why did we buy NVDA?")
+    assert record.error == "RuntimeError: provider timed out"
+    assert [e["tool"] for e in record.evidence] == [
+        "list_research_runs",
+        "get_research_run",
+    ]

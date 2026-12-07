@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any, Literal
 
 from langchain_core.tools import tool
@@ -37,6 +37,8 @@ logger = logging.getLogger(__name__)
 MAX_TOOL_ROUNDS = 6
 MAX_ROWS = 50
 MAX_QUESTION_CHARS = 2000
+# The newest research runs the desk searches.
+MAX_RUN_SCAN = 2000
 # Long research text is cut so one run can't fill the context.
 MAX_TEXT_CHARS = 4000
 
@@ -90,6 +92,12 @@ def _cut(text: str | None) -> str:
     return text[:MAX_TEXT_CHARS] + f" ...[{len(text) - MAX_TEXT_CHARS} more chars]"
 
 
+def _day(value: str) -> date | None:
+    """A YYYY-MM-DD date (a longer ISO timestamp is cut to its date); None when empty."""
+    value = (value or "").strip()
+    return date.fromisoformat(value[:10]) if value else None
+
+
 def _symbol(symbol: str) -> str:
     return (symbol or "").strip().upper()
 
@@ -112,6 +120,16 @@ def _run_summary(run: Any) -> dict[str, Any]:
 def build_tools(store: Repository) -> list:
     """The desk's read-only tools over stored runs, proposals, orders, outcomes and the audit log."""
 
+    # Live research runs, loaded once per question: the store parses every run
+    # (evidence included), so each tool round shouldn't do it again.
+    loaded: list[Any] = []
+
+    def live_runs() -> list[Any]:
+        if not loaded:
+            runs = store.list_research_runs(limit=MAX_RUN_SCAN)
+            loaded.append([r for r in runs if not is_eval_run(r)])
+        return loaded[0]
+
     def safe(name: str, live: Callable[[], str]) -> str:
         try:
             return live()
@@ -126,17 +144,18 @@ def build_tools(store: Repository) -> list:
         Dates are YYYY-MM-DD and filter on trade_date (inclusive)."""
 
         def live() -> str:
-            runs = [
-                r
-                for r in store.list_research_runs(
-                    symbol=_symbol(symbol) or None, limit=10_000
-                )
-                if not is_eval_run(r)
-            ]
-            if date_from:
-                runs = [r for r in runs if r.trade_date >= date_from.strip()]
-            if date_to:
-                runs = [r for r in runs if r.trade_date <= date_to.strip()]
+            try:
+                start = _day(date_from)
+                end = _day(date_to)
+            except ValueError:
+                return "<dates must be YYYY-MM-DD>"
+            runs = live_runs()
+            if symbol:
+                runs = [r for r in runs if r.symbol == _symbol(symbol)]
+            if start:
+                runs = [r for r in runs if _day(r.trade_date) >= start]
+            if end:
+                runs = [r for r in runs if _day(r.trade_date) <= end]
             runs = sorted(
                 runs, key=lambda r: (r.trade_date, r.created_at), reverse=True
             )
@@ -154,6 +173,8 @@ def build_tools(store: Repository) -> list:
             run = store.get_research_run(run_id.strip())
             if run is None:
                 return f"<no research run {run_id}>"
+            if is_eval_run(run):
+                return f"<{run.id} is an eval replay, not a decision the platform made>"
             data: dict[str, Any] = _run_summary(run)
             if section == "debate":
                 data |= {
@@ -276,7 +297,10 @@ def build_tools(store: Repository) -> list:
             if event_type:
                 events = [e for e in events if e.get("event_type") == event_type]
             if contains:
-                events = [e for e in events if contains in json.dumps(e, default=str)]
+                needle = contains.strip().lower()
+                events = [
+                    e for e in events if needle in json.dumps(e, default=str).lower()
+                ]
             return (
                 _json(events[: _clip(limit)])
                 if events
@@ -332,13 +356,14 @@ class DeskAgent:
         guard = self.guard()
         budget_date = datetime.now(UTC).date().isoformat()
         record = DeskQuestion(question=question, asked_by=asked_by)
+        ledger = EvidenceLedger()
         try:
             result = run_readonly_agent(
                 self._llm(),
                 system_prompt=SYSTEM_PROMPT,
                 opening=(f"Today (UTC) is {budget_date}.\n\nQuestion: {question}"),
                 tools=build_tools(self.store),
-                ledger=EvidenceLedger(),
+                ledger=ledger,
                 schema=DeskAnswer,
                 final_prompt=FINAL_PROMPT,
                 guard=guard,
@@ -350,7 +375,7 @@ class DeskAgent:
             result = {
                 "answer": None,
                 "error": f"BudgetExceeded: {exc}",
-                "evidence": [],
+                "evidence": [item.as_dict() for item in ledger.items()],
                 "gate": None,
             }
         except Exception as exc:  # noqa: BLE001 - shown with the question instead of lost
@@ -358,7 +383,7 @@ class DeskAgent:
             result = {
                 "answer": None,
                 "error": f"{type(exc).__name__}: {exc}",
-                "evidence": [],
+                "evidence": [item.as_dict() for item in ledger.items()],
                 "gate": None,
             }
         finally:
