@@ -1,5 +1,6 @@
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 
+from ..leans import LEAN_INSTRUCTION
 from .turn import take_turn
 from ..context import get_instrument_context_from_state, get_language_instruction
 from ..structured import CITE_EVIDENCE
@@ -44,6 +45,7 @@ If get_technical_indicator is available, you may use it to cross-check a value f
 
 Write a very detailed and nuanced report of the trends you observe. Provide specific, actionable insights with supporting evidence to help traders make informed decisions."""
             + """ Make sure to append a Markdown table at the end of the report to organize key points in the report, organized and easy to read."""
+            + LEAN_INSTRUCTION
             + get_language_instruction()
         )
 

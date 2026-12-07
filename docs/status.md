@@ -33,7 +33,7 @@ skipped without `langchain_aws`).
 | K.4 Entity graph | Done; not run on a live model | #26 |
 | L Live rollout | Tooling done; the drill and live checks not run | #27, #29 |
 | Review of PRs #1–#21 | Done | #25 |
-| M Agent credit | M.1 built (observe only) | [agent-credit.md](agent-credit.md) |
+| M Agent credit | M.1 and M.2 built (observe only) | [agent-credit.md](agent-credit.md) |
 
 ## Done
 
@@ -169,7 +169,7 @@ runs. M.4 waits for L.
   - credit entries for settled decisions and closed positions, posted by the post-close settle task
   - the reliability score, its interval, and the tier each key would have
   - `GET /agents/credit`, `GET /agents/credit/ledger`, the Credit tab and a line in the daily review
-- [ ] **M.2 Analyst leans:** a structured direction and confidence on each analyst report, scored like a rating.
+- [x] **M.2 Analyst leans:** each analyst opens its report with a lean (direction and confidence; the sentiment analyst's comes from its band header). It's read in code, stored on the run (`analyst_leans`) and scored like a rating: high confidence counts as Buy or Sell, the rest as Overweight or Underweight.
 - [ ] **M.3 Records in prompts:**
   - each scored role sees its record as of the trade date
   - costly mistakes are pinned and become golden candidates

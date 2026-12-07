@@ -263,9 +263,14 @@ Each stage is an approved change.
     a test shows always-Hold scores worse than a mixed record that's right more
     than it's wrong.
 - **M.2 Analyst leans.**
-  - Each analyst report starts with a structured lean (direction, confidence), the
-    way the sentiment report already has a band.
-  - It's scored like a rating, and stored on the run.
+  - Each analyst report opens with a lean line,
+    `**Lean:** Bullish | Neutral | Bearish (Confidence: Low | Medium | High)`. The
+    sentiment analyst's lean is read from the band and confidence header it already
+    writes (Mixed counts as Neutral; a "mildly" band never counts in full).
+  - `research/leans.py` reads it in code, and the run stores it as `analyst_leans`.
+  - It's scored like a rating: a high-confidence lean counts as Buy or Sell, a lower
+    one as Overweight or Underweight, and Neutral as Hold. A report without a lean
+    isn't scored.
   - **Done when:** every analyst on a completed run has a lean, and the leaderboard
     shows analysts.
 - **M.3 Records in prompts (`credit_mode = prompt`).**

@@ -196,12 +196,11 @@ def trader_rating(proposal: dict[str, Any] | None) -> str | None:
 
 
 def analyst_leans(run: ResearchRun) -> dict[str, str]:
-    """Each analyst's lean as a rating, keyed by role (filled in by M.2)."""
-    leans = getattr(run, "analyst_leans", None) or {}
+    """Each analyst's lean (research/leans.py) as a rating, keyed by role."""
     return {
-        ANALYST_ROLES[report]: rating
-        for report, rating in leans.items()
-        if report in ANALYST_ROLES and rating in DIRECTION
+        ANALYST_ROLES[report]: lean.get("rating")
+        for report, lean in (run.analyst_leans or {}).items()
+        if report in ANALYST_ROLES and lean.get("rating") in DIRECTION
     }
 
 

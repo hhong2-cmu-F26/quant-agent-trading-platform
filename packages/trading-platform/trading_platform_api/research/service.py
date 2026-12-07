@@ -11,6 +11,7 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
+from .leans import run_leans
 from ..data.date_window import market_today
 from ..data.ingestion import BarIngestionService
 from ..data.files import locked
@@ -469,6 +470,7 @@ class ResearchService:
         run.final_decision = final.get("final_trade_decision", "") or ""
         run.portfolio_decision = final.get("portfolio_decision")
         run.rating = run_rating(final)
+        run.analyst_leans = run_leans(run.reports)
 
 
 __all__ = ["ResearchService", "DEFAULT_ANALYSTS"]
