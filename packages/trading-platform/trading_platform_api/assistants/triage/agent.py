@@ -5,7 +5,7 @@ proposals and broker orders, stored bars and documents, the live safety report
 and the worker's log. Every tool result is kept as numbered evidence (``E1``,
 ``E2``, ...), the incident itself being ``E1``. Its diagnosis names a likely
 cause from a fixed set of categories, a suggested next step, and claims that cite
-the evidence; code checks those claims under the K.1 rules (research/evidence.py).
+the evidence; code checks those claims under the K.1 rules (research/tools/evidence.py).
 
 The agent changes nothing. A suggested step such as "cancel the stale order" is
 for the operator to take.

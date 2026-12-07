@@ -400,15 +400,15 @@ class ResearchRun(BaseModel):
     bridge_outcome: str | None = None
     # The approved research parameter snapshot the run used (None: env defaults only).
     parameter_snapshot_id: str | None = None
-    # Tool results the run received, numbered E1, E2, ... (research/evidence.py).
+    # Tool results the run received, numbered E1, E2, ... (research/tools/evidence.py).
     evidence: list[dict[str, Any]] = Field(default_factory=list)
     # The evidence gate's check of the decision's claims; None for runs made before it.
     evidence_gate: dict[str, Any] | None = None
     # The dynamic analyst planner's choice (research/planner.py); None with fixed selection.
     analyst_plan: dict[str, Any] | None = None
-    # Each analyst's lean (research/leans.py), keyed by report: direction, confidence, rating.
+    # Each analyst's lean (research/credit/leans.py), keyed by report: direction, confidence, rating.
     analyst_leans: dict[str, dict[str, str]] = Field(default_factory=dict)
-    # The credit record block each scored role saw (research/credit_prompts.py), by role.
+    # The credit record block each scored role saw (research/credit/prompts.py), by role.
     credit_records: dict[str, str] = Field(default_factory=dict)
     # TRADING_PLATFORM_BROKER_GATEWAY when the run was made (paper or live credit).
     broker_mode: str | None = None
@@ -470,7 +470,7 @@ class GoldenCase(BaseModel):
     # "research_decision" (settled against the benchmark) or "broker_trade" (realized).
     sources: list[str] = Field(default_factory=list)
     original_rating: str | None = None
-    # "clear_win", "clear_loss" or "disagreement" (research/golden.py).
+    # "clear_win", "clear_loss" or "disagreement" (research/evals/golden.py).
     selection: str
     selection_score: float = 0.0
     # alpha_return / raw_return / benchmark_return / holding_days / benchmark /
@@ -524,7 +524,7 @@ def is_eval_run(run: ResearchRun) -> bool:
     return bool(run.agent_id) and run.agent_id.startswith(EVAL_AGENT_PREFIX)
 
 
-# Research runs made by a research backtest (research/backtest.py) carry this prefix and
+# Research runs made by a research backtest (research/evals/backtest.py) carry this prefix and
 # the backtest id. Decision memory settles them for the backtest's score, but their
 # lessons stay inside that backtest, and the bridge won't propose them as orders.
 BACKTEST_AGENT_PREFIX = "backtest:"
@@ -618,7 +618,7 @@ class DeskQuestion(BaseModel):
     id: str = Field(default_factory=lambda: new_id("desk"))
     question: str
     asked_by: str | None = None
-    # answer, confidence, claims (readonly_agent.py); None when it failed.
+    # answer, confidence, claims (assistants/readonly_agent.py); None when it failed.
     answer: dict[str, Any] | None = None
     error: str | None = None
     evidence: list[dict[str, Any]] = Field(default_factory=list)
@@ -645,7 +645,7 @@ class CreditTierState(BaseModel):
 
 
 class CreditEntry(BaseModel):
-    """One line of an agent's credit ledger (research/credit.py). Written once, never edited.
+    """One line of an agent's credit ledger (research/credit/ledger.py). Written once, never edited.
 
     ``kind`` is "direction" (the call against the settled alpha) or "money" (the
     realized result of the position the decision opened). ``s`` is the entry's share

@@ -222,7 +222,7 @@ def credit_records(
 def costly_runs(store: Repository, config: CreditConfig) -> dict[str, int]:
     """Research runs whose decision cost some key at least ``pin_points``: run id -> points.
 
-    These are golden candidates (research/golden.py): the losses worth replaying.
+    These are golden candidates (research/evals/golden.py): the losses worth replaying.
     """
     totals: dict[tuple[str, str], int] = defaultdict(int)
     for entry in store.list_credit_entries():

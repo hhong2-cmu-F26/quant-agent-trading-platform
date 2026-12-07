@@ -196,7 +196,7 @@ def trader_rating(proposal: dict[str, Any] | None) -> str | None:
 
 
 def analyst_leans(run: ResearchRun) -> dict[str, str]:
-    """Each analyst's lean (research/leans.py) as a rating, keyed by role."""
+    """Each analyst's lean (research/credit/leans.py) as a rating, keyed by role."""
     return {
         ANALYST_ROLES[report]: lean.get("rating")
         for report, lean in (run.analyst_leans or {}).items()

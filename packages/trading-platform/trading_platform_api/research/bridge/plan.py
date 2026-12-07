@@ -86,7 +86,7 @@ def plan_order(
     config: BridgeConfig | None = None,
     sizing: dict[str, Any] | None = None,
 ) -> BridgePlan:
-    """``sizing`` (research/credit_tiers.py) is the Portfolio Manager key's credit
+    """``sizing`` (research/credit/tiers.py) is the Portfolio Manager key's credit
     tier and multiplier when credit_mode is size; None leaves sizing alone."""
     config = config or BridgeConfig()
     rating = decision_rating(run)

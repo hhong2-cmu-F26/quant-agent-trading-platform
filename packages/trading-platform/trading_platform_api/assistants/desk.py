@@ -4,7 +4,7 @@ An operator asks a question such as "why did we buy NVDA on the 3rd?". The desk
 agent reads stored research runs (reports, debate, decision), proposals and their
 risk and broker results, broker orders, positions, scored outcomes and the audit
 log, then answers with claims that cite the evidence it read. Code checks those
-claims under the K.1 rules (research/evidence.py), and the dashboard shows the
+claims under the K.1 rules (research/tools/evidence.py), and the dashboard shows the
 check next to the answer. The agent only reads; it cannot place, cancel or change
 anything. Each question and answer is stored as a ``DeskQuestion``.
 """

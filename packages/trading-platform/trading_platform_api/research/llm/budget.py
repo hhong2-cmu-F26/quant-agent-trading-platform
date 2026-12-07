@@ -23,7 +23,7 @@ MARKET_TZ = ZoneInfo("America/New_York")
 REFLECTION_USAGE_EVENT = "research_reflection_usage"
 # Token use of the triage agent (triage/agent.py), counted in the same daily budget.
 TRIAGE_USAGE_EVENT = "triage_usage"
-# Token use of the desk's answers (desk.py).
+# Token use of the desk's answers (assistants/desk.py).
 DESK_USAGE_EVENT = "desk_usage"
 # Token use of an analyst plan whose run stopped before it was saved (research/planner.py).
 PLANNER_USAGE_EVENT = "research_planner_usage"

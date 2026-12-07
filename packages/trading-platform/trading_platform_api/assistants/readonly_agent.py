@@ -1,8 +1,8 @@
 """A read-only, tool-using agent whose structured answer cites numbered evidence.
 
-Used by the triage agent (triage/agent.py) and the desk (desk.py). The model may
+Used by the triage agent (triage/agent.py) and the desk (assistants/desk.py). The model may
 call the given tools for a bounded number of rounds; every result is recorded as
-evidence ``E1``, ``E2``, ... (research/evidence.py), then the model gives a
+evidence ``E1``, ``E2``, ... (research/tools/evidence.py), then the model gives a
 structured answer whose ``claims`` cite those ids and code checks them under the
 K.1 rules. The tools only read, so the agent changes nothing.
 """

@@ -11,7 +11,7 @@ nothing usable, the run uses the fixed setup.
 
 Turning dynamic selection on is a research parameter change, so it needs a
 golden-set eval, and that eval must beat the fixed graph's
-(research/golden_eval.py ``require_eval``).
+(research/evals/golden_eval.py ``require_eval``).
 """
 
 from __future__ import annotations

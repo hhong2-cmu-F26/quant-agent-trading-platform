@@ -5,7 +5,7 @@ a candidate case holding the tool results the agent saw. Once approved, a replay
 runs the agent again on those recorded results (no live records are read) and
 scores whether it names the confirmed cause category, how many diagnoses pass
 the evidence check, and the tokens used. The same review step as research golden
-cases (research/golden.py) keeps a wrong confirmation from becoming ground truth.
+cases (research/evals/golden.py) keeps a wrong confirmation from becoming ground truth.
 """
 
 from __future__ import annotations

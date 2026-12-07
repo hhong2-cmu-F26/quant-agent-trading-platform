@@ -171,7 +171,7 @@ class ResearchService:
     ) -> ResearchRun:
         """Run the graph for ``symbol`` on ``trade_date`` and save the run.
 
-        An eval replay (research/golden_eval.py) passes ``parameters`` to run with
+        An eval replay (research/evals/golden_eval.py) passes ``parameters`` to run with
         instead of the active snapshot's, a frozen ``instrument_context``, and
         ``tools`` that read only the case's stored data. Such a run is never
         checkpointed. ``data_store`` is where the analyst planner reads bars and
