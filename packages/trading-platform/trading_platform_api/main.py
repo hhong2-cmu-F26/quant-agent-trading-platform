@@ -21,7 +21,7 @@ from .broker.factory import build_broker_gateway_from_env
 from .trading.order_sync import BrokerOrderSyncService
 from .data.ingestion import BarIngestionService
 from .research.bridge.service import ResearchBridgeService
-from .research.service import ResearchService
+from .research.service import ResearchService, ResearchSetup
 from .ops.daily_review import DailyReviewService
 from .trading.execution_policy import ExecutionPolicy, ExecutionPolicyConfig
 from .trading.live_safety import LiveSafetyConfig, LiveSafetyService
@@ -93,7 +93,7 @@ portfolio_sync_service = PortfolioSyncService(repository, order_workflow.broker)
 broker_order_sync_service = BrokerOrderSyncService(repository, order_workflow.broker)
 daily_review_service = DailyReviewService(repository)
 parameter_governance_service = ParameterGovernanceService(repository)
-research_service = ResearchService(repository, ingestion=bar_ingestion)
+research_service = ResearchService(repository, ResearchSetup(ingestion=bar_ingestion))
 research_bridge = ResearchBridgeService(order_workflow)
 task_worker = build_default_worker(
     repository, order_workflow, bar_ingestion, research_service

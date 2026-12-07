@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from test_research_graph import scripted_pair
+from trading_platform_api.research.service import ResearchSetup
 from trading_platform_api.ops.agent_os import AgentOS
 from trading_platform_api.broker.gateway import MockRobinhoodGateway
 from trading_platform_api.data.vendors.yahoo_research import YahooResearchVendor
@@ -49,11 +50,13 @@ def make_service(store, llms=None, **kw):
     )
     return ResearchService(
         store,
-        llm_factory=lambda: llms or scripted_pair(),
-        settings=LLMSettings(provider="scripted"),
-        research_vendor=vendor,
-        profile_lookup=lambda s: _Ticker.info,
-        **kw,
+        ResearchSetup(
+            llm_factory=lambda: llms or scripted_pair(),
+            settings=LLMSettings(provider="scripted"),
+            research_vendor=vendor,
+            profile_lookup=lambda s: _Ticker.info,
+            **kw,
+        ),
     )
 
 

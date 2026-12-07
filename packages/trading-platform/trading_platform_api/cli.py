@@ -30,9 +30,9 @@ def _store():
 
 def _service(store):
     from .data.ingestion import BarIngestionService
-    from .research.service import ResearchService
+    from .research.service import ResearchService, ResearchSetup
 
-    return ResearchService(store, ingestion=BarIngestionService(store))
+    return ResearchService(store, ResearchSetup(ingestion=BarIngestionService(store)))
 
 
 def _emit(run, out: str | None) -> None:
@@ -89,26 +89,33 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _analyze(store, args) -> int:
+    from .research.service import RunOptions
+
     run = _service(store).analyze(
         args.symbol,
-        trade_date=args.date,
-        analysts=_analysts(args.analysts),
-        agent_id="cli",
+        args.date,
+        RunOptions(analysts=_analysts(args.analysts), agent_id="cli"),
     )
     _emit(run, args.out)
     return 0
 
 
 def _backtest(store, args) -> int:
-    from .research.evals.backtest import backtest_summary, run_research_backtest
+    from .research.evals.backtest import (
+        BacktestGrid,
+        backtest_summary,
+        run_research_backtest,
+    )
 
     record = run_research_backtest(
         _service(store),
-        args.symbols,
-        args.start,
-        args.end,
-        every_n_days=args.every,
-        analysts=_analysts(args.analysts),
+        BacktestGrid(
+            args.symbols,
+            args.start,
+            args.end,
+            every_n_days=args.every,
+            analysts=_analysts(args.analysts),
+        ),
     )
     print(json.dumps(backtest_summary(record), indent=2, default=str))
     return 0

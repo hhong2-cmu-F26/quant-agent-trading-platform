@@ -652,7 +652,11 @@ class ResearchTaskHandlers:
         }
 
     def backtest(self, task: AgentTask) -> dict[str, Any]:
-        from ..research.evals.backtest import backtest_summary, run_research_backtest
+        from ..research.evals.backtest import (
+            BacktestGrid,
+            backtest_summary,
+            run_research_backtest,
+        )
 
         payload = task.payload
         symbols = payload.get("symbols") or payload.get("watchlist")
@@ -665,11 +669,13 @@ class ResearchTaskHandlers:
         analysts = payload.get("analysts")
         record = run_research_backtest(
             self.research,
-            [str(s) for s in symbols],
-            str(payload["start_date"]),
-            str(payload["end_date"]),
-            every_n_days=int(payload.get("every_n_days") or 5),
-            analysts=list(analysts) if analysts else None,
+            BacktestGrid(
+                [str(s) for s in symbols],
+                str(payload["start_date"]),
+                str(payload["end_date"]),
+                every_n_days=int(payload.get("every_n_days") or 5),
+                analysts=list(analysts) if analysts else None,
+            ),
         )
         return backtest_summary(record)
 
@@ -718,11 +724,14 @@ class ResearchTaskHandlers:
         if not symbol:
             raise ValueError("payload.symbol is required")
         analysts = task.payload.get("analysts")
+        from ..research.service import RunOptions
+
         run = self.research.analyze(
             symbol,
-            trade_date=task.payload.get("trade_date"),
-            analysts=list(analysts) if analysts else None,
-            agent_id=task.agent_id,
+            task.payload.get("trade_date"),
+            RunOptions(
+                analysts=list(analysts) if analysts else None, agent_id=task.agent_id
+            ),
         )
         return {
             "research_run_id": run.id,
@@ -829,9 +838,11 @@ def build_default_worker(
     market_data = MarketDataTaskHandlers(store, workflow, ingestion)
     worker.register_all(_operations_routes(store, workflow, market_data))
     if research is None:
-        from ..research.service import ResearchService
+        from ..research.service import ResearchService, ResearchSetup
 
-        research = ResearchService(store, ingestion=market_data.ingestion)
+        research = ResearchService(
+            store, ResearchSetup(ingestion=market_data.ingestion)
+        )
     worker.register_all(_research_routes(workflow, research, market_data.ingestion))
 
     from ..assistants.triage.incidents import IncidentService

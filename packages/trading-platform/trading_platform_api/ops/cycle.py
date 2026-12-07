@@ -26,7 +26,7 @@ from ..trading.live_safety import LiveSafetyService
 from ..trading.orders import OrderWorkflow
 from ..trading.portfolio_sync import PortfolioSyncService
 from ..research.bridge.service import ResearchBridgeService
-from ..research.service import ResearchService
+from ..research.service import ResearchService, RunOptions
 
 logger = logging.getLogger(__name__)
 
@@ -172,7 +172,7 @@ class PipelineService:
         step = "research"
         try:
             run = self.research.analyze(
-                symbol, trade_date=trade_date, analysts=analysts, agent_id=agent_id
+                symbol, trade_date, RunOptions(analysts=analysts, agent_id=agent_id)
             )
             result.update(research_run_id=run.id, rating=run.rating)
 

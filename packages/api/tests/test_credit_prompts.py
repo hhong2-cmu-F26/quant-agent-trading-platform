@@ -6,6 +6,7 @@ from test_agent_credit import add_run
 from test_research_golden import approved_set, offline_service
 from test_research_planner import eval_run
 from test_research_service import make_service
+from trading_platform_api.research.service import RunOptions
 from trading_platform_api.core.models import (
     CreditEntry,
     ResearchRun,
@@ -169,7 +170,7 @@ def test_a_run_in_prompt_mode_stores_and_shows_its_records():
     store = InMemoryStore()
     service = make_service(store)
     first = service.analyze(
-        "AAPL", trade_date="2025-01-02", parameters={"credit_mode": "prompt"}
+        "AAPL", "2025-01-02", RunOptions(parameters={"credit_mode": "prompt"})
     )
     assert first.credit_records == {}  # nothing settled yet
     for role in ROLES:
@@ -182,10 +183,10 @@ def test_a_run_in_prompt_mode_stores_and_shows_its_records():
             resolution="2024-12-20",
             scope="paper",
         )
-    observe = service.analyze("AAPL", trade_date="2025-01-02", parameters={})
+    observe = service.analyze("AAPL", "2025-01-02", RunOptions(parameters={}))
     assert observe.credit_records == {}
     shown = service.analyze(
-        "AAPL", trade_date="2025-01-02", parameters={"credit_mode": "prompt"}
+        "AAPL", "2025-01-02", RunOptions(parameters={"credit_mode": "prompt"})
     )
     if shown.broker_mode not in {"paper", "mock"}:
         pytest.skip("the broker gateway names a live mode here")
@@ -202,7 +203,7 @@ def test_records_that_cannot_be_built_dont_stop_the_run(monkeypatch):
 
     monkeypatch.setattr(store, "list_credit_entries", broken)
     run = make_service(store).analyze(
-        "AAPL", trade_date="2025-01-02", parameters={"credit_mode": "prompt"}
+        "AAPL", "2025-01-02", RunOptions(parameters={"credit_mode": "prompt"})
     )
     assert run.status == "completed" and run.credit_records == {}
     assert any(

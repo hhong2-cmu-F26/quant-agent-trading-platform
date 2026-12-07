@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from test_research_graph import scripted_pair
+from trading_platform_api.research.service import ResearchSetup
 from trading_platform_api.ops.agent_os import AgentOS
 from trading_platform_api.broker.gateway import MockRobinhoodGateway
 from trading_platform_api.data.ingestion import BarIngestionService
@@ -68,14 +69,16 @@ def build(auto_submit=False, equity=10_000):
     ingestion = BarIngestionService(store, OHLCVRouter([DailyVendor()]))
     research = ResearchService(
         store,
-        llm_factory=scripted_pair,
-        settings=LLMSettings(provider="scripted"),
-        ingestion=ingestion,
-        profile_lookup=lambda s: _Ticker.info,
-        research_vendor=YahooResearchVendor(
-            ticker_factory=lambda s: _Ticker(), search=lambda q, n: []
+        ResearchSetup(
+            llm_factory=scripted_pair,
+            settings=LLMSettings(provider="scripted"),
+            ingestion=ingestion,
+            profile_lookup=lambda s: _Ticker.info,
+            research_vendor=YahooResearchVendor(
+                ticker_factory=lambda s: _Ticker(), search=lambda q, n: []
+            ),
+            graph_config=ResearchGraphConfig(analysts=("market",)),
         ),
-        graph_config=ResearchGraphConfig(analysts=("market",)),
     )
     agent = AgentOS(store).register_agent(
         Agent(name="pipeline", role=AgentRole.EXECUTION)

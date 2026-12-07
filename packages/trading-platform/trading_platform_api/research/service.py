@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import time
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from collections.abc import Callable
 from datetime import datetime
@@ -42,6 +42,8 @@ from .parameters import MODEL_KEYS, active_research_parameters, apply_graph
 from .tools.evidence import EvidenceLedger, GateConfig, check_claims
 from .graph.build import (
     DEFAULT_ANALYSTS,
+    GraphContext,
+    GraphHooks,
     ResearchGraphConfig,
     build_research_graph,
     initial_state,
@@ -49,7 +51,7 @@ from .graph.build import (
 from .llm.factory import LLMPair, LLMSettings
 from .tools.market_tools import MarketDataToolkit
 from .memory.decisions import DecisionMemory, Reflector
-from .planner import is_dynamic, plan_analysts
+from .planner import PlanRequest, is_dynamic, plan_analysts
 from .tools.portfolio_context import render_portfolio_context
 from .graph.rating import run_rating
 from .tools.research_tools import (
@@ -63,39 +65,80 @@ from .tools.research_tools import (
 logger = logging.getLogger(__name__)
 
 
+@dataclass(frozen=True)
+class ResearchSetup:
+    """What a research service is built from; anything left None is built from the
+    environment. ``checkpoint_dir`` makes runs resumable (None reads
+    TRADING_PLATFORM_RESEARCH_CHECKPOINTS), and ``use_memory`` off skips settling and
+    recalling past decisions."""
+
+    llm_factory: Callable[[], LLMPair] | None = None
+    settings: LLMSettings | None = None
+    ingestion: BarIngestionService | None = None
+    research_vendor: YahooResearchVendor | None = None
+    graph_config: ResearchGraphConfig | None = None
+    profile_lookup: Callable[[str], dict] | None = None
+    checkpoint_dir: str | Path | None = None
+    use_memory: bool = True
+    data_sources: DataSources | None = None
+
+
+@dataclass(frozen=True)
+class RunOptions:
+    """How one analyze call runs, beyond its symbol and date.
+
+    ``analysts`` narrows the graph and ``agent_id`` is who asked.
+    ``portfolio_context`` and ``past_context`` replace the ones built from the store
+    (a given ``past_context`` also skips settling and recalling past decisions).
+
+    An eval replay (research/evals/golden_eval.py) passes ``parameters`` to run with
+    instead of the active snapshot's, a frozen ``instrument_context``, and
+    ``tools`` that read only the case's stored data. Such a run is never
+    checkpointed. ``data_store`` is where the analyst planner reads bars and
+    documents (the case's frozen data in a replay); it defaults to the store.
+    ``credit_agent_id`` names whose credit records the prompts show when it isn't
+    ``agent_id``: a replay shows the original agent's records.
+    """
+
+    analysts: list[str] | None = None
+    agent_id: str | None = None
+    portfolio_context: str | None = None
+    past_context: str | None = None
+    parameters: dict[str, Any] | None = None
+    parameter_snapshot_id: str | None = None
+    instrument_context: str | None = None
+    tools: dict[str, tuple] | None = None
+    data_store: Repository | None = None
+    credit_agent_id: str | None = None
+
+
 class ResearchService:
-    def __init__(
-        self,
-        store: Repository,
-        llm_factory: Callable[[], LLMPair] | None = None,
-        settings: LLMSettings | None = None,
-        ingestion: BarIngestionService | None = None,
-        research_vendor: YahooResearchVendor | None = None,
-        graph_config: ResearchGraphConfig | None = None,
-        profile_lookup: Callable[[str], dict] | None = None,
-        checkpoint_dir: str | Path | None = None,
-        use_memory: bool = True,
-        data_sources: DataSources | None = None,
-    ):
+    def __init__(self, store: Repository, setup: ResearchSetup | None = None):
+        setup = setup or ResearchSetup()
         self.store = store
-        self.settings = settings or LLMSettings.from_env()
+        self.setup = setup
+        self.settings = setup.settings or LLMSettings.from_env()
         self._models_before_governance: dict[str, str] | None = None
         self.gate_config = GateConfig.from_env()
-        self._custom_llm_factory = llm_factory
-        self._llm_factory = llm_factory or (
+        self._llm_factory = setup.llm_factory or (
             lambda: LLMPair.from_settings(self.settings)
         )
         self._llms: LLMPair | None = None
         self.market_tools = MarketDataToolkit(
-            store, ingestion or BarIngestionService(store)
+            store, setup.ingestion or BarIngestionService(store)
         )
-        self.research_vendor = research_vendor or YahooResearchVendor()
-        self.data_sources = data_sources or DataSources.from_env(self.research_vendor)
-        self.graph_config = graph_config or ResearchGraphConfig()
-        self.profile_lookup = profile_lookup or self.research_vendor.company_profile
+        self.research_vendor = setup.research_vendor or YahooResearchVendor()
+        self.data_sources = setup.data_sources or DataSources.from_env(
+            self.research_vendor
+        )
+        self.graph_config = setup.graph_config or ResearchGraphConfig()
+        self.profile_lookup = (
+            setup.profile_lookup or self.research_vendor.company_profile
+        )
         # Resumable runs (upstream's checkpoint_enabled): a run that fails part way
         # resumes from its last completed node on the next analyze of the same
         # symbol, date and settings. Off unless TRADING_PLATFORM_RESEARCH_CHECKPOINTS is set.
+        checkpoint_dir = setup.checkpoint_dir
         if checkpoint_dir is None and env_flag(
             "TRADING_PLATFORM_RESEARCH_CHECKPOINTS", False
         ):
@@ -108,7 +151,7 @@ class ResearchService:
                 lambda: Reflector(self.llms.quick),
                 guard_factory=self._run_guard,
             )
-            if use_memory
+            if setup.use_memory
             else None
         )
 
@@ -120,14 +163,17 @@ class ResearchService:
         """
         clone = ResearchService(
             self.store,
-            llm_factory=self._custom_llm_factory,
-            settings=self.settings,
-            ingestion=self.market_tools.ingestion,
-            research_vendor=self.research_vendor,
-            graph_config=self.graph_config,
-            profile_lookup=self.profile_lookup,
-            use_memory=False,
-            data_sources=self.data_sources,
+            replace(
+                self.setup,
+                settings=self.settings,
+                ingestion=self.market_tools.ingestion,
+                research_vendor=self.research_vendor,
+                graph_config=self.graph_config,
+                profile_lookup=self.profile_lookup,
+                checkpoint_dir=None,
+                use_memory=False,
+                data_sources=self.data_sources,
+            ),
         )
         clone.gate_config = self.gate_config
         # Governed model switches restore to the models in force before governance.
@@ -158,191 +204,11 @@ class ResearchService:
         self,
         symbol: str,
         trade_date: str | None = None,
-        analysts: list[str] | None = None,
-        agent_id: str | None = None,
-        portfolio_context: str | None = None,
-        past_context: str | None = None,
-        *,
-        parameters: dict[str, Any] | None = None,
-        parameter_snapshot_id: str | None = None,
-        instrument_context: str | None = None,
-        tools: dict[str, tuple] | None = None,
-        data_store: Repository | None = None,
-        credit_agent_id: str | None = None,
+        options: RunOptions | None = None,
     ) -> ResearchRun:
-        """Run the graph for ``symbol`` on ``trade_date`` and save the run.
-
-        An eval replay (research/evals/golden_eval.py) passes ``parameters`` to run with
-        instead of the active snapshot's, a frozen ``instrument_context``, and
-        ``tools`` that read only the case's stored data. Such a run is never
-        checkpointed. ``data_store`` is where the analyst planner reads bars and
-        documents (the case's frozen data in a replay); it defaults to the store.
-        ``credit_agent_id`` names whose credit records the prompts show when it isn't
-        ``agent_id``: a replay shows the original agent's records.
-        """
-        symbol = normalize_symbol(symbol)
-        today = market_today()
-        trade_date = trade_date or today
-        datetime.strptime(trade_date, "%Y-%m-%d")  # validate
-        if portfolio_context is None:
-            portfolio_context = (
-                render_portfolio_context(self.store, symbol)
-                if trade_date == today
-                else ""
-            )
-        if parameters is None:
-            params, snapshot_id = active_research_parameters(self.store)
-        else:
-            params, snapshot_id = dict(parameters), parameter_snapshot_id
-        self._use_models(params)
-        config = apply_graph(self.graph_config, params)
-        if analysts:
-            config = ResearchGraphConfig(
-                **{**config.__dict__, "analysts": tuple(analysts)}
-            )
-
-        guard = self._run_guard()
-        spent = guard.spent_before
-        if guard.daily_token_budget is not None and spent >= guard.daily_token_budget:
-            self.store.audit(
-                "research_budget_exhausted",
-                symbol=symbol,
-                trade_date=trade_date,
-                tokens_spent_today=spent,
-                daily_token_budget=self.settings.daily_token_budget,
-            )
-            raise BudgetExceeded(
-                f"daily LLM token budget of {self.settings.daily_token_budget} is spent "
-                f"({spent} tokens used today)"
-            )
-        if instrument_context is None:
-            identity = resolve_instrument_identity(symbol, self.profile_lookup)
-            instrument_context = build_instrument_context(
-                symbol, "stock", identity, trade_date
-            )
-        analyst_plan = None
-        if is_dynamic(params):
-            # An explicit analyst list (a scheduled cycle's, say) is the set the
-            # planner may narrow, as the approved list is otherwise.
-            config, analyst_plan = plan_analysts(
-                self.llms.quick,
-                data_store or self.store,
-                symbol,
-                trade_date,
-                config,
-                callbacks=[guard],
-            )
-            try:
-                guard.check()
-            except BudgetExceeded:
-                # No run is saved, so its usage would otherwise go uncounted.
-                if guard.calls:
-                    self.store.audit(
-                        PLANNER_USAGE_EVENT,
-                        budget_date=budget_day(),
-                        symbol=symbol,
-                        **{k: v for k, v in guard.usage().items() if k != "calls"},
-                    )
-                raise
-        run = ResearchRun(
-            symbol=symbol,
-            trade_date=trade_date,
-            agent_id=agent_id,
-            analysts=list(config.analysts),
-            provider=self.settings.provider,
-            deep_model=self.settings.deep_model,
-            quick_model=self.settings.quick_model,
-            instrument_context=instrument_context,
-            portfolio_context=portfolio_context,
-            past_context=past_context or "",
-            parameter_snapshot_id=snapshot_id,
-            analyst_plan=analyst_plan,
-            broker_mode=os.getenv("TRADING_PLATFORM_BROKER_GATEWAY", "mock")
-            .strip()
-            .lower(),
-        )
-        self.store.save_research_run(run)
-        self.store.audit(
-            "research_run_started",
-            research_run_id=run.id,
-            symbol=symbol,
-            trade_date=trade_date,
-            analysts=run.analysts,
-            analyst_plan_reason=(analyst_plan or {}).get("reason"),
-            deep_model=run.deep_model,
-            quick_model=run.quick_model,
-            parameter_snapshot_id=snapshot_id,
-        )
-
-        started = time.monotonic()
-        ledger: EvidenceLedger | None = None
-        try:
-            if past_context is None and self.memory is not None:
-                self.memory.settle_pending(symbol, guard=guard)
-                guard.check()
-                run.past_context = self.memory.past_context(
-                    symbol, as_of=trade_date, agent_id=agent_id
-                )
-            if records_shown(params):
-                run.credit_records = self._credit_records(run, params, credit_agent_id)
-            state = initial_state(
-                symbol,
-                trade_date,
-                instrument_context=run.instrument_context,
-                portfolio_context=portfolio_context,
-                past_context=run.past_context,
-                credit_records=run.credit_records,
-            )
-            invoke_config: dict[str, Any] = {
-                "recursion_limit": config.recursion_limit,
-                "callbacks": [guard],
-            }
-            if self.checkpoint_dir is None or tools is not None:
-                ledger = EvidenceLedger()
-                final = build_research_graph(
-                    self.llms, tools or self.tools(), config, evidence=ledger
-                ).invoke(state, invoke_config)
-            else:
-                final, ledger = self._invoke_resumable(
-                    run, config, state, invoke_config
-                )
-        except Exception as exc:
-            run.evidence = [item.as_dict() for item in ledger.items()] if ledger else []
-            run.status = ResearchRunStatus.FAILED
-            run.error = f"{type(exc).__name__}: {exc}"
-            run.completed_at = utc_now()
-            run.duration_seconds = round(time.monotonic() - started, 3)
-            run.usage = guard.usage()
-            self.store.save_research_run(run)
-            self.store.audit(
-                "research_run_failed",
-                research_run_id=run.id,
-                symbol=symbol,
-                error=run.error,
-                total_tokens=guard.total_tokens,
-            )
-            raise
-
-        self._fill(run, final)
-        gate = self._check_evidence(run, ledger, params)
-        run.status = ResearchRunStatus.COMPLETED
-        run.completed_at = utc_now()
-        run.duration_seconds = round(time.monotonic() - started, 3)
-        run.usage = guard.usage()
-        self.store.save_research_run(run)
-        self.store.audit(
-            "research_run_completed",
-            research_run_id=run.id,
-            symbol=symbol,
-            trade_date=trade_date,
-            rating=run.rating,
-            evidence_gate_passed=gate["passed"],
-            missing_leans=missing_leans(run.reports, run.analyst_leans),
-            duration_seconds=run.duration_seconds,
-            total_tokens=guard.total_tokens,
-            call_count=len(guard.calls),
-        )
-        return run
+        """Run the graph for ``symbol`` on ``trade_date`` (default: today in New York)
+        and save the run."""
+        return _Analysis(self, symbol, trade_date, options or RunOptions()).run()
 
     def _use_models(self, params: dict[str, Any]) -> None:
         """Switch to the approved models; the chat clients are rebuilt only when they change.
@@ -389,76 +255,6 @@ class ResearchService:
         spent = tokens_spent_today(self.store) if budget is not None else 0
         return RunGuard(self.settings.max_run_seconds, budget, spent_before=spent)
 
-    def _invoke_resumable(
-        self,
-        run: ResearchRun,
-        config: ResearchGraphConfig,
-        state: dict[str, Any],
-        invoke_config: dict[str, Any],
-    ) -> tuple[dict[str, Any], EvidenceLedger]:
-        signature = run_signature(
-            ",".join(config.analysts),
-            config.max_tool_rounds,
-            config.max_debate_rounds,
-            config.max_risk_rounds,
-            # Every other graph setting too, so a retry under any other shape starts fresh.
-            sorted((k, str(v)) for k, v in asdict(config).items()),
-            self.settings.provider,
-            self.settings.deep_model,
-            self.settings.quick_model,
-            run.instrument_context,
-            run.portfolio_context,
-            run.past_context,
-            sorted(run.credit_records.items()),
-        )
-        thread = checkpoint_thread_id(run.symbol, run.trade_date, signature)
-        # Two runs with the same inputs (the worker and the dashboard, say) share a thread:
-        # the second waits for the first, then finds its checkpoint cleared and starts fresh.
-        self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
-        with locked(self.checkpoint_dir / f"run-{thread}"):
-            return self._invoke_thread(
-                run, config, state, invoke_config, signature, thread
-            )
-
-    def _invoke_thread(
-        self,
-        run: ResearchRun,
-        config: ResearchGraphConfig,
-        state: dict[str, Any],
-        invoke_config: dict[str, Any],
-        signature: str,
-        thread: str,
-    ) -> tuple[dict[str, Any], EvidenceLedger]:
-        step = checkpoint_step(
-            self.checkpoint_dir, run.symbol, run.trade_date, signature
-        )
-        # Evidence is kept beside the checkpoint so a resumed run keeps its ids.
-        ledger = EvidenceLedger(self.checkpoint_dir / f"evidence-{thread}.jsonl")
-        with get_checkpointer(self.checkpoint_dir, run.symbol) as saver:
-            graph = build_research_graph(
-                self.llms, self.tools(), config, checkpointer=saver, evidence=ledger
-            )
-            if step is not None:
-                run.resumed_from_step = step
-                self.store.audit(
-                    "research_run_resumed",
-                    research_run_id=run.id,
-                    symbol=run.symbol,
-                    trade_date=run.trade_date,
-                    step=step,
-                )
-            # LangGraph resumes an interrupted thread when invoked with None.
-            final = graph.invoke(
-                None if step is not None else state,
-                {**invoke_config, "configurable": {"thread_id": thread}},
-            )
-        clear_checkpoint(self.checkpoint_dir, run.symbol, run.trade_date, signature)
-        evidence = EvidenceLedger()
-        for item in ledger.items():
-            evidence.add(item.tool, item.args, item.text)
-        ledger.clear_file()
-        return final, evidence
-
     def _credit_records(
         self, run: ResearchRun, params: dict[str, Any], agent_id: str | None
     ) -> dict[str, str]:
@@ -504,4 +300,294 @@ class ResearchService:
         run.analyst_leans = run_leans(run.reports)
 
 
-__all__ = ["ResearchService", "DEFAULT_ANALYSTS"]
+class _Analysis:
+    """One analyze call; its steps share the run's inputs (a method object)."""
+
+    def __init__(
+        self,
+        service: ResearchService,
+        symbol: str,
+        trade_date: str | None,
+        options: RunOptions,
+    ):
+        self.service = service
+        self.store = service.store
+        self.options = options
+        self.symbol = normalize_symbol(symbol)
+        today = market_today()
+        self.trade_date = trade_date or today
+        datetime.strptime(self.trade_date, "%Y-%m-%d")  # validate
+        self.portfolio_context = options.portfolio_context
+        if self.portfolio_context is None:
+            self.portfolio_context = (
+                render_portfolio_context(self.store, self.symbol)
+                if self.trade_date == today
+                else ""
+            )
+        if options.parameters is None:
+            self.params, self.snapshot_id = active_research_parameters(self.store)
+        else:
+            self.params = dict(options.parameters)
+            self.snapshot_id = options.parameter_snapshot_id
+        service._use_models(self.params)
+        self.config = apply_graph(service.graph_config, self.params)
+        if options.analysts:
+            self.config = ResearchGraphConfig(
+                **{**self.config.__dict__, "analysts": tuple(options.analysts)}
+            )
+        self.guard = service._run_guard()
+
+    def run(self) -> ResearchRun:
+        self._check_budget()
+        instrument_context = self.options.instrument_context
+        if instrument_context is None:
+            identity = resolve_instrument_identity(
+                self.symbol, self.service.profile_lookup
+            )
+            instrument_context = build_instrument_context(
+                self.symbol, "stock", identity, self.trade_date
+            )
+        analyst_plan = self._plan() if is_dynamic(self.params) else None
+        run = self._start(instrument_context, analyst_plan)
+        started = time.monotonic()
+        final, ledger = self._invoke(run, started)
+        self._complete(run, final, ledger, started)
+        return run
+
+    def _check_budget(self) -> None:
+        spent = self.guard.spent_before
+        budget = self.guard.daily_token_budget
+        if budget is not None and spent >= budget:
+            self.store.audit(
+                "research_budget_exhausted",
+                symbol=self.symbol,
+                trade_date=self.trade_date,
+                tokens_spent_today=spent,
+                daily_token_budget=self.service.settings.daily_token_budget,
+            )
+            raise BudgetExceeded(
+                f"daily LLM token budget of {self.service.settings.daily_token_budget} is spent "
+                f"({spent} tokens used today)"
+            )
+
+    def _plan(self) -> dict[str, Any] | None:
+        """Let the planner pick the analysts; returns its plan."""
+        # An explicit analyst list (a scheduled cycle's, say) is the set the
+        # planner may narrow, as the approved list is otherwise.
+        self.config, analyst_plan = plan_analysts(
+            self.service.llms.quick,
+            self.options.data_store or self.store,
+            PlanRequest(self.symbol, self.trade_date, self.config),
+            callbacks=[self.guard],
+        )
+        try:
+            self.guard.check()
+        except BudgetExceeded:
+            # No run is saved, so its usage would otherwise go uncounted.
+            if self.guard.calls:
+                self.store.audit(
+                    PLANNER_USAGE_EVENT,
+                    budget_date=budget_day(),
+                    symbol=self.symbol,
+                    **{k: v for k, v in self.guard.usage().items() if k != "calls"},
+                )
+            raise
+        return analyst_plan
+
+    def _start(
+        self, instrument_context: str, analyst_plan: dict[str, Any] | None
+    ) -> ResearchRun:
+        settings = self.service.settings
+        run = ResearchRun(
+            symbol=self.symbol,
+            trade_date=self.trade_date,
+            agent_id=self.options.agent_id,
+            analysts=list(self.config.analysts),
+            provider=settings.provider,
+            deep_model=settings.deep_model,
+            quick_model=settings.quick_model,
+            instrument_context=instrument_context,
+            portfolio_context=self.portfolio_context,
+            past_context=self.options.past_context or "",
+            parameter_snapshot_id=self.snapshot_id,
+            analyst_plan=analyst_plan,
+            broker_mode=os.getenv("TRADING_PLATFORM_BROKER_GATEWAY", "mock")
+            .strip()
+            .lower(),
+        )
+        self.store.save_research_run(run)
+        self.store.audit(
+            "research_run_started",
+            research_run_id=run.id,
+            symbol=self.symbol,
+            trade_date=self.trade_date,
+            analysts=run.analysts,
+            analyst_plan_reason=(analyst_plan or {}).get("reason"),
+            deep_model=run.deep_model,
+            quick_model=run.quick_model,
+            parameter_snapshot_id=self.snapshot_id,
+        )
+        return run
+
+    def _invoke(
+        self, run: ResearchRun, started: float
+    ) -> tuple[dict[str, Any], EvidenceLedger]:
+        """Run the graph; a failure is saved on the run before it propagates."""
+        service, guard = self.service, self.guard
+        ledger: EvidenceLedger | None = None
+        try:
+            if self.options.past_context is None and service.memory is not None:
+                service.memory.settle_pending(self.symbol, guard=guard)
+                guard.check()
+                run.past_context = service.memory.past_context(
+                    self.symbol, as_of=self.trade_date, agent_id=self.options.agent_id
+                )
+            if records_shown(self.params):
+                run.credit_records = service._credit_records(
+                    run, self.params, self.options.credit_agent_id
+                )
+            state = initial_state(
+                self.symbol,
+                self.trade_date,
+                GraphContext(
+                    instrument=run.instrument_context,
+                    portfolio=self.portfolio_context,
+                    past=run.past_context,
+                    credit_records=run.credit_records,
+                ),
+            )
+            if service.checkpoint_dir is None or self.options.tools is not None:
+                ledger = EvidenceLedger()
+                final = build_research_graph(
+                    service.llms,
+                    self.options.tools or service.tools(),
+                    self.config,
+                    GraphHooks(evidence=ledger),
+                ).invoke(state, self._invoke_config())
+                return final, ledger
+            final, ledger = self._invoke_resumable(run, state)
+            return final, ledger
+        except Exception as exc:
+            self._fail(run, ledger, exc, started)
+            raise
+
+    def _invoke_config(self) -> dict[str, Any]:
+        return {
+            "recursion_limit": self.config.recursion_limit,
+            "callbacks": [self.guard],
+        }
+
+    def _fail(
+        self,
+        run: ResearchRun,
+        ledger: EvidenceLedger | None,
+        exc: Exception,
+        started: float,
+    ) -> None:
+        run.evidence = [item.as_dict() for item in ledger.items()] if ledger else []
+        run.status = ResearchRunStatus.FAILED
+        run.error = f"{type(exc).__name__}: {exc}"
+        run.completed_at = utc_now()
+        run.duration_seconds = round(time.monotonic() - started, 3)
+        run.usage = self.guard.usage()
+        self.store.save_research_run(run)
+        self.store.audit(
+            "research_run_failed",
+            research_run_id=run.id,
+            symbol=self.symbol,
+            error=run.error,
+            total_tokens=self.guard.total_tokens,
+        )
+
+    def _complete(
+        self,
+        run: ResearchRun,
+        final: dict[str, Any],
+        ledger: EvidenceLedger,
+        started: float,
+    ) -> None:
+        self.service._fill(run, final)
+        gate = self.service._check_evidence(run, ledger, self.params)
+        run.status = ResearchRunStatus.COMPLETED
+        run.completed_at = utc_now()
+        run.duration_seconds = round(time.monotonic() - started, 3)
+        run.usage = self.guard.usage()
+        self.store.save_research_run(run)
+        self.store.audit(
+            "research_run_completed",
+            research_run_id=run.id,
+            symbol=self.symbol,
+            trade_date=self.trade_date,
+            rating=run.rating,
+            evidence_gate_passed=gate["passed"],
+            missing_leans=missing_leans(run.reports, run.analyst_leans),
+            duration_seconds=run.duration_seconds,
+            total_tokens=self.guard.total_tokens,
+            call_count=len(self.guard.calls),
+        )
+
+    def _invoke_resumable(
+        self, run: ResearchRun, state: dict[str, Any]
+    ) -> tuple[dict[str, Any], EvidenceLedger]:
+        config, settings = self.config, self.service.settings
+        signature = run_signature(
+            ",".join(config.analysts),
+            config.max_tool_rounds,
+            config.max_debate_rounds,
+            config.max_risk_rounds,
+            # Every other graph setting too, so a retry under any other shape starts fresh.
+            sorted((k, str(v)) for k, v in asdict(config).items()),
+            settings.provider,
+            settings.deep_model,
+            settings.quick_model,
+            run.instrument_context,
+            run.portfolio_context,
+            run.past_context,
+            sorted(run.credit_records.items()),
+        )
+        thread = checkpoint_thread_id(run.symbol, run.trade_date, signature)
+        # Two runs with the same inputs (the worker and the dashboard, say) share a thread:
+        # the second waits for the first, then finds its checkpoint cleared and starts fresh.
+        checkpoint_dir = self.service.checkpoint_dir
+        checkpoint_dir.mkdir(parents=True, exist_ok=True)
+        with locked(checkpoint_dir / f"run-{thread}"):
+            return self._invoke_thread(run, state, signature, thread)
+
+    def _invoke_thread(
+        self, run: ResearchRun, state: dict[str, Any], signature: str, thread: str
+    ) -> tuple[dict[str, Any], EvidenceLedger]:
+        service = self.service
+        checkpoint_dir = service.checkpoint_dir
+        step = checkpoint_step(checkpoint_dir, run.symbol, run.trade_date, signature)
+        # Evidence is kept beside the checkpoint so a resumed run keeps its ids.
+        ledger = EvidenceLedger(checkpoint_dir / f"evidence-{thread}.jsonl")
+        with get_checkpointer(checkpoint_dir, run.symbol) as saver:
+            graph = build_research_graph(
+                service.llms,
+                service.tools(),
+                self.config,
+                GraphHooks(checkpointer=saver, evidence=ledger),
+            )
+            if step is not None:
+                run.resumed_from_step = step
+                self.store.audit(
+                    "research_run_resumed",
+                    research_run_id=run.id,
+                    symbol=run.symbol,
+                    trade_date=run.trade_date,
+                    step=step,
+                )
+            # LangGraph resumes an interrupted thread when invoked with None.
+            final = graph.invoke(
+                None if step is not None else state,
+                {**self._invoke_config(), "configurable": {"thread_id": thread}},
+            )
+        clear_checkpoint(checkpoint_dir, run.symbol, run.trade_date, signature)
+        evidence = EvidenceLedger()
+        for item in ledger.items():
+            evidence.add(item.tool, item.args, item.text)
+        ledger.clear_file()
+        return final, evidence
+
+
+__all__ = ["ResearchService", "ResearchSetup", "RunOptions", "DEFAULT_ANALYSTS"]

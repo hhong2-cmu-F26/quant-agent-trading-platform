@@ -5,6 +5,8 @@ import pytest
 from test_research_golden import approved_set, offline_service
 from test_research_graph import scripted_pair
 from test_research_service import make_service
+from trading_platform_api.research.service import RunOptions
+from trading_platform_api.research.planner import PlanRequest
 from trading_platform_api.core.models import StrategyParameterChange
 from trading_platform_api.core.models import EvalRun, EvalRunStatus, ResearchDocument
 from trading_platform_api.strategies.parameter_governance import (
@@ -63,9 +65,7 @@ def test_plan_only_narrows_the_approved_setup():
             }
         ),
         InMemoryStore(),
-        "AAPL",
-        "2024-06-10",
-        APPROVED,
+        PlanRequest("AAPL", "2024-06-10", APPROVED),
     )
     # Approved order kept, unknown analysts dropped, rounds capped.
     assert config.analysts == ("news", "fundamentals")
@@ -84,7 +84,7 @@ def test_plan_only_narrows_the_approved_setup():
 )
 def test_a_failed_or_empty_plan_keeps_the_approved_setup(plan, error):
     config, record = plan_analysts(
-        planner(plan), InMemoryStore(), "AAPL", "2024-06-10", APPROVED
+        planner(plan), InMemoryStore(), PlanRequest("AAPL", "2024-06-10", APPROVED)
     )
     assert config == APPROVED
     assert error in record["error"]
@@ -122,7 +122,7 @@ def test_dynamic_runs_record_the_plan_and_narrow_explicit_analysts():
     plan = {"analysts": ["market"], "max_tool_rounds": 1, "reason": "quiet day"}
     service = make_service(store, llms=planned_pair(plan))
     run = service.analyze(
-        "AAPL", "2024-06-20", parameters={"analyst_selection": "dynamic"}
+        "AAPL", "2024-06-20", RunOptions(parameters={"analyst_selection": "dynamic"})
     )
     assert run.analysts == ["market"]
     assert run.analyst_plan["reason"] == "quiet day"
@@ -139,13 +139,14 @@ def test_dynamic_runs_record_the_plan_and_narrow_explicit_analysts():
     explicit = service.analyze(
         "AAPL",
         "2024-06-20",
-        analysts=["market", "news"],
-        parameters={"analyst_selection": "dynamic"},
+        RunOptions(
+            analysts=["market", "news"], parameters={"analyst_selection": "dynamic"}
+        ),
     )
     assert explicit.analysts == ["market"]
     assert explicit.analyst_plan["approved_analysts"] == ["market", "news"]
 
-    fixed = service.analyze("AAPL", "2024-06-20", parameters={})
+    fixed = service.analyze("AAPL", "2024-06-20", RunOptions(parameters={}))
     assert fixed.analyst_plan is None and len(fixed.analysts) == 4
 
 
@@ -265,7 +266,9 @@ def test_planner_tokens_count_when_the_budget_stops_the_run():
     service._run_guard = lambda: Tripping(None, None)
     with pytest.raises(BudgetExceeded):
         service.analyze(
-            "AAPL", "2024-06-20", parameters={"analyst_selection": "dynamic"}
+            "AAPL",
+            "2024-06-20",
+            RunOptions(parameters={"analyst_selection": "dynamic"}),
         )
     assert store.list_research_runs() == []
     [usage] = [

@@ -5,6 +5,7 @@ import pytest
 from test_research_backtest import add_spy
 from test_research_graph import scripted_pair
 from test_research_service import _Ticker, make_service
+from trading_platform_api.research.service import ResearchSetup
 from trading_platform_api.core.models import CaseReview, StrategyParameterChange
 from trading_platform_api.ops.agent_os import AgentOS
 from trading_platform_api.broker.gateway import MockRobinhoodGateway
@@ -28,7 +29,10 @@ from trading_platform_api.trading.orders import OrderWorkflow
 from trading_platform_api.strategies.parameter_governance import (
     ParameterGovernanceService,
 )
-from trading_platform_api.research.evals.backtest import run_research_backtest
+from trading_platform_api.research.evals.backtest import (
+    BacktestGrid,
+    run_research_backtest,
+)
 from trading_platform_api.research.bridge.plan import STRATEGY_ID
 from trading_platform_api.research.evals.golden import (
     MiningPlan,
@@ -239,13 +243,15 @@ def offline_service(store):
 
     return ResearchService(
         store,
-        llm_factory=scripted_pair,
-        settings=LLMSettings(provider="scripted"),
-        research_vendor=Broken(
-            ticker_factory=lambda s: _Ticker(), search=lambda q, n: []
-        ),
-        profile_lookup=lambda s: (_ for _ in ()).throw(
-            AssertionError("identity looked up")
+        ResearchSetup(
+            llm_factory=scripted_pair,
+            settings=LLMSettings(provider="scripted"),
+            research_vendor=Broken(
+                ticker_factory=lambda s: _Ticker(), search=lambda q, n: []
+            ),
+            profile_lookup=lambda s: (_ for _ in ()).throw(
+                AssertionError("identity looked up")
+            ),
         ),
     )
 
@@ -416,7 +422,9 @@ def test_backtest_decisions_become_candidates():
     store = InMemoryStore()
     service = make_service(store)
     add_spy(store)
-    run_research_backtest(service, ["AAPL"], "2024-12-02", "2024-12-13", every_n_days=7)
+    run_research_backtest(
+        service, BacktestGrid(["AAPL"], "2024-12-02", "2024-12-13", every_n_days=7)
+    )
     assert (
         mine_golden_cases(store, MiningPlan(threshold=0.001))["by_selection"][
             "clear_win"

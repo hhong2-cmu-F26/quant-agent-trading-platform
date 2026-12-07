@@ -9,6 +9,7 @@ submits orders.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from ...data.date_window import market_today
@@ -28,55 +29,63 @@ if TYPE_CHECKING:
 MAX_CELLS = 200
 
 
+@dataclass(frozen=True)
+class BacktestGrid:
+    """Which runs a research backtest makes: each symbol on every ``every_n_days``-th
+    trading day from ``start_date`` to ``end_date``, with ``analysts`` (None: the
+    service's), at most ``max_cells`` runs."""
+
+    symbols: list[str]
+    start_date: str
+    end_date: str
+    every_n_days: int = 5
+    analysts: list[str] | None = None
+    max_cells: int = MAX_CELLS
+
+    def cells(self) -> list[tuple[str, str]]:
+        """(trade date, symbol) pairs, date-major."""
+        symbols = self.normalized_symbols()
+        if not symbols:
+            raise ValueError("symbols must name at least one instrument")
+        dates = iter_grid(
+            self.start_date, self.end_date, self.every_n_days, today=market_today()
+        )
+        cells = [(d, s) for d in dates for s in symbols]
+        if not cells:
+            raise ValueError("the grid holds no trading days")
+        if len(cells) > self.max_cells:
+            raise ValueError(
+                f"the grid holds {len(cells)} runs, over the limit of {self.max_cells}; "
+                "narrow the dates, raise every_n_days or use fewer symbols"
+            )
+        return cells
+
+    def normalized_symbols(self) -> list[str]:
+        return list(dict.fromkeys(normalize_symbol(s) for s in self.symbols))
+
+
 def run_research_backtest(
-    service: "ResearchService",
-    symbols: list[str],
-    start_date: str,
-    end_date: str,
-    every_n_days: int = 5,
-    analysts: list[str] | None = None,
-    max_cells: int = MAX_CELLS,
+    service: "ResearchService", grid: BacktestGrid
 ) -> BacktestRecord:
     if service.memory is None:
         raise ValueError(
             "decision memory is disabled; a research backtest needs it to settle outcomes"
         )
-    symbols = list(dict.fromkeys(normalize_symbol(s) for s in symbols))
-    if not symbols:
-        raise ValueError("symbols must name at least one instrument")
-    dates = iter_grid(start_date, end_date, every_n_days, today=market_today())
-    cells = [(d, s) for d in dates for s in symbols]
-    if not cells:
-        raise ValueError("the grid holds no trading days")
-    if len(cells) > max_cells:
-        raise ValueError(
-            f"the grid holds {len(cells)} runs, over the limit of {max_cells}; "
-            "narrow the dates, raise every_n_days or use fewer symbols"
-        )
-
+    cells = grid.cells()
+    symbols = grid.normalized_symbols()
     backtest_id = new_id("backtest")
-    tag = f"{BACKTEST_AGENT_PREFIX}{backtest_id}"
     store = service.store
     store.audit(
         "research_backtest_started",
         backtest_id=backtest_id,
         symbols=symbols,
-        start_date=start_date,
-        end_date=end_date,
+        start_date=grid.start_date,
+        end_date=grid.end_date,
         cells=len(cells),
     )
-    run_ids, failures = [], []
-    # Date-major order: each cell's memory only holds lessons settled by its own date.
-    for trade_date, symbol in cells:
-        try:
-            run = service.analyze(
-                symbol, trade_date=trade_date, analysts=analysts, agent_id=tag
-            )
-            run_ids.append(run.id)
-        except Exception as exc:  # noqa: BLE001 - one bad cell should not void the rest
-            failures.append(
-                {"symbol": symbol, "trade_date": trade_date, "error": str(exc)}
-            )
+    run_ids, failures = _run_cells(
+        service, cells, grid.analysts, f"{BACKTEST_AGENT_PREFIX}{backtest_id}"
+    )
     # Settle only this backtest's symbols, not every pending run in the store.
     for symbol in symbols:
         service.memory.settle_pending(symbol)
@@ -84,15 +93,15 @@ def run_research_backtest(
     runs = [store.get_research_run(i) for i in run_ids]
     completed = [r for r in runs if r and r.status == ResearchRunStatus.COMPLETED]
     # A cell saved without completing (stopped by the gate or the budget) counts as failed.
-    for run in runs:
-        if run is not None and run.status != ResearchRunStatus.COMPLETED:
-            failures.append(
-                {
-                    "symbol": run.symbol,
-                    "trade_date": run.trade_date,
-                    "error": run.error or f"run {run.status.value}",
-                }
-            )
+    failures += [
+        {
+            "symbol": run.symbol,
+            "trade_date": run.trade_date,
+            "error": run.error or f"run {run.status.value}",
+        }
+        for run in runs
+        if run is not None and run.status != ResearchRunStatus.COMPLETED
+    ]
     outcomes = [o for o in (store.get_decision_outcome(r.id) for r in completed) if o]
     metrics = summarize(outcomes)
     metrics["unsettled_count"] = len(completed) - len(outcomes)
@@ -102,18 +111,7 @@ def run_research_backtest(
             id=backtest_id,
             strategy_id=STRATEGY_ID,
             symbol=",".join(symbols),
-            config={
-                "symbols": symbols,
-                "start_date": start_date,
-                "end_date": end_date,
-                "every_n_days": every_n_days,
-                "analysts": analysts or list(service.graph_config.analysts),
-                "provider": service.settings.provider,
-                "deep_model": service.settings.deep_model,
-                "quick_model": service.settings.quick_model,
-                "holding_days": service.memory.holding_days,
-                "benchmark": service.memory.benchmark,
-            },
+            config=_config(service, grid, symbols),
             metrics=metrics,
             result={
                 "research_run_ids": run_ids,
@@ -177,3 +175,44 @@ def backtest_for_display(record: BacktestRecord) -> BacktestRecord:
     return record.model_copy(
         update={"metrics": {**metrics, "notes": DECISION_METRICS_NOTE}}
     )
+
+
+def _run_cells(
+    service: "ResearchService",
+    cells: list[tuple[str, str]],
+    analysts: list[str] | None,
+    tag: str,
+) -> tuple[list[str], list[dict[str, Any]]]:
+    """Analyze every cell; returns the run ids and the cells that raised."""
+    from ..service import RunOptions
+
+    run_ids, failures = [], []
+    # Date-major order: each cell's memory only holds lessons settled by its own date.
+    for trade_date, symbol in cells:
+        try:
+            run = service.analyze(
+                symbol, trade_date, RunOptions(analysts=analysts, agent_id=tag)
+            )
+            run_ids.append(run.id)
+        except Exception as exc:  # noqa: BLE001 - one bad cell should not void the rest
+            failures.append(
+                {"symbol": symbol, "trade_date": trade_date, "error": str(exc)}
+            )
+    return run_ids, failures
+
+
+def _config(
+    service: "ResearchService", grid: BacktestGrid, symbols: list[str]
+) -> dict[str, Any]:
+    return {
+        "symbols": symbols,
+        "start_date": grid.start_date,
+        "end_date": grid.end_date,
+        "every_n_days": grid.every_n_days,
+        "analysts": grid.analysts or list(service.graph_config.analysts),
+        "provider": service.settings.provider,
+        "deep_model": service.settings.deep_model,
+        "quick_model": service.settings.quick_model,
+        "holding_days": service.memory.holding_days,
+        "benchmark": service.memory.benchmark,
+    }

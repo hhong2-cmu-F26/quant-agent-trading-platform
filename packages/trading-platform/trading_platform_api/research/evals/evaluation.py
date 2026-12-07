@@ -21,9 +21,8 @@ def iter_grid(
     end_date: str,
     every_n_days: int = 1,
     today: str | None = None,
-    weekdays_only: bool = True,
 ) -> list[str]:
-    """Analysis dates from ``start_date`` to ``end_date``, never past today."""
+    """Trading days from ``start_date`` to ``end_date``, never past today."""
     try:
         start, end = (datetime.strptime(d, "%Y-%m-%d") for d in (start_date, end_date))
     except (TypeError, ValueError) as exc:
@@ -38,11 +37,10 @@ def iter_grid(
     dates, cursor = [], start
     while cursor <= last:
         day = cursor
-        if weekdays_only:
-            # A grid date on a weekend or NYSE holiday moves to the next trading day, so a
-            # weekly grid that starts on a Saturday still lands on trading days.
-            while not is_trading_day(day.date()) and day <= last:
-                day += timedelta(days=1)
+        # A grid date on a weekend or NYSE holiday moves to the next trading day, so a
+        # weekly grid that starts on a Saturday still lands on trading days.
+        while not is_trading_day(day.date()) and day <= last:
+            day += timedelta(days=1)
         if day <= last:
             label = day.strftime("%Y-%m-%d")
             if label not in dates:

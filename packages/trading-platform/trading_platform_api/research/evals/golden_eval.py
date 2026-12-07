@@ -212,20 +212,22 @@ class _Replay:
         data = case_store(case)
         try:
             original = self.replayer.store.get_research_run(case.research_run_id)
+            from ..service import RunOptions
+
             run = self.replayer.analyze(
                 case.symbol,
-                trade_date=case.trade_date,
-                agent_id=f"{EVAL_AGENT_PREFIX}{self.eval_id}",
-                portfolio_context="",
-                past_context="",
-                parameters=self.params,
-                parameter_snapshot_id=self.snapshot_id,
-                instrument_context=case.instrument_context,
-                tools=replay_tools(case, data),
-                data_store=data,
-                # Credit records (credit_mode prompt) are the original agent's as of
-                # the case date; "-" is the key part of a run with no agent.
-                credit_agent_id=(original.agent_id if original else None) or "-",
+                case.trade_date,
+                RunOptions(
+                    agent_id=f"{EVAL_AGENT_PREFIX}{self.eval_id}",
+                    portfolio_context="",
+                    past_context="",
+                    parameters=self.params,
+                    parameter_snapshot_id=self.snapshot_id,
+                    instrument_context=case.instrument_context,
+                    tools=replay_tools(case, data),
+                    data_store=data,
+                    credit_agent_id=(original.agent_id if original else None) or "-",
+                ),
             )
         except BudgetExceeded as exc:
             return _row(case, error=f"BudgetExceeded: {exc}"), str(exc)
