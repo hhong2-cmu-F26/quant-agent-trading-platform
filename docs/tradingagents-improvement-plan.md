@@ -372,7 +372,7 @@ read-only; nothing here places or changes an order.
   The approval shows the result next to the active snapshot's.
 - An eval view compares two snapshots case by case.
 
-**K.3 Triage agent for the platform's own failures.**
+**K.3 Triage agent for the platform's own failures.** (Built: `triage/`.)
 
 - Triggered by a failed task, a live-safety error, a reconciliation mismatch, a
   broker rejection or an unknown agent order. It also runs on demand from the

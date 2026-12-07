@@ -353,6 +353,8 @@ def active_eval(store: Repository) -> EvalRun | None:
     snapshot = store.get_parameter_snapshot(snapshot_id) if snapshot_id else None
     approved_change = snapshot.approved_change_id if snapshot else None
     for record in store.list_eval_runs(limit=500):
+        if record.suite != "research":
+            continue
         if record.status != EvalRunStatus.COMPLETED or record.parameters != params:
             continue
         if record.change_id is None and record.parameter_snapshot_id == snapshot_id:

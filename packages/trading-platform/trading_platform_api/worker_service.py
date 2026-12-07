@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import time
 from dataclasses import dataclass, field
@@ -114,6 +115,18 @@ def tick_from_env() -> int:
     return 0
 
 
+def configure_logging() -> None:
+    """Log to ``TRADING_PLATFORM_WORKER_LOG`` when set; the triage agent reads its tail."""
+    path = os.getenv("TRADING_PLATFORM_WORKER_LOG")
+    if path:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        logging.basicConfig(
+            filename=path,
+            level=logging.INFO,
+            format="%(asctime)s %(levelname)s %(name)s %(message)s",
+        )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run the quant agent task worker.")
     parser.add_argument("--batch-size", type=int, default=10)
@@ -130,6 +143,7 @@ def main(argv: list[str] | None = None) -> int:
         help="queue the jobs that are due now and exit, for cron or Task Scheduler",
     )
     args = parser.parse_args(argv)
+    configure_logging()
 
     if args.tick:
         return tick_from_env()

@@ -8,6 +8,7 @@ import {
   Ban,
   ClipboardCheck,
   FlaskConical,
+  Stethoscope,
   Eye,
   FileText,
   LineChart,
@@ -20,8 +21,16 @@ import {
   WalletCards,
   XCircle
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  CAUSE_CATEGORIES,
+  askTriage,
+  diagnoseIncident,
+  loadIncident,
+  loadTriageData,
+  resolveIncident,
+  reviewTriageCase,
+  type Incident,
   compareEvals,
   loadEvalData,
   mineGoldenCases,
@@ -73,7 +82,7 @@ import {
 
 type DashboardData = Awaited<ReturnType<typeof loadDashboardData>>;
 
-const tabs = ["Operations", "Orders", "Broker", "AI Desk", "Evals", "Research", "Audit"] as const;
+const tabs = ["Operations", "Orders", "Broker", "AI Desk", "Evals", "Triage", "Research", "Audit"] as const;
 type Tab = (typeof tabs)[number];
 
 export default function DashboardPage() {
@@ -327,6 +336,7 @@ export default function DashboardPage() {
           {activeTab === "Broker" && <Broker onError={setError} />}
           {activeTab === "AI Desk" && <AiDesk data={data} onRefresh={refresh} onError={setError} />}
           {activeTab === "Evals" && <Evals data={data} onError={setError} />}
+          {activeTab === "Triage" && <Triage data={data} onError={setError} />}
           {activeTab === "Research" && <Research data={data} onRefresh={refresh} onError={setError} />}
           {activeTab === "Audit" && <Audit data={data} />}
         </section>
@@ -1001,6 +1011,233 @@ function AiDesk({ data, onRefresh, onError }: { data: DashboardData; onRefresh: 
   );
 }
 
+type TriageData = Awaited<ReturnType<typeof loadTriageData>>;
+
+function Triage({ data, onError }: { data: DashboardData; onError: (message: string | null) => void }) {
+  const [triage, setTriage] = useState<TriageData | null>(null);
+  const [selected, setSelected] = useState<Incident | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [question, setQuestion] = useState("");
+  const [category, setCategory] = useState<string>(CAUSE_CATEGORIES[0]);
+  const [cause, setCause] = useState("");
+  // The 30-second poll runs the first render's load(); the ref lets it reload
+  // the incident selected now rather than jumping back to the first one.
+  const selectedId = useRef<string | null>(null);
+  const agent = data.agents[0];
+
+  function select(incident: Incident | null) {
+    selectedId.current = incident?.id ?? null;
+    setSelected(incident);
+  }
+
+  async function load(keepId?: string) {
+    try {
+      const next = await loadTriageData();
+      setTriage(next);
+      const id = keepId ?? selectedId.current ?? next.incidents[0]?.id;
+      select(id ? await loadIncident(id) : null);
+    } catch (exc) {
+      onError(exc instanceof Error ? exc.message : "Unable to load incidents");
+    }
+  }
+
+  useEffect(() => {
+    load();
+    const timer = window.setInterval(() => load(), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (selected?.diagnosis?.cause_category) setCategory(selected.diagnosis.cause_category);
+  }, [selected?.id]);
+
+  async function act(label: string, action: () => Promise<unknown>, keepId?: string) {
+    setBusy(label);
+    onError(null);
+    try {
+      await action();
+      await load(keepId);
+    } catch (exc) {
+      onError(exc instanceof Error ? exc.message : `Unable to ${label}`);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const incidents = triage?.incidents ?? [];
+  const cases = triage?.cases ?? [];
+  const approved = cases.filter((c) => c.status === "approved").length;
+  const diagnosis = selected?.diagnosis;
+
+  return (
+    <div className="grid two">
+      <Panel title="Incidents" icon={<AlertTriangle />}>
+        <p className="hint">
+          Failed tasks, live-safety errors, reconciliation mismatches, broker rejections and unknown agent orders open
+          an incident, and the triage agent diagnoses it from the platform's records. It only reads; you act.
+        </p>
+        <div className="inlineForm">
+          <input aria-label="Ask triage" placeholder="Describe something that looks wrong" value={question}
+            onChange={(event) => setQuestion(event.target.value)} />
+          <button className="actionButton" type="button" disabled={!question.trim() || busy !== null}
+            onClick={() => act("ask triage", async () => {
+              const incident = await askTriage(question.trim(), "");
+              setQuestion("");
+              select(incident);
+            })}>
+            {busy === "ask triage" ? "Diagnosing..." : "Ask triage"}
+          </button>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Incident</th>
+              <th>Kind</th>
+              <th>Seen</th>
+              <th>Status</th>
+              <th>Cause</th>
+            </tr>
+          </thead>
+          <tbody>
+            {incidents.map((incident) => (
+              <tr key={incident.id} className={incident.id === selected?.id ? "selected" : ""}
+                onClick={() => act("open incident", async () => select(await loadIncident(incident.id)), incident.id)}>
+                <td>{incident.title}</td>
+                <td>{incident.kind.replaceAll("_", " ")}</td>
+                <td>{incident.occurrences}x, {time(incident.last_seen_at)}</td>
+                <td><Badge value={incident.status} /></td>
+                <td>{incident.confirmed_category ?? incident.diagnosis?.cause_category ?? "-"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {incidents.length === 0 && <p className="hint">No incidents.</p>}
+      </Panel>
+      {selected && (
+        <Panel title="Diagnosis" icon={<Stethoscope />}>
+          <p><strong>{selected.title}</strong></p>
+          {selected.diagnosis_error && <p className="errorText">{selected.diagnosis_error}</p>}
+          {diagnosis ? (
+            <>
+              <p><Badge value={diagnosis.cause_category} /> <Badge value={`${diagnosis.confidence} confidence`} /></p>
+              <p>{diagnosis.likely_cause}</p>
+              <p><strong>Next step ({diagnosis.next_step_action.replaceAll("_", " ")}):</strong> {diagnosis.next_step}</p>
+              {selected.evidence_gate && (
+                <EvidenceCheck gate={selected.evidence_gate} evidence={selected.evidence ?? []}
+                  failedNote=" Treat this diagnosis as unsupported." failedLabel="unsupported" />
+              )}
+            </>
+          ) : (
+            !selected.diagnosis_error && <p className="hint">Not diagnosed yet.</p>
+          )}
+          <div className="inlineForm">
+            <button className="actionButton secondary" type="button" disabled={busy !== null}
+              onClick={() => act("diagnose", () => diagnoseIncident(selected.id), selected.id)}>
+              {busy === "diagnose" ? "Diagnosing..." : diagnosis ? "Diagnose again" : "Diagnose now"}
+            </button>
+          </div>
+          {selected.status === "resolved" ? (
+            <p className="hint">Resolved: {selected.confirmed_category} {selected.confirmed_cause ? `- ${selected.confirmed_cause}` : ""}</p>
+          ) : (
+            <div className="inlineForm">
+              <select aria-label="Confirmed cause" value={category} onChange={(event) => setCategory(event.target.value)}>
+                {CAUSE_CATEGORIES.map((value) => <option key={value} value={value}>{value.replaceAll("_", " ")}</option>)}
+              </select>
+              <input aria-label="Confirmed cause detail" placeholder="What it really was" value={cause}
+                onChange={(event) => setCause(event.target.value)} />
+              <button className="actionButton" type="button" disabled={busy !== null}
+                onClick={() => act("resolve", async () => {
+                  await resolveIncident(selected.id, category, cause);
+                  setCause("");
+                }, selected.id)}>
+                Resolve
+              </button>
+            </div>
+          )}
+          {selected.evidence && selected.evidence.length > 0 && (
+            <details>
+              <summary>Evidence ({selected.evidence.length})</summary>
+              {selected.evidence.map((item) => (
+                <div key={item.id}>
+                  <p><strong>{item.id}</strong> {item.tool}</p>
+                  <pre className="prose">{item.text}</pre>
+                </div>
+              ))}
+            </details>
+          )}
+        </Panel>
+      )}
+      <Panel title="Triage Cases" icon={<FlaskConical />}>
+        <p className="hint">
+          A resolved incident that was diagnosed becomes a candidate case. Approved cases replay the agent on the tool
+          results it saw and score whether it names the confirmed cause.
+        </p>
+        <table>
+          <thead>
+            <tr>
+              <th>Incident</th>
+              <th>Confirmed</th>
+              <th>Agent said</th>
+              <th>Status</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {cases.map((c) => (
+              <tr key={c.id}>
+                <td>{c.title}</td>
+                <td>{c.confirmed_category}</td>
+                <td>{c.original_category ?? "-"}</td>
+                <td><Badge value={c.status} /></td>
+                <td>
+                  {c.status !== "approved" && (
+                    <button className="actionButton secondary" type="button" disabled={busy !== null}
+                      onClick={() => act("approve triage case", () => reviewTriageCase(c.id, true))}>Approve</button>
+                  )}
+                  {c.status !== "rejected" && (
+                    <button className="actionButton secondary" type="button" disabled={busy !== null}
+                      onClick={() => act("reject triage case", () => reviewTriageCase(c.id, false))}>Reject</button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <div className="inlineForm">
+          <button className="actionButton" type="button" disabled={!agent || !approved || busy !== null}
+            onClick={() => act("queue triage eval", () => queueAgentTask(agent.id, "triage.eval", {}))}>
+            Evaluate triage agent
+          </button>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Eval</th>
+              <th>Status</th>
+              <th>Cases</th>
+              <th>Cause match</th>
+              <th>Gate</th>
+              <th>Tokens</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(triage?.evals ?? []).map((run) => (
+              <tr key={run.id}>
+                <td title={run.id}>{run.label || shortId(run.id)}</td>
+                <td><Badge value={run.status} /></td>
+                <td>{run.metrics.completed_count ?? 0}/{run.metrics.case_count ?? run.case_ids.length}</td>
+                <td>{percent(run.metrics.hit_rate)}</td>
+                <td>{percent(run.metrics.gate_pass_rate)}</td>
+                <td>{number(run.metrics.total_tokens)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Panel>
+    </div>
+  );
+}
+
 type EvalData = Awaited<ReturnType<typeof loadEvalData>>;
 
 function Evals({ data, onError }: { data: DashboardData; onError: (message: string | null) => void }) {
@@ -1332,15 +1569,20 @@ function gateLabel(gate: EvidenceGate) {
   return "held";
 }
 
-function EvidenceCheck({ gate, evidence }: { gate: EvidenceGate; evidence: EvidenceItem[] }) {
+function EvidenceCheck({ gate, evidence, failedNote = " The bridge proposes no order for this decision.", failedLabel = "held" }: {
+  gate: EvidenceGate;
+  evidence: EvidenceItem[];
+  failedNote?: string;
+  failedLabel?: string;
+}) {
   const tools = new Map(evidence.map((item) => [item.id, item.tool]));
   return (
     <div className="evidenceCheck">
       <p>
-        <Badge value={gateLabel(gate)} />{" "}
+        <Badge value={gate.passed ? gateLabel(gate) : failedLabel} />{" "}
         {Math.round(gate.cited_share * 100)}% of claims cite evidence (minimum {Math.round(gate.min_cited_share * 100)}%),{" "}
         {gate.evidence_count} tool results recorded.
-        {!gate.passed && " The bridge proposes no order for this decision."}
+        {!gate.passed && failedNote}
       </p>
       {gate.reasons.length > 0 && (
         <ul className="reasons">
