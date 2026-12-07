@@ -15,13 +15,16 @@ import pytest
 
 from trading_platform_api.data.errors import NoMarketDataError
 from trading_platform_api.data.vendors import sec_edgar
+from builders import with_defaults
 
 _REAL_FETCH = sec_edgar._fetch_json
 
 TICKER_MAP = {"0": {"cik_str": 320193, "ticker": "AAPL", "title": "Apple Inc."}}
 
 
-def _fact(end, val, filed, form="10-K", fp="FY", start=None):
+def _fact(end, val, filed, **fields):
+    f = with_defaults({"form": "10-K", "fp": "FY", "start": None}, fields)
+    form, fp, start = f.form, f.fp, f.start
     fact = {
         "end": end,
         "val": val,

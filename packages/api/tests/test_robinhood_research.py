@@ -26,214 +26,224 @@ class Replies:
 
     def __call__(self, tool, args):
         self.calls.append((tool, args))
-        if tool == "get_equity_historicals":
-            return wrap(
-                {
-                    "results": [
-                        {
-                            "symbol": "AAPL",
-                            "interval": "day",
-                            "bars": [
-                                {
-                                    "begins_at": "2026-11-20T00:00:00Z",
-                                    "open_price": "352.865",
-                                    "close_price": "342.56",
-                                    "high_price": "354.34",
-                                    "low_price": "340.56",
-                                    "volume": 80692545,
-                                    "session": "reg",
-                                },
-                                {
-                                    "begins_at": "2026-11-21T00:00:00Z",
-                                    "open_price": "1",
-                                    "close_price": "1",
-                                    "high_price": "1",
-                                    "low_price": "1",
-                                    "volume": 0,
-                                    "interpolated": True,
-                                },
-                            ],
-                        }
-                    ]
-                }
-            )
-        if tool == "get_indexes":
-            return wrap(
-                {"indexes": [{"id": "spx-id", "symbol": "SPX", "state": "active"}]}
-            )
-        if tool == "get_index_historicals":
-            return wrap(
-                {
-                    "results": [
-                        {
-                            "symbol": "SPX",
-                            "bars": [
-                                {
-                                    "begins_at": "2026-11-25T00:00:00Z",
-                                    "open_value": "7060.33",
-                                    "high_value": "7199.31",
-                                    "low_value": "6970.11",
-                                    "close_value": "7182.78",
-                                }
-                            ],
-                        }
-                    ]
-                }
-            )
-        if tool == "get_earnings_results":
-            return wrap(
-                {
-                    "results": [
-                        {
-                            "symbol": "AAPL",
-                            "year": 2026,
-                            "quarter": 3,
-                            "eps": {"estimate": "1.60", "actual": "1.70"},
-                            "report": {
-                                "date": "2026-07-30",
-                                "timing": "pm",
-                                "verified": True,
+        reply = getattr(self, f"_{tool}", None)
+        if reply is None:
+            raise AssertionError(tool)
+        return reply(args)
+
+    def _get_equity_historicals(self, args):
+        return wrap(
+            {
+                "results": [
+                    {
+                        "symbol": "AAPL",
+                        "interval": "day",
+                        "bars": [
+                            {
+                                "begins_at": "2026-11-20T00:00:00Z",
+                                "open_price": "352.865",
+                                "close_price": "342.56",
+                                "high_price": "354.34",
+                                "low_price": "340.56",
+                                "volume": 80692545,
+                                "session": "reg",
                             },
-                        },
-                        {
-                            "symbol": "AAPL",
-                            "year": 2026,
-                            "quarter": 4,
-                            "eps": {"estimate": "1.80", "actual": "1.90"},
-                            "report": {
-                                "date": "2026-10-29",
-                                "timing": "pm",
-                                "verified": True,
+                            {
+                                "begins_at": "2026-11-21T00:00:00Z",
+                                "open_price": "1",
+                                "close_price": "1",
+                                "high_price": "1",
+                                "low_price": "1",
+                                "volume": 0,
+                                "interpolated": True,
                             },
+                        ],
+                    }
+                ]
+            }
+        )
+
+    def _get_indexes(self, args):
+        return wrap({"indexes": [{"id": "spx-id", "symbol": "SPX", "state": "active"}]})
+
+    def _get_index_historicals(self, args):
+        return wrap(
+            {
+                "results": [
+                    {
+                        "symbol": "SPX",
+                        "bars": [
+                            {
+                                "begins_at": "2026-11-25T00:00:00Z",
+                                "open_value": "7060.33",
+                                "high_value": "7199.31",
+                                "low_value": "6970.11",
+                                "close_value": "7182.78",
+                            }
+                        ],
+                    }
+                ]
+            }
+        )
+
+    def _get_earnings_results(self, args):
+        return wrap(
+            {
+                "results": [
+                    {
+                        "symbol": "AAPL",
+                        "year": 2026,
+                        "quarter": 3,
+                        "eps": {"estimate": "1.60", "actual": "1.70"},
+                        "report": {
+                            "date": "2026-07-30",
+                            "timing": "pm",
+                            "verified": True,
                         },
-                        {
-                            "symbol": "AAPL",
-                            "year": 2027,
-                            "quarter": 1,
-                            "eps": {"estimate": "2.40", "actual": None},
-                            "report": {
-                                "date": "2027-01-28",
-                                "timing": "pm",
-                                "verified": False,
+                    },
+                    {
+                        "symbol": "AAPL",
+                        "year": 2026,
+                        "quarter": 4,
+                        "eps": {"estimate": "1.80", "actual": "1.90"},
+                        "report": {
+                            "date": "2026-10-29",
+                            "timing": "pm",
+                            "verified": True,
+                        },
+                    },
+                    {
+                        "symbol": "AAPL",
+                        "year": 2027,
+                        "quarter": 1,
+                        "eps": {"estimate": "2.40", "actual": None},
+                        "report": {
+                            "date": "2027-01-28",
+                            "timing": "pm",
+                            "verified": False,
+                        },
+                    },
+                ]
+            }
+        )
+
+    def _get_financials(self, args):
+        return wrap(
+            {
+                "results": [
+                    {
+                        "symbol": "AAPL",
+                        "period": "quarterly",
+                        "financials": [
+                            {
+                                "fiscal_year": 2026,
+                                "fiscal_quarter": 4,
+                                "period_end_date": "2026-09-26",
+                                "revenue": "114477000000",
+                                "gross_profit": "54820000000",
+                                "net_income": "30711000000",
+                                "net_margin": "26.83",
                             },
-                        },
-                    ]
-                }
-            )
-        if tool == "get_financials":
-            return wrap(
-                {
-                    "results": [
-                        {
-                            "symbol": "AAPL",
-                            "period": "quarterly",
-                            "financials": [
-                                {
-                                    "fiscal_year": 2026,
-                                    "fiscal_quarter": 4,
-                                    "period_end_date": "2026-09-26",
-                                    "revenue": "114477000000",
-                                    "gross_profit": "54820000000",
-                                    "net_income": "30711000000",
-                                    "net_margin": "26.83",
-                                },
-                                {
-                                    "fiscal_year": 2026,
-                                    "fiscal_quarter": 3,
-                                    "period_end_date": "2026-06-27",
-                                    "revenue": "94000000000",
-                                    "gross_profit": "44000000000",
-                                    "net_income": "23000000000",
-                                    "net_margin": "24.5",
-                                },
-                            ],
-                        }
-                    ]
-                }
-            )
-        if tool == "get_equity_analyst_ratings":
-            return wrap(
-                {
-                    "results": [
-                        {
-                            "symbol": "AAPL",
-                            "ratings": {
-                                "num_buy_ratings": 29,
-                                "num_hold_ratings": 13,
-                                "num_sell_ratings": 7,
-                                "high_price_target": "425",
-                                "low_price_target": "250",
-                                "mean_price_target": "348.9",
-                                "updated_at": "2026-12-05T09:55:20Z",
+                            {
+                                "fiscal_year": 2026,
+                                "fiscal_quarter": 3,
+                                "period_end_date": "2026-06-27",
+                                "revenue": "94000000000",
+                                "gross_profit": "44000000000",
+                                "net_income": "23000000000",
+                                "net_margin": "24.5",
                             },
-                        }
-                    ]
-                }
-            )
-        if tool == "get_equity_technical_indicators":
-            return wrap(
-                {
-                    "results": [
-                        {
-                            "symbol": "AAPL",
-                            "indicators": [
-                                {
-                                    "type": "rsi",
-                                    "params": {"period": 14},
-                                    "series": [
-                                        {
-                                            "begins_at": "2026-12-03T00:00:00Z",
-                                            "value": 51.2,
-                                        },
-                                        {
-                                            "begins_at": "2026-12-04T00:00:00Z",
-                                            "value": 46.9,
-                                        },
-                                    ],
-                                }
-                            ],
-                        }
-                    ]
-                }
-            )
-        if tool == "get_politician_trades":
-            return wrap(
-                {
-                    "trades": [
-                        {
-                            "politician_name": "Sen. A",
-                            "party": "REPUBLICAN",
-                            "transaction_type": "BUY",
-                            "amount_range": {"min": "1001", "max": "15000"},
-                            "transaction_date": "2026-11-09",
-                            "disclosure_date": "2026-11-25",
+                        ],
+                    }
+                ]
+            }
+        )
+
+    def _get_equity_analyst_ratings(self, args):
+        return wrap(
+            {
+                "results": [
+                    {
+                        "symbol": "AAPL",
+                        "ratings": {
+                            "num_buy_ratings": 29,
+                            "num_hold_ratings": 13,
+                            "num_sell_ratings": 7,
+                            "high_price_target": "425",
+                            "low_price_target": "250",
+                            "mean_price_target": "348.9",
+                            "updated_at": "2026-12-05T09:55:20Z",
                         },
-                        {
-                            "politician_name": "Rep. B",
-                            "party": "DEMOCRAT",
-                            "transaction_type": "SELL",
-                            "amount_range": {"min": "15001", "max": "50000"},
-                            "transaction_date": "2026-10-01",
-                            "disclosure_date": "2026-10-20",
-                        },
-                    ],
-                    "has_more": False,
-                }
-            )
-        if tool == "get_equity_fundamentals":
-            return wrap(
-                {
-                    "results": [
-                        {
-                            "symbol": "AAPL",
-                            "sector": "Electronic Technology",
-                            "pe_ratio": "38.5",
-                            "market_cap": "5023636218000",
-                        }
-                    ]
-                }
-            )
-        raise AssertionError(tool)
+                    }
+                ]
+            }
+        )
+
+    def _get_equity_technical_indicators(self, args):
+        return wrap(
+            {
+                "results": [
+                    {
+                        "symbol": "AAPL",
+                        "indicators": [
+                            {
+                                "type": "rsi",
+                                "params": {"period": 14},
+                                "series": [
+                                    {
+                                        "begins_at": "2026-12-03T00:00:00Z",
+                                        "value": 51.2,
+                                    },
+                                    {
+                                        "begins_at": "2026-12-04T00:00:00Z",
+                                        "value": 46.9,
+                                    },
+                                ],
+                            }
+                        ],
+                    }
+                ]
+            }
+        )
+
+    def _get_politician_trades(self, args):
+        return wrap(
+            {
+                "trades": [
+                    {
+                        "politician_name": "Sen. A",
+                        "party": "REPUBLICAN",
+                        "transaction_type": "BUY",
+                        "amount_range": {"min": "1001", "max": "15000"},
+                        "transaction_date": "2026-11-09",
+                        "disclosure_date": "2026-11-25",
+                    },
+                    {
+                        "politician_name": "Rep. B",
+                        "party": "DEMOCRAT",
+                        "transaction_type": "SELL",
+                        "amount_range": {"min": "15001", "max": "50000"},
+                        "transaction_date": "2026-10-01",
+                        "disclosure_date": "2026-10-20",
+                    },
+                ],
+                "has_more": False,
+            }
+        )
+
+    def _get_equity_fundamentals(self, args):
+        return wrap(
+            {
+                "results": [
+                    {
+                        "symbol": "AAPL",
+                        "sector": "Electronic Technology",
+                        "pe_ratio": "38.5",
+                        "market_cap": "5023636218000",
+                    }
+                ]
+            }
+        )
 
 
 @pytest.fixture

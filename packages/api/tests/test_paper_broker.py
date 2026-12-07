@@ -16,7 +16,9 @@ from trading_platform_api.core.sqlite_store import SQLiteStore
 from trading_platform_api.core.store import InMemoryStore
 
 
-def bar(day, o, h, l, c, symbol="AAPL"):
+def bar(day, *ohlc, symbol="AAPL"):
+    """A daily bar from its open, high, low and close."""
+    o, h, l, c = ohlc  # noqa: E741
     return PriceBar(
         symbol=symbol,
         timestamp=datetime(2025, 1, day, tzinfo=UTC),

@@ -46,9 +46,12 @@ from trading_platform_api.trading.risk import RiskEngine
 from trading_platform_api.core.sqlite_store import SQLiteStore
 from trading_platform_api.core.store import InMemoryStore, document_id
 from trading_platform_api.ops.worker import build_default_worker
+from builders import REQUIRED, with_defaults
 
 
-def settled(store, symbol, trade_date, rating, alpha):
+def settled(store, symbol, trade_date, **fields):
+    f = with_defaults({"rating": REQUIRED, "alpha": REQUIRED}, fields)
+    rating, alpha = f.rating, f.alpha
     run = store.save_research_run(
         ResearchRun(
             symbol=symbol,
@@ -97,10 +100,10 @@ def seeded(store):
             ),
         ]
     )
-    win = settled(store, "AAPL", "2024-12-02", "Overweight", 0.06)
-    loss = settled(store, "AAPL", "2024-12-09", "Buy", -0.04)
-    missed = settled(store, "AAPL", "2024-12-16", "Hold", 0.05)
-    settled(store, "AAPL", "2024-12-23", "Buy", 0.001)  # noise
+    win = settled(store, "AAPL", "2024-12-02", rating="Overweight", alpha=0.06)
+    loss = settled(store, "AAPL", "2024-12-09", rating="Buy", alpha=-0.04)
+    missed = settled(store, "AAPL", "2024-12-16", rating="Hold", alpha=0.05)
+    settled(store, "AAPL", "2024-12-23", rating="Buy", alpha=0.001)  # noise
     return service, win, loss, missed
 
 

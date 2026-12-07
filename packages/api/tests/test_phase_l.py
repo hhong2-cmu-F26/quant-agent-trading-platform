@@ -34,6 +34,7 @@ from trading_platform_api.research.llm.budget import RunGuard
 from trading_platform_api.research.tools.evidence import EvidenceLedger, GateConfig
 from trading_platform_api.research.llm.scripted import ScriptedChatModel
 from trading_platform_api.core.store import InMemoryStore
+from builders import with_defaults
 
 
 # -- reply checks ---------------------------------------------------------------------
@@ -190,7 +191,9 @@ def event(store, event_type, when, **payload):
     )
 
 
-def cycle(store, day, *, safety=True, proposals=(), aborted=False):
+def cycle(store, day, **fields):
+    f = with_defaults({"safety": True, "proposals": (), "aborted": False}, fields)
+    safety, proposals, aborted = f.safety, f.proposals, f.aborted
     trade_date = f"2025-03-{day:02d}"
     event(store, "pipeline_cycle_started", at(day, 13), trade_date=trade_date)
     if aborted:
@@ -214,7 +217,11 @@ def cycle(store, day, *, safety=True, proposals=(), aborted=False):
     )
 
 
-def run(store, day, *, status=ResearchRunStatus.COMPLETED, error=None, audited=True):
+def run(store, day, **fields):
+    f = with_defaults(
+        {"status": ResearchRunStatus.COMPLETED, "error": None, "audited": True}, fields
+    )
+    status, error, audited = f.status, f.error, f.audited
     record = ResearchRun(
         symbol="AAPL",
         trade_date=f"2025-03-{day:02d}",

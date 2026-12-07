@@ -10,16 +10,15 @@ from trading_platform_api.strategies.scoring import (
     StrategyScorer,
     StrategyScoringConfig,
 )
+from builders import with_defaults
 
 
-def record(
-    strategy_id,
-    symbol,
-    return_pct,
-    max_drawdown_pct=0.0,
-    trade_count=2,
-    rejected_trade_count=0,
-):
+def record(strategy_id, symbol, return_pct, **fields):
+    f = with_defaults(
+        {"max_drawdown_pct": 0.0, "trade_count": 2, "rejected_trade_count": 0}, fields
+    )
+    max_drawdown_pct, trade_count = f.max_drawdown_pct, f.trade_count
+    rejected_trade_count = f.rejected_trade_count
     return BacktestRecord(
         strategy_id=strategy_id,
         symbol=symbol,

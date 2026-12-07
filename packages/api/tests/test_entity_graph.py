@@ -23,13 +23,18 @@ from trading_platform_api.research.tools.research_tools import (
 )
 from trading_platform_api.core.sqlite_store import SQLiteStore
 from trading_platform_api.core.store import InMemoryStore, document_id
+from builders import REQUIRED, with_defaults
 
 
 def at(day: int, hour: int = 15) -> datetime:
     return datetime(2025, 3, day, hour, tzinfo=UTC)
 
 
-def overview(symbol: str, name: str, sector: str, industry: str, day: int):
+def overview(symbol: str, name: str, **fields):
+    f = with_defaults(
+        {"sector": REQUIRED, "industry": REQUIRED, "day": REQUIRED}, fields
+    )
+    sector, industry, day = f.sector, f.industry, f.day
     return ResearchDocument(
         id=document_id("fundamentals", symbol, f"overview|{day}"),
         kind="fundamentals",
@@ -78,12 +83,34 @@ class FakeYahoo:
 def seeded(store):
     store.save_research_documents(
         [
-            overview("NVDA", "NVIDIA Corporation", "Technology", "Semiconductors", 2),
             overview(
-                "AMD", "Advanced Micro Devices, Inc.", "Technology", "Semiconductors", 2
+                "NVDA",
+                "NVIDIA Corporation",
+                sector="Technology",
+                industry="Semiconductors",
+                day=2,
             ),
-            overview("AAPL", "Apple Inc.", "Technology", "Consumer Electronics", 2),
-            overview("XOM", "Exxon Mobil Corporation", "Energy", "Oil & Gas", 2),
+            overview(
+                "AMD",
+                "Advanced Micro Devices, Inc.",
+                sector="Technology",
+                industry="Semiconductors",
+                day=2,
+            ),
+            overview(
+                "AAPL",
+                "Apple Inc.",
+                sector="Technology",
+                industry="Consumer Electronics",
+                day=2,
+            ),
+            overview(
+                "XOM",
+                "Exxon Mobil Corporation",
+                sector="Energy",
+                industry="Oil & Gas",
+                day=2,
+            ),
             news(
                 "NVDA",
                 "Chip demand",
@@ -295,8 +322,20 @@ def test_names_match_case_sensitively():
     store = InMemoryStore()
     store.save_research_documents(
         [
-            overview("TGT", "Target Corporation", "Consumer", "Discount Stores", 2),
-            overview("NVDA", "NVIDIA Corporation", "Technology", "Semiconductors", 2),
+            overview(
+                "TGT",
+                "Target Corporation",
+                sector="Consumer",
+                industry="Discount Stores",
+                day=2,
+            ),
+            overview(
+                "NVDA",
+                "NVIDIA Corporation",
+                sector="Technology",
+                industry="Semiconductors",
+                day=2,
+            ),
             news("NVDA", "Upgrade", "Analysts raised the price target.", 5),
             news("NVDA", "Retail", "Target will stock NVIDIA devices.", 6),
         ]

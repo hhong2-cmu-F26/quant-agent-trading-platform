@@ -30,6 +30,7 @@ from trading_platform_api.core.models import (
 from trading_platform_api.trading.orders import OrderWorkflow
 from trading_platform_api.trading.risk import RiskEngine
 from trading_platform_api.core.store import InMemoryStore
+from builders import with_defaults
 
 PLAN = {"stop_loss_price": 95.0, "take_profit_price": 110.0}
 
@@ -44,7 +45,9 @@ def workflow(**policy):
     return store, flow, agent
 
 
-def reviewed(flow, agent, plan=PLAN, protect=True, quantity=2):
+def reviewed(flow, agent, **fields):
+    f = with_defaults({"plan": PLAN, "protect": True, "quantity": 2}, fields)
+    plan, protect, quantity = f.plan, f.protect, f.quantity
     proposal = flow.create_proposal(
         OrderProposalCreate(
             agent_id=agent.id,
