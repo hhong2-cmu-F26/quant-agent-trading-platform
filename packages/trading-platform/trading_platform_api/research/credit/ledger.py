@@ -877,6 +877,37 @@ def ledger(store: Repository, key: str, limit: int = 200) -> list[dict[str, Any]
     return [e.model_dump(mode="json") for e in entries[-limit:]][::-1]
 
 
+class CreditQueryError(ValueError):
+    """A credit query's scope or date is not one the ledger can answer."""
+
+
+def credit_overview(
+    store: Repository, scope: str = "decisions", as_of: str | None = None
+) -> dict[str, Any]:
+    """Every credit key's record for ``scope`` with the tier in force per key.
+
+    Raises ``CreditQueryError`` for an unknown scope or an ``as_of`` that is not YYYY-MM-DD."""
+    from ..parameters import active_research_parameters
+
+    if scope not in ("decisions", "backtest"):
+        raise CreditQueryError("scope must be decisions or backtest")
+    if as_of is not None:
+        try:
+            date.fromisoformat(as_of)
+        except ValueError as exc:
+            raise CreditQueryError("as_of must be YYYY-MM-DD") from exc
+    params, _ = active_research_parameters(store)
+    config = CreditConfig.from_params(params)
+    return {
+        "mode": config.mode,
+        "scope": scope,
+        "as_of": as_of,
+        "agents": leaderboard(store, scope, as_of, config),
+        # The tier in force per Portfolio Manager key (credit_mode size), with any pending raise.
+        "tiers": {s.key: s.model_dump(mode="json") for s in store.list_credit_tiers()},
+    }
+
+
 def credit_summary(store: Repository, day: date) -> dict[str, Any]:
     """The daily review's credit line: entries posted that day, tiers, and review-rate flags."""
     rows = leaderboard(store, as_of=day.isoformat())

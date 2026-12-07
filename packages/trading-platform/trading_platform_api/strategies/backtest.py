@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from typing import Any
 
 from pydantic import BaseModel, Field
 
 from ..core.market_data import FeatureEngine, FeatureSnapshot, PriceBar
 from ..core.models import BacktestRecord, OrderSide
+from ..core.store import Repository
 from .paper import (
     PaperMetrics,
     PaperPortfolio,
@@ -246,3 +247,33 @@ def backtest_record_from_result(
         },
         result=result.model_dump(mode="json"),
     )
+
+
+class BacktestInputError(ValueError):
+    """The bars or config cannot be backtested."""
+
+
+def momentum_backtest_config(values: dict[str, Any]) -> MomentumBacktestConfig:
+    """The config named by ``values``, ignoring keys that are not config fields."""
+    names = {f.name for f in fields(MomentumBacktestConfig)}
+    return MomentumBacktestConfig(**{k: v for k, v in values.items() if k in names})
+
+
+def record_momentum_backtest(
+    store: Repository, bars: list[PriceBar], config: MomentumBacktestConfig
+) -> dict[str, Any]:
+    """Run the momentum backtest over ``bars``, then save and audit its record.
+
+    Raises ``BacktestInputError`` when the bars cannot be backtested."""
+    try:
+        result = MomentumBacktestEngine(config).run(bars)
+    except ValueError as exc:
+        raise BacktestInputError(str(exc)) from exc
+    record = store.save_backtest(backtest_record_from_result(result, config))
+    store.audit(
+        "backtest_recorded",
+        backtest_id=record.id,
+        symbol=record.symbol,
+        strategy_id=record.strategy_id,
+    )
+    return {"record": record, "result": result}

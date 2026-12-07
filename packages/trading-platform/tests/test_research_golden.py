@@ -472,15 +472,16 @@ def test_research_runs_route_leaves_out_eval_runs(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
     monkeypatch.setenv("TRADING_PLATFORM_DB_PATH", str(tmp_path / "api.db"))
-    import trading_platform_api.main as main
+    import trading_platform_api.api.wiring as wiring
+    from trading_platform_api.main import app
 
-    main = importlib.reload(main)
-    main.repository.save_research_run(
+    wiring = importlib.reload(wiring)
+    wiring.repository.save_research_run(
         ResearchRun(symbol="AAPL", trade_date="2024-12-02")
     )
-    main.repository.save_research_run(
+    wiring.repository.save_research_run(
         ResearchRun(symbol="AAPL", trade_date="2024-12-02", agent_id="eval:eval_1")
     )
-    client = TestClient(main.app)
+    client = TestClient(app)
     assert len(client.get("/research/runs").json()["runs"]) == 1
     assert len(client.get("/research/runs?include_evals=true").json()["runs"]) == 2

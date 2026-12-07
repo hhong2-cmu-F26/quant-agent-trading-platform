@@ -288,11 +288,12 @@ def test_fundamentals_analyst_gets_the_entity_tool():
 
 def test_entity_graph_endpoint(tmp_path, monkeypatch):
     monkeypatch.setenv("TRADING_PLATFORM_DB_PATH", str(tmp_path / "api.db"))
-    import trading_platform_api.main as main
+    import trading_platform_api.api.wiring as wiring
+    from trading_platform_api.main import app
 
-    main = importlib.reload(main)
-    seeded(main.repository)
-    client = TestClient(main.app)
+    wiring = importlib.reload(wiring)
+    seeded(wiring.repository)
+    client = TestClient(app)
     data = client.get("/research/entity-graph?symbol=NVDA&as_of=2025-03-10").json()
     assert any(n["id"] == "company:AMD" for n in data["nodes"])
     assert "AMD" in data["links"]

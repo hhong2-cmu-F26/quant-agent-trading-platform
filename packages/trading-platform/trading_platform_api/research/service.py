@@ -20,7 +20,7 @@ from ..data.files import locked
 from ..data.symbols import normalize_symbol
 from ..data.vendors.yahoo_research import YahooResearchVendor
 from ..core.env import env_flag
-from ..core.models import ResearchRun, ResearchRunStatus, utc_now
+from ..core.models import ResearchRun, ResearchRunStatus, is_eval_run, utc_now
 from ..core.store import Repository
 from ..data.config import cache_dir
 from .graph.checkpointer import (
@@ -590,4 +590,37 @@ class _Analysis:
         return final, evidence
 
 
-__all__ = ["ResearchService", "ResearchSetup", "RunOptions", "DEFAULT_ANALYSTS"]
+def list_run_summaries(
+    store: Repository,
+    symbol: str | None = None,
+    limit: int = 50,
+    include_evals: bool = False,
+) -> list[ResearchRun]:
+    """Runs with each evidence item cut to its id, tool and args (the text can be large).
+
+    Eval replay runs are left out unless ``include_evals`` is set."""
+    runs = store.list_research_runs(
+        symbol=symbol, limit=limit if include_evals else 10_000
+    )
+    if not include_evals:
+        runs = [run for run in runs if not is_eval_run(run)][:limit]
+    return [
+        run.model_copy(
+            update={
+                "evidence": [
+                    {key: item.get(key) for key in ("id", "tool", "args")}
+                    for item in run.evidence
+                ]
+            }
+        )
+        for run in runs
+    ]
+
+
+__all__ = [
+    "ResearchService",
+    "ResearchSetup",
+    "RunOptions",
+    "DEFAULT_ANALYSTS",
+    "list_run_summaries",
+]

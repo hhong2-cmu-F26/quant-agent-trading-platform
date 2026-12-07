@@ -399,14 +399,15 @@ def test_credit_parameters_are_validated():
 
 def test_credit_routes(tmp_path, monkeypatch):
     monkeypatch.setenv("TRADING_PLATFORM_DB_PATH", str(tmp_path / "api.db"))
-    import trading_platform_api.main as main
+    import trading_platform_api.api.wiring as wiring
+    from trading_platform_api.main import app
 
-    main = importlib.reload(main)
-    add_run(main.repository, "2026-06-01")
+    wiring = importlib.reload(wiring)
+    add_run(wiring.repository, "2026-06-01")
     CreditService(
-        main.repository, MarketFacts(frame=frame_factory()), broker_mode="paper"
+        wiring.repository, MarketFacts(frame=frame_factory()), broker_mode="paper"
     ).post_pending()
-    client = TestClient(main.app)
+    client = TestClient(app)
     board = client.get("/agents/credit").json()
     assert board["mode"] == "observe"
     pm = next(a for a in board["agents"] if a["role"] == "portfolio_manager")

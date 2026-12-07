@@ -1,0 +1,215 @@
+"""Operations routes: health, the worker, daily reviews, observations, incidents,
+the audit log and the live-run checks."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+
+from ..assistants.triage.incidents import IncidentService
+from ..core.models import DailyReviewReport, ObservationRecord, ObservationStatus
+from . import wiring
+from .errors import bad_request, day_param
+
+router = APIRouter()
+
+
+class ObservationUpdateRequest(BaseModel):
+    follow_up: dict = Field(default_factory=dict)
+    status: ObservationStatus | None = None
+
+
+class DailyReviewRequest(BaseModel):
+    report_date: str | None = None
+    notes: str = ""
+
+
+class IncidentRequest(BaseModel):
+    title: str
+    description: str = ""
+    diagnose: bool = True
+
+
+class IncidentResolveRequest(BaseModel):
+    category: str
+    cause: str = ""
+    resolved_by: str | None = None
+
+
+@router.get("/health")
+async def health() -> dict:
+    return {"status": "ok"}
+
+
+@router.post("/worker/run-once")
+async def run_worker_once(limit: int = 10):
+    # Handlers call asyncio.run() for broker I/O, which cannot run on the API's
+    # event loop; a worker thread gets its own.
+    summary = await asyncio.to_thread(wiring.task_worker.run_once, limit)
+    return {
+        "processed": summary.processed,
+        "succeeded": summary.succeeded,
+        "failed": summary.failed,
+    }
+
+
+@router.get("/audit")
+async def audit_log() -> dict:
+    return {"events": wiring.repository.list_audit_events()}
+
+
+@router.post("/reports/daily", response_model=DailyReviewReport)
+async def generate_daily_report(
+    request: DailyReviewRequest | None = None,
+) -> DailyReviewReport:
+    from datetime import date
+
+    try:
+        report_date = (
+            date.fromisoformat(request.report_date)
+            if request and request.report_date
+            else None
+        )
+    except ValueError as exc:
+        raise bad_request(ValueError("report_date must use YYYY-MM-DD format")) from exc
+    return wiring.daily_review_service.generate(
+        report_date=report_date, notes=request.notes if request else ""
+    )
+
+
+@router.get("/reports/daily")
+async def list_daily_reports(limit: int = 50) -> dict:
+    return {"reports": wiring.daily_review_service.list(limit=limit)}
+
+
+@router.get("/reports/daily/{report_id}")
+async def get_daily_report(report_id: str):
+    report = wiring.daily_review_service.get(report_id)
+    if not report:
+        raise HTTPException(status_code=404, detail="daily report not found")
+    return report
+
+
+@router.post("/observations", response_model=ObservationRecord)
+async def record_observation(record: ObservationRecord) -> ObservationRecord:
+    return wiring.observation_service.record(record)
+
+
+@router.get("/observations")
+async def list_observations(
+    status: str | None = None, symbol: str | None = None, limit: int = 50
+) -> dict:
+    return {
+        "observations": wiring.observation_service.list(
+            status=status, symbol=symbol, limit=limit
+        )
+    }
+
+
+@router.get("/observations/{observation_id}")
+async def get_observation(observation_id: str):
+    record = wiring.repository.get_observation(observation_id)
+    if not record:
+        raise HTTPException(status_code=404, detail="observation not found")
+    return record
+
+
+@router.patch("/observations/{observation_id}", response_model=ObservationRecord)
+async def update_observation(
+    observation_id: str, request: ObservationUpdateRequest
+) -> ObservationRecord:
+    try:
+        return wiring.observation_service.update_follow_up(
+            observation_id, request.follow_up, status=request.status
+        )
+    except ValueError as exc:
+        raise bad_request(exc) from exc
+
+
+@router.get("/live/drill")
+async def live_drill(since: str | None = None):
+    """The dry-run drill judged day by day against docs/dry-run-drill.md (Phase L)."""
+    from ..ops.drill import judge_days
+
+    return judge_days(wiring.repository, day_param(since, "since"))
+
+
+def _start_of(since: str | None) -> datetime | None:
+    day = day_param(since, "since")
+    return datetime.combine(day, datetime.min.time(), tzinfo=UTC) if day else None
+
+
+@router.get("/live/replies")
+async def live_replies(since: str | None = None):
+    """The live broker replies recorded so far, checked against what the parser expects."""
+    from ..broker.mcp.reply_check import report
+
+    return report(wiring.repository, _start_of(since))
+
+
+@router.get("/live/model-checks")
+async def live_model_checks(since: str | None = None):
+    """Evidence-gate and tool-round figures from live-model runs (Phase L)."""
+    from ..ops.live_model import report
+
+    return report(wiring.repository, _start_of(since))
+
+
+@router.get("/incidents")
+async def list_incidents(status: str | None = None, limit: int = 50):
+    """Incidents without their evidence text; fetch one for the full diagnosis."""
+    return {
+        "incidents": [
+            i.model_dump(mode="json", exclude={"evidence"})
+            for i in wiring.repository.list_incidents(status=status, limit=limit)
+        ]
+    }
+
+
+@router.post("/incidents")
+async def open_incident(request: IncidentRequest):
+    """Ask the triage agent about something that looks wrong; diagnoses it now by default."""
+    try:
+        incident = IncidentService(wiring.repository).on_demand(
+            request.title, request.description
+        )
+    except ValueError as exc:
+        raise bad_request(exc) from exc
+    if request.diagnose:
+        incident = await asyncio.to_thread(wiring.triage_agent().diagnose, incident.id)
+    return incident
+
+
+@router.post("/incidents/scan")
+async def scan_incidents():
+    opened = IncidentService(wiring.repository).scan()
+    return {"opened": [i.id for i in opened]}
+
+
+@router.get("/incidents/{incident_id}")
+async def get_incident(incident_id: str):
+    incident = wiring.repository.get_incident(incident_id)
+    if not incident:
+        raise HTTPException(status_code=404, detail="incident not found")
+    return incident
+
+
+@router.post("/incidents/{incident_id}/diagnose")
+async def diagnose_incident(incident_id: str):
+    try:
+        return await asyncio.to_thread(wiring.triage_agent().diagnose, incident_id)
+    except ValueError as exc:
+        raise bad_request(exc) from exc
+
+
+@router.post("/incidents/{incident_id}/resolve")
+async def resolve_incident(incident_id: str, request: IncidentResolveRequest):
+    try:
+        return IncidentService(wiring.repository).resolve(
+            incident_id, request.category, request.cause, request.resolved_by
+        )
+    except ValueError as exc:
+        raise bad_request(exc) from exc

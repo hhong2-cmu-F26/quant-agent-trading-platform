@@ -449,9 +449,11 @@ def test_live_routes(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
     monkeypatch.setenv("TRADING_PLATFORM_DB_PATH", str(tmp_path / "api.db"))
-    import trading_platform_api.main as main
+    import trading_platform_api.api.wiring as wiring
+    from trading_platform_api.main import app
 
-    client = TestClient(importlib.reload(main).app)
+    importlib.reload(wiring)
+    client = TestClient(app)
     assert client.get("/live/drill").json()["streak"] == 0
     assert client.get("/live/drill?since=soon").status_code == 400
     assert client.get("/live/replies").json()["verified"] is False
