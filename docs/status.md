@@ -1,131 +1,225 @@
-# Status: what's built and what's missing
+# Status: what's done and what's not
 
-As of `main` at `3a6df66` (2026-12-06), after PRs #1–#23, plus the review fixes
-in PR #25 (open). The plan this tracks is
-[tradingagents-improvement-plan.md](tradingagents-improvement-plan.md); the older
-build plans are [execution-plan.md](execution-plan.md) and
-[step-by-step-implementation-plan.md](step-by-step-implementation-plan.md).
+Tracks [implementation-plan.md](implementation-plan.md), phase by phase. As of
+`main` at `3a6df66` (2026-12-06), after PRs #1–#23, plus the review fixes in
+PR #25 (open).
 
 CI runs on every PR: format, lint, pylint, the offline API tests, the
 dashboard type-check and build, and the compose check. On the PR #25 branch
 686 tests pass locally (one test is skipped on Windows, and one Bedrock test is
 skipped without `langchain_aws`).
 
-## Built
+## Summary
 
-| Area | What exists | PR |
+| Phase | State | PR |
 |---|---|---|
-| Foundation | Agent registry, tasks and messages; durable worker; proposal state machine; risk, protection, broker and policy reviews; reconciliation; audit log; SQLite store | before #1 |
-| Quant core | Bar storage and quality checks, features, long momentum strategy, paper replay, backtests, strategy scorecards, parameter snapshots with approval, observations, live safety check, daily review | before #1 |
-| Prerequisites | Python 3.11+, research dependencies, `integration` test marker, fixed pytest temp dir | #1 |
-| A. Data layer | Point-in-time rules, vendor router, Yahoo bars, `market_data.ingest_bars` | #2 |
-| B. LLM layer | Provider settings, chat model factory, typed decision schemas, rating parser with `REVIEW` fallback, scripted model for offline tests | #3 |
-| C. Research graph | Analysts, bull/bear debate, trader, risk debate, portfolio manager; tools read the store first; portfolio context from broker-synced state; `research.analyze` saves each run | #4 |
-| D. Decision bridge | Rating → BUY/SELL proposal table; deterministic sizing; trader stop becomes a protection plan; `research.propose` | #5 |
-| E. Orchestrator | `pipeline.run_cycle`, decision settlement with reflections fed into later runs, scheduler (pre-open cycle, post-close settle and review), AI Desk tab | #6 |
-| F. Evaluation | `research.backtest` over a date grid, per-rating hit rate and alpha, LLM and momentum scorecards side by side | #7 |
-| G. Live readiness | MCP Streamable HTTP (sessions, SSE, OAuth refresh), paper broker, API token on state-changing requests, auto-submit off for a live broker, daily token budget and per-run time limit, dry-run drill runbook | #8 |
-| H. Upstream parity | SEC EDGAR, FRED, Polymarket, Alpha Vantage, sentiment analyst (news, StockTwits, Reddit), checkpoint resume, per-exchange benchmarks, Google/Azure/Bedrock/OpenAI-compatible providers, markdown reports and research CLI | #9 |
-| Robinhood sign-in | `python -m trading_platform_api.mcp_login` (OAuth with PKCE, saved refresh token), gateway matched to the live tools, `mcp_check` | #10 |
-| I. Robinhood features | Exit orders held at Robinhood (take-profit + stop, one cancels the other); stale approvals declined; unknown agent orders block live safety; realized P&L by strategy on the scorecard; Robinhood bars, index values and research tools with point-in-time filtering; Broker tab | #11 |
-| Review fixes | Exits rechecked after partial fills, research replays reported without synthetic portfolio rankings, consistent price basis for ingested bars | #12 |
-| CI | GitHub Actions: ruff format and lint, Pylint errors, offline tests with a dashboard build, TypeScript checks | #13 |
-| J. Closing the gaps | Research settings under parameter approval; stored news and fundamentals read point-in-time; daily review with realized gain and LLM costs; NYSE holidays and `worker_service --tick` for an outside scheduler; refresh token in the OS keychain; Dockerfiles and compose; compose check in CI | #14 |
-| K.1 Evidence gate | Tool results kept as numbered evidence; the Portfolio Manager's claims cite it; code checks every figure against its evidence and the bridge holds a decision that fails; shown on the AI Desk and in reports | #15 |
-| K.2 Golden evals | Cases mined from settled decisions and realized broker trades, with the stored data the agents saw copied in; operator approval; `research.eval` replays the set from that data only; research setting changes need an eval to be approved; Evals tab with case-by-case comparison | #18 |
-| K.3 Triage agent | Failed tasks, safety errors, reconciliation mismatches, broker rejections and unknown agent orders open incidents that a read-only agent diagnoses with cited, checked evidence; the operator confirms the cause; confirmed incidents become replayable triage cases; Triage tab | #19 |
-| K.4 Ask the desk | A read-only chat that answers questions about what the platform did from stored research runs, proposals, broker orders, outcomes and the audit log; its claims cite evidence and are checked like the Portfolio Manager's; Ask tab | #20 |
-| K.4 Dynamic specialists | `analyst_selection: dynamic` lets a quick-model planner narrow the approved analysts and tool rounds per symbol and day; recorded on each run and shown on the AI Desk; approval needs its golden-set eval to beat the fixed graph's | #21 (reached `main` through #23) |
-| Review of PRs #1–#21 | Paper book locked across processes, no fills on a bar already known when the order was placed, no sells past the shares held; blocked exits retried and shares left after a partial sell protected again; backtest lessons kept inside their backtest and backtest runs never proposed; token budget counted by market date; scheduler errors and bad closed dates no longer stop the worker, and a pre-open cycle is skipped after the close; dynamic selection must match the fixed graph's directional calls on fully scored evals; runs sharing a checkpoint thread take turns; MCP credentials written owner-only | #25 (open) |
+| 0 Trading core | Done | before #1 |
+| Prerequisites | Done | #1 |
+| A Data layer | Done | #2 |
+| B LLM layer | Done | #3 |
+| C Research graph | Done | #4 |
+| D Decision → proposal bridge | Done | #5 |
+| E Orchestrator and scheduler | Done | #6 |
+| F Evaluation | Done | #7 |
+| G Live readiness | Done in code; not verified against the real broker | #8, #10 |
+| H Data and provider breadth | Done | #9 |
+| I Robinhood features | Done in code; parsing not verified on real replies | #11, #12 |
+| J Closing the gaps | Done; Docker images and keychain not verified here | #13, #14 |
+| K.1 Evidence gate | Done; not run on a live model | #15 |
+| K.2 Golden evals | Done; golden set empty | #18 |
+| K.3 Triage agent | Done; scripted model only | #19 |
+| K.4 Ask the desk | Done; scripted model only | #20 |
+| K.4 Dynamic specialists | Done; off until an eval beats the fixed graph | #21 (via #23) |
+| K.4 Entity graph | **Not done** | none |
+| L Live rollout | **Not done** | none |
+| Review of PRs #1–#21 | Fixes in review; six findings left | #25 (open) |
 
-## Missing
+## Done
 
-### Not verified against the real broker
+### Phase 0: Trading core (before #1)
 
-- **No real order has been placed through the platform.** The Robinhood
-  agent account is unfunded, so only reads and simulated reviews have run.
-  The reply shapes of `place_equity_order` and `place_advanced_order` are
-  inferred from the server's guide text.
-- **Approvals, exit orders and closed-trade history** were all empty on the
-  account. Their parsing follows the documentation, not real replies.
-- **The dry-run drill has not been run.** [dry-run-drill.md](dry-run-drill.md)
-  asks for ten trading days of paper cycles with no safety-check errors, then
-  a week of manual small live orders, before auto-submit is considered.
+- [x] 1 Agent OS: registry, roles, heartbeat, durable tasks and messages, worker loop
+- [x] 2 Safe order flow: proposal state machine, risk/protection/broker/policy reviews, cancellation, reconciliation, audit log
+- [x] 3 Quant core: bar storage, quality checks, features, momentum strategy, paper replay, backtests, grouped performance, scorecards
+- [x] 4 Robinhood boundary behind `BrokerGateway`, mock by default
+- [x] 5 Dashboard
+- [x] 6 Workers for sync, reconciliation, market checks, backtests, live safety and daily review
+- [x] 7 Observation registry
+- [x] 8 Live safety check
+- [x] 9 Protection abstraction
+- [x] 10 Daily review report
+- [x] 11 Parameter governance
+- [x] 12 Production transport (`RobinhoodMCPGateway`)
+
+### Prerequisites (#1)
+
+- [x] Python 3.11+, research dependencies, `integration` test marker, fixed pytest temp dir
+
+### Phase A: Data layer (#2)
+
+- [x] Point-in-time reads with `as_of`
+- [x] Symbol normalisation, typed vendor errors, vendor router, Yahoo bars
+- [x] `market_data.ingest_bars` with quality checks and audit
+
+### Phase B: LLM layer (#3)
+
+- [x] Provider settings and chat-model factory (deep and quick models)
+- [x] Typed decision schemas, structured output, rating parser with `REVIEW` fallback
+- [x] Scripted model for offline tests
+
+### Phase C: Research graph (#4)
+
+- [x] Analysts, bull/bear debate, trader, risk debate, portfolio manager, tool-round cap
+- [x] Tools read the store first; live fallback writes to the store
+- [x] Portfolio context from broker-synced state
+- [x] `research.analyze` saves each run, creates no order
+
+### Phase D: Decision → proposal bridge (#5)
+
+- [x] Rating → BUY/SELL table, long-only
+- [x] Deterministic sizing bounded by risk limits and buying power
+- [x] Trader's stop becomes a protection plan; default maximum loss otherwise
+- [x] `research.propose`, rationale linked to the run
+
+### Phase E: Orchestrator and scheduler (#6)
+
+- [x] `pipeline.run_cycle` through all reviews, auto-submit gated
+- [x] Decision settlement with reflections fed into later runs
+- [x] Scheduler: pre-open cycle, post-close settlement and daily review
+- [x] AI Desk tab
+
+### Phase F: Evaluation (#7)
+
+- [x] `research.backtest` over a date grid
+- [x] Per-rating hit rate and alpha, side by side with momentum
+- [x] Research settings under parameter governance (completed in J)
+
+### Phase G: Live readiness (#8, #10)
+
+- [x] MCP Streamable HTTP: handshake, sessions, SSE, OAuth refresh
+- [x] Tool names matched to the live server; `mcp_login` (OAuth with PKCE) and `mcp_check` (#10)
+- [x] Paper broker filling against stored bars
+- [x] API token on state-changing requests; auto-submit off for a live broker
+- [x] Daily token budget, per-run time limit, hashed prompts in the usage ledger
+- [x] Dry-run drill runbook written
+
+### Phase H: Data and provider breadth (#9)
+
+- [x] SEC EDGAR, FRED, Polymarket, Alpha Vantage
+- [x] Sentiment analyst (news, StockTwits, Reddit)
+- [x] Checkpoint resume, per-exchange benchmarks
+- [x] Google, Azure, Bedrock and OpenAI-compatible providers
+- [x] Markdown reports and research CLI
+
+### Phase I: Robinhood features (#11, review fixes #12)
+
+- [x] Exit orders held at Robinhood (take-profit + stop, OCO), rechecked after partial fills
+- [x] Stale approvals declined
+- [x] Unknown agent orders block live safety
+- [x] Realized P&L by strategy on the scorecard
+- [x] Robinhood bars, index values and research tools, filtered point-in-time
+- [x] Broker tab
+
+### Phase J: Closing the gaps (#13, #14)
+
+- [x] Research settings under approval, active snapshot recorded on each run
+- [x] Stored news and fundamentals read point-in-time
+- [x] Daily review with realized gain and LLM cost
+- [x] `worker_service --tick`, NYSE holidays skipped
+- [x] Refresh token in the OS keychain (optional)
+- [x] CI on every PR (#13), Dockerfiles, compose and the compose check
+
+### Phase K: Trusting the agents' reasoning
+
+- [x] K.1 Evidence gate (#15): numbered evidence, cited claims, figures checked, failing decisions held at `REVIEW`
+- [x] K.2 Golden evals (#18): mined cases with copied data, operator approval, `research.eval`, eval required for research changes, Evals tab
+- [x] K.3 Triage agent (#19): incidents from failures, cited diagnosis, operator confirmation, replayable cases, Triage tab
+- [x] K.4 Ask the desk (#20): read-only chat with checked citations, Ask tab
+- [x] K.4 Dynamic specialists (#21): planner narrows analysts and tool rounds; approval needs an eval that beats the fixed graph
+
+### Review of PRs #1–#21 (#25, open)
+
+- [x] Paper book locked across processes; no fills on a bar known when the order was placed; no sells past the shares held
+- [x] Blocked exits retried; shares left after a partial sell protected again
+- [x] Backtest lessons kept inside their backtest; backtest runs never proposed
+- [x] Token budget counted by New York market date
+- [x] Scheduler errors and bad closed dates no longer stop the worker; pre-open cycle skipped after the close
+- [x] Dynamic selection must match the fixed graph's directional calls on fully scored evals
+- [x] Runs sharing a checkpoint thread take turns
+- [x] MCP credentials written owner-only
+
+## Not done
+
+### Planned work
+
+- [ ] **K.4 Entity graph**: links between companies, sectors, suppliers, fund
+  holdings and politicians from stored documents, as an analyst tool.
+- [ ] **Findings left from the review of PRs #1–#21:**
+  - [ ] Dotted US share-class tickers can match a foreign benchmark suffix.
+  - [ ] Evidence doesn't record the arguments of a tool called positionally.
+  - [ ] The eval's per-rating `mean_alpha` is the raw outcome return, not alpha.
+  - [ ] CI tests on Python 3.13 only, though the code targets 3.11.
+  - [ ] The desk and triage tools don't tell the model when a scan limit cut
+    off the records they searched.
+  - [ ] Text from outside the platform (vendor and broker errors) reaches the
+    triage model unlabelled.
+- [ ] **Duplicate key in the Live Safety table.** Two issues with the same code
+  and message share a React key, so React may drop or repeat a row.
+
+### Phase L: Live rollout
+
+- [ ] **Dry-run drill** ([dry-run-drill.md](dry-run-drill.md)): ten trading
+  days of paper cycles with no safety-check errors, then a week of manual small
+  live orders, before auto-submit is considered.
+- [ ] **A real order through the platform.** The Robinhood agent account is
+  unfunded, so only reads and simulated reviews have run. The reply shapes of
+  `place_equity_order` and `place_advanced_order` are inferred from the
+  server's guide text.
+- [ ] **Approvals, exit orders and closed-trade history on real replies.** All
+  were empty on the account; parsing follows the documentation.
+- [ ] **Evidence gate on a live model.** Tests use a scripted model. A real
+  model may cite less than the default 80% or restate figures in forms the
+  checker doesn't recognise. Watch the cited share on the AI Desk during the drill.
+- [ ] **Triage and the desk on a live model.** A live model may stop at the six
+  tool rounds before finding the record it needs, or name a cause the evidence
+  doesn't settle.
+- [ ] **Dynamic specialists proven.** Stays off until a live-model eval on the
+  golden set beats the fixed graph.
 
 ### Not verified in this environment
 
-- **The Docker images haven't been built.** The Docker daemon wasn't running
-  here. The compose file validates, and the dashboard's production build
-  passes locally, but `docker compose up --build` is untested.
-- **The OS keychain** is tested with a stand-in. `keyring` itself isn't
-  installed in the project's environment, so no real keychain has been written.
+- [ ] **Docker images built.** The Docker daemon wasn't running here. The
+  compose file validates and the dashboard build passes, but
+  `docker compose up --build` is untested.
+- [ ] **A real OS keychain.** Tested with a stand-in; `keyring` isn't installed
+  in the project environment.
 
-### Known limits
+### Known limits (accepted for now)
 
-- **The evidence gate hasn't run against a live model.** Tests use a scripted
-  model. A real model may cite less than the default 80% or restate figures in
-  forms the checker doesn't recognise, holding more decisions than it should.
-  Watch the cited share on the AI Desk during the dry-run drill before relying on it.
 - **The gate checks figures, not reasoning.** A claim with correct numbers and a
-  wrong conclusion passes; K.2's evals are what measure the conclusions.
+  wrong conclusion passes; the golden evals measure conclusions.
 - **The golden set starts empty.** Cases come only from decisions settled or
-  closed on this platform, so evals mean little until enough have accumulated
-  and been approved. A replay is only as fixed as the model: the inputs are the
-  same each time, but a live model at a non-zero temperature can still answer
-  differently.
+  closed on this platform. A replay is only as fixed as the model: a live model
+  at a non-zero temperature can answer differently.
 - **Replays see less than live runs.** They read the copied bars, news and
-  fundamentals only; tools backed by other vendors (global news, statements,
-  StockTwits, Reddit, FRED, Polymarket, Robinhood) report "unavailable".
-- **Triage has only run against a scripted model.** A live model may call more
-  tools than the six rounds allow, or name a cause the evidence doesn't settle;
-  check its confidence and evidence before acting. Each new incident costs one
-  diagnosis unless `TRADING_PLATFORM_TRIAGE_AUTO=false`.
-- **The desk has only run against a scripted model.** With the scripted
-  provider it returns no answer. A live model may stop after six tool rounds
-  before it finds the record a question is about; read the evidence check before
-  trusting an answer.
-- **Dynamic analyst selection has not been shown to beat the fixed graph.** It
-  stays off until a live-model eval on the golden set beats the fixed one.
-- **Triage replays are partial.** They serve the tool results the original
-  diagnosis recorded; a call it didn't make returns "unavailable".
-- **Evals share the daily token budget.** A replay is a real model run, so its
-  tokens count against `TRADING_PLATFORM_LLM_DAILY_TOKEN_BUDGET`. A large eval
-  run early in the day can leave too little for the scheduled cycle. The budget
-  day is the New York market date (from PR #25).
+  fundamentals only; tools backed by other vendors report "unavailable". Triage
+  replays serve only the tool results the original diagnosis recorded.
+- **Triage costs tokens per incident** unless `TRADING_PLATFORM_TRIAGE_AUTO=false`.
+- **Evals share the daily token budget.** A large eval run early in the day can
+  leave too little for the scheduled cycle.
 - **Concurrent runs can overshoot the budget together.** Each run reads the
-  day's spend once when it starts, so two runs started near the limit can both
-  go ahead. `tokens_spent_today` also scans at most the newest 10,000 runs.
-
-- **Duplicate key in the Live Safety table.** Two issues with the same code and
-  message share a React key, so the dashboard shows a "1 Issue" warning in
-  development. React may then drop or repeat one of those rows on re-render.
-
-- **Fundamentals history starts now.** Stored snapshots exist only from the day
-  ingestion first runs; dates before that still get the live answer withheld.
-- **Early closes** (the day after Thanksgiving, Christmas Eve) aren't modelled;
-  the scheduler's times fall before them, so nothing is missed.
-- **The LLM cost** in the daily review uses one blended rate per million tokens,
-  not each model's input and output prices.
+  day's spend once when it starts; `tokens_spent_today` scans at most the
+  newest 10,000 runs.
+- **Fundamentals history starts now.** Snapshots exist only from the first
+  ingestion; earlier dates get the live answer withheld.
+- **Early closes** (day after Thanksgiving, Christmas Eve) aren't modelled; the
+  scheduler's times fall before them, so nothing is missed.
+- **The LLM cost** in the daily review uses one blended rate per million tokens.
 - **Secrets inside containers** stay in the mounted credentials file; the
   keychain option doesn't reach into containers.
 
-### Planned next
-
-- **Phase K.4 entity graph**: the last K.4 item. The desk and dynamic
-  specialists are built.
-- **Findings left from the review of PRs #1–#21** (listed in PR #25):
-  - Dotted US share-class tickers can match a foreign benchmark suffix.
-  - Evidence doesn't record the arguments of a tool called positionally.
-  - The eval's per-rating `mean_alpha` is the raw outcome return, not alpha.
-  - CI tests on Python 3.13 only, though the code targets 3.11.
-  - The desk and triage tools don't tell the model when a scan limit cut off
-    the records they searched.
-  - Text from outside the platform (vendor and broker errors) reaches the triage
-    model unlabelled.
-
 ### Left out on purpose
 
-- Options, crypto, extended-hours and dollar-amount orders: each needs its own
-  risk rules.
-- Robinhood banking and credit-card tools: no trading use.
-- TradingAgents' CLI and i18n: the dashboard and the research CLI cover this.
+See [implementation-plan.md §6](implementation-plan.md#6-left-out-on-purpose):
+options, crypto, extended-hours and dollar-amount orders; Robinhood banking and
+credit-card tools; social posting; prompt localisation.

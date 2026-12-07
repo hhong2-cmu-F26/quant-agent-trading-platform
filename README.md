@@ -52,12 +52,8 @@ each with its own README:
 - [Trading platform package](packages/trading-platform/README.md) contains the shared Python implementation.
 - [Design and operations docs](docs/) and [agent instructions](agent_skills/) cover the platform as a whole.
 
-Prompt-derived design notes from the imported Chinese DOCX live in:
-
-```text
-docs/prompt-derived-design.md
-docs/step-by-step-implementation-plan.md
-```
+The plan is [docs/implementation-plan.md](docs/implementation-plan.md), and
+[docs/status.md](docs/status.md) tracks what is done and what is not.
 
 ## Run Backend
 
