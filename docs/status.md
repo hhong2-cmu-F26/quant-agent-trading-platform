@@ -33,7 +33,7 @@ skipped without `langchain_aws`).
 | K.4 Entity graph | Done; not run on a live model | #26 |
 | L Live rollout | Tooling done; the drill and live checks not run | #27, #29 |
 | Review of PRs #1–#21 | Done | #25 |
-| M Agent credit | M.1 to M.3 built (observe by default) | [agent-credit.md](agent-credit.md) |
+| M Agent credit | M.1 to M.4 built (observe by default) | [agent-credit.md](agent-credit.md) |
 
 ## Done
 
@@ -175,12 +175,11 @@ runs. M.4 waits for L.
   - the Portfolio Manager also sees the analysts' records
   - costly mistakes are pinned with their reflections and become `costly_loss` golden candidates
   - turning records on needs a golden-set eval no worse than one without them; the approval keeps both eval ids
-- [ ] **M.4 Sizing and probation:**
-  - tier multipliers
-  - Watch proposals need a person's approval
-  - probation is shadow-only
-  - moves that add risk need an approved change
-  - starts after Phase L passes and 40 trading days of M.1
+- [x] **M.4 Sizing and probation** (`credit_mode` size; built, not turned on):
+  - the tier in force per Portfolio Manager key multiplies the bridge's notional, and the proposal carries `credit_tier`
+  - Watch proposals need a person's approval; probation is shadow-only (no proposal, `credit_shadow_run`)
+  - lowering a tier is automatic; a raise waits for `POST /agents/credit/tiers/approve`
+  - turning sizing on needs 40 trading days of credit history (and Phase L, the approver's call)
 - [ ] **M.5 Later:** the risk debaters scored against a sizing counterfactual; the planner reads analysts' sector records.
 
 ### Phase L: Live rollout

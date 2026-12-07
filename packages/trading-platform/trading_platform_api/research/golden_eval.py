@@ -35,7 +35,9 @@ from .budget import BudgetExceeded
 from .evaluation import DIRECTION
 from .golden import outcome_return, outcome_sign
 from .market_tools import MarketDataToolkit
+from .credit import CreditConfig
 from .credit_prompts import records_shown
+from .credit_tiers import MIN_HISTORY_DAYS, SIZE_MODE, history_days
 from .planner import is_dynamic
 from .parameters import active_research_parameters, validate_research_parameters
 from .research_tools import (
@@ -377,6 +379,16 @@ def require_eval(store: Repository, change: StrategyParameterChange) -> EvalRun:
         fine, reason = no_worse_with_records(base, record)
         if not fine:
             raise ValueError(f"the eval with credit records is worse: {reason}")
+    if (
+        CreditConfig.from_params(change.proposed_parameters).mode == SIZE_MODE
+        and CreditConfig.from_params(active).mode != SIZE_MODE
+    ):
+        days = history_days(store)
+        if days < MIN_HISTORY_DAYS:
+            raise ValueError(
+                f"sizing by credit needs {MIN_HISTORY_DAYS} trading days of credit "
+                f"history; there are {days}"
+            )
     return record
 
 

@@ -10,6 +10,8 @@ from ..data.date_window import is_historical
 from ..models import is_backtest_run, is_eval_run
 from ..orders import OrderWorkflow
 from .bridge import BridgeConfig, BridgePlan, plan_order
+from .credit import CreditConfig
+from .credit_tiers import sizing_for
 from .parameters import active_research_parameters, apply_bridge
 
 
@@ -69,6 +71,7 @@ class ResearchBridgeService:
         position = self.store.get_position(run.symbol)
         account = self.store.get_account_state()
         params, snapshot_id = active_research_parameters(self.store)
+        sizing = sizing_for(self.store, run, CreditConfig.from_params(params))
         plan: BridgePlan = plan_order(
             run,
             agent_id=agent_id,
@@ -76,6 +79,7 @@ class ResearchBridgeService:
             position_quantity=position.quantity if position else 0.0,
             buying_power=account.buying_power if account else None,
             config=apply_bridge(self.config, params),
+            sizing=sizing,
         )
         proposal_id, recorded = self.workflow.record_research_plan(
             run.id, plan.request, plan.reason
@@ -99,7 +103,16 @@ class ResearchBridgeService:
             price_source=price_source,
             notes=plan.notes,
             parameter_snapshot_id=snapshot_id,
+            credit_tier=sizing["tier"] if sizing else None,
+            credit_key=sizing["key"] if sizing else None,
         )
+        if sizing and sizing["tier"] == "probation":
+            self.store.audit(
+                "credit_shadow_run",
+                research_run_id=run.id,
+                key=sizing["key"],
+                rating=plan.rating,
+            )
         return {
             "research_run_id": run.id,
             "proposal_id": proposal_id,
@@ -110,4 +123,5 @@ class ResearchBridgeService:
             "price_source": price_source,
             "notes": plan.notes,
             "parameter_snapshot_id": snapshot_id,
+            "credit_tier": sizing["tier"] if sizing else None,
         }

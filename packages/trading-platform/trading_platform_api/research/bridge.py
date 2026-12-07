@@ -20,6 +20,7 @@ still has to pass risk, protection, broker and execution-policy review.
 from __future__ import annotations
 
 import math
+from typing import Any
 from dataclasses import dataclass, field
 from enum import Enum
 
@@ -83,7 +84,10 @@ def plan_order(
     position_quantity: float = 0.0,
     buying_power: float | None = None,
     config: BridgeConfig | None = None,
+    sizing: dict[str, Any] | None = None,
 ) -> BridgePlan:
+    """``sizing`` (research/credit_tiers.py) is the Portfolio Manager key's credit
+    tier and multiplier when credit_mode is size; None leaves sizing alone."""
     config = config or BridgeConfig()
     rating = decision_rating(run)
     if run.status != ResearchRunStatus.COMPLETED:
@@ -96,6 +100,12 @@ def plan_order(
         )
     if rating == "Hold":
         return BridgePlan(BridgeAction.NONE, "rating is Hold", rating)
+    if sizing and sizing["tier"] == "probation":
+        return BridgePlan(
+            BridgeAction.NONE,
+            f"credit tier probation: shadow only, no proposal ({sizing['key']})",
+            rating,
+        )
     gate = run.evidence_gate
     if gate is not None and not gate.get("passed", False):
         reasons = (
@@ -114,8 +124,16 @@ def plan_order(
         return BridgePlan(BridgeAction.NONE, "no usable reference price", rating)
 
     if rating in ("Buy", "Overweight"):
-        return _plan_buy(run, rating, agent_id, reference_price, buying_power, config)
-    return _plan_sell(run, rating, agent_id, reference_price, position_quantity, config)
+        plan = _plan_buy(
+            run, rating, agent_id, reference_price, buying_power, config, sizing
+        )
+    else:
+        plan = _plan_sell(
+            run, rating, agent_id, reference_price, position_quantity, config
+        )
+    if sizing and plan.request is not None:
+        plan.request.credit_tier = sizing["tier"]
+    return plan
 
 
 def _rationale(run: ResearchRun, rating: str, notes: list[str]) -> str:
@@ -124,11 +142,18 @@ def _rationale(run: ResearchRun, rating: str, notes: list[str]) -> str:
     return text + (f" | bridge: {'; '.join(notes)}" if notes else "")
 
 
-def _plan_buy(run, rating, agent_id, reference, buying_power, config) -> BridgePlan:
+def _plan_buy(
+    run, rating, agent_id, reference, buying_power, config, sizing=None
+) -> BridgePlan:
     notes: list[str] = []
     notional = config.target_notional * (
         1.0 if rating == "Buy" else config.overweight_fraction
     )
+    if sizing:
+        notional *= sizing["multiplier"]
+        notes.append(
+            f"credit tier {sizing['tier']}: notional x{sizing['multiplier']:g}"
+        )
     if buying_power is not None and buying_power < notional:
         notes.append(f"notional capped by buying power {buying_power:.2f}")
         notional = max(0.0, buying_power)

@@ -612,6 +612,15 @@ class ResearchTaskHandlers:
             ).post_pending()
         except Exception as exc:  # noqa: BLE001 - settlement is saved; credit retries next time
             credit = {"error": f"{type(exc).__name__}: {exc}"}
+        tiers = None
+        try:
+            from .research.credit_tiers import SIZE_MODE, sync_tiers
+
+            config = CreditConfig.from_params(params)
+            if config.mode == SIZE_MODE:
+                tiers = sync_tiers(self.research.store, config)
+        except Exception as exc:  # noqa: BLE001 - tiers sync again next time
+            tiers = {"error": f"{type(exc).__name__}: {exc}"}
         golden = None
         try:
             from .research.credit_prompts import records_shown
@@ -631,6 +640,7 @@ class ResearchTaskHandlers:
             "settled": len(settled),
             "credit_entries": credit,
             "golden_candidates": golden,
+            "credit_tiers": tiers,
             "outcomes": [
                 o.model_dump(mode="json", exclude={"reflection"}) for o in settled
             ],

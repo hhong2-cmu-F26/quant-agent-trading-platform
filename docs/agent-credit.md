@@ -311,6 +311,26 @@ Each stage is an approved change.
   - **Done when:** a key on probation makes no proposals but keeps settling; a key
     leaving probation needs an approval; sizing changes show in the proposal's
     rationale and the audit log.
+  - As built:
+    - `research/credit_tiers.py` keeps a `CreditTierState` for each Portfolio Manager
+      key: the tier in force, the tier the record gives now, and any pending raise.
+    - The settle task syncs the tiers. A move to less risk is applied at once
+      (`credit_tier_lowered`). A move to more risk becomes a pending raise, audited
+      once (`credit_tier_raise_requested`). A person puts it in force with
+      `POST /agents/credit/tiers/approve` (`credit_tier_raised`), or from the
+      Credit tab. If the record falls back first, the raise is withdrawn.
+    - Raises use their own approval rather than a parameter change. A tier is one
+      key's state, not a research parameter, and needs no golden eval. The approval
+      still names a person and is audited.
+    - The bridge multiplies a buy's target notional by the tier's multiplier and
+      notes it in the rationale. Every proposal carries `credit_tier`.
+    - The execution policy refuses to auto-submit a `watch` proposal; a person's
+      `/approve` is needed. On probation the bridge makes no proposal and audits
+      `credit_shadow_run`. That includes sells, so an open position is left to its
+      protective orders.
+    - Approving a change to `credit_mode = size` needs 40 trading days since the
+      first live or paper credit entry. Whether Phase L has passed is the
+      approver's call.
 - **M.5 Later.**
   - Score the risk debaters against a sizing counterfactual.
   - The dynamic planner reads analysts' sector records.

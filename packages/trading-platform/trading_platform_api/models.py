@@ -124,6 +124,8 @@ class OrderProposalCreate(BaseModel):
     rationale: str = ""
     strategy_id: str | None = None
     protection_plan: "ProtectionPlan | None" = None
+    # The research key's credit tier when credit_mode is size; "watch" needs a person.
+    credit_tier: str | None = None
 
 
 class RiskDecision(BaseModel):
@@ -339,6 +341,7 @@ class OrderProposal(BaseModel):
     rationale: str = ""
     strategy_id: str | None = None
     protection_plan: ProtectionPlan | None = None
+    credit_tier: str | None = None
     status: ProposalStatus = ProposalStatus.PROPOSED
     risk: RiskDecision | None = None
     protection: ProtectionDecision | None = None
@@ -622,6 +625,23 @@ class DeskQuestion(BaseModel):
     evidence_gate: dict[str, Any] | None = None
     usage: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime = Field(default_factory=utc_now)
+
+
+class CreditTierState(BaseModel):
+    """The tier that sizes a Portfolio Manager key's trades (credit_mode size).
+
+    ``tier`` is in force. A move to a tier with less risk is applied at once; a move
+    to one with more risk waits in ``pending_tier`` until a person approves it
+    (docs/agent-credit.md, M.4).
+    """
+
+    key: str
+    tier: str = "standard"
+    computed_tier: str = "standard"
+    pending_tier: str | None = None
+    requested_at: datetime | None = None
+    approved_by: str | None = None
+    updated_at: datetime = Field(default_factory=utc_now)
 
 
 class CreditEntry(BaseModel):

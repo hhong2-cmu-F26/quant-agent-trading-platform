@@ -84,6 +84,7 @@ import {
   type ResearchRun,
   type WorkerRunSummary,
   getAgentCredit,
+  approveCreditTier,
   getCreditLedger,
   type CreditBoard,
   type CreditEntry,
@@ -1370,6 +1371,18 @@ function Credit({ onError }: { onError: (message: string | null) => void }) {
     load(scope);
   }, [scope]);
 
+  async function raise(key: string) {
+    const name = window.prompt("Raising a tier raises risk. Your name, to record the approval:");
+    if (!name?.trim()) return;
+    try {
+      await approveCreditTier(key, name.trim());
+      onError(null);
+      await load();
+    } catch (exc) {
+      onError(exc instanceof Error ? exc.message : "Unable to approve the tier");
+    }
+  }
+
   async function open(key: string) {
     setSelected(key);
     try {
@@ -1423,7 +1436,24 @@ function Credit({ onError }: { onError: (message: string | null) => void }) {
                 <td>{pct(row.hit_rate)}</td>
                 <td>{pct(row.hold_rate)}</td>
                 <td>{pct(row.review_rate)}</td>
-                <td><Badge value={row.tier} /></td>
+                <td>
+                  <Badge value={row.tier} />
+                  {board?.tiers?.[row.key] && board.tiers[row.key].tier !== row.tier && (
+                    <span className="hint"> in force: {board.tiers[row.key].tier}</span>
+                  )}
+                  {board?.tiers?.[row.key]?.pending_tier && (
+                    <button
+                      className="actionButton secondary"
+                      type="button"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        raise(row.key);
+                      }}
+                    >
+                      Approve {board.tiers[row.key].pending_tier}
+                    </button>
+                  )}
+                </td>
               </tr>
             ))}
             {!board?.agents.length && (
