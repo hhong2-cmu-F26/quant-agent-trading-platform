@@ -12,6 +12,7 @@ itself.
 
 from __future__ import annotations
 
+import logging
 import math
 import os
 import re
@@ -36,6 +37,8 @@ from ..models import (
     is_eval_run,
 )
 from ..store import Repository
+
+logger = logging.getLogger(__name__)
 
 NEW_YORK = ZoneInfo("America/New_York")
 
@@ -163,7 +166,8 @@ def validate_credit_parameters(parameters: dict[str, Any]) -> dict[str, Any]:
 
 
 def credit_key(role: str, agent_id: str | None, model: str, version: str) -> str:
-    return "|".join((role, agent_id or "-", model or "-", f"v{version}"))
+    parts = (role, agent_id or "-", model or "-", f"v{version}")
+    return "|".join(part.replace("|", "/") for part in parts)
 
 
 def split_key(key: str) -> dict[str, str]:
@@ -248,13 +252,17 @@ def initial_risk(
 
 
 def scope_of(run: ResearchRun, broker_mode: str | None = None) -> str:
+    """Where the decision was made: the broker recorded on the run, else ``broker_mode``
+    or the environment (runs made before the run recorded it)."""
     if is_backtest_run(run):
         return "backtest"
-    mode = (
-        broker_mode
-        if broker_mode is not None
-        else os.getenv("TRADING_PLATFORM_BROKER_GATEWAY", "mock")
-    )
+    mode = run.broker_mode
+    if mode is None:
+        mode = (
+            broker_mode
+            if broker_mode is not None
+            else os.getenv("TRADING_PLATFORM_BROKER_GATEWAY", "mock")
+        )
     return "paper" if mode.strip().lower() in SIMULATED_BROKERS else "live"
 
 
@@ -455,9 +463,9 @@ class CreditService:
     def post_pending(self) -> dict[str, int]:
         """Post entries for every settled decision and closed position not yet in the ledger."""
         if self.config.mode == "off":
-            return {"direction": 0, "money": 0}
+            return {"direction": 0, "money": 0, "errors": 0}
         existing = {e.id for e in self.store.list_credit_entries()}
-        posted = {"direction": 0, "money": 0}
+        posted = {"direction": 0, "money": 0, "errors": 0}
         runs_by_proposal: dict[str, ResearchRun] = {}
         for outcome in self.store.list_decision_outcomes(limit=1_000_000):
             run = self.store.get_research_run(outcome.research_run_id)
@@ -465,21 +473,36 @@ class CreditService:
                 continue
             if run.proposal_id:
                 runs_by_proposal[run.proposal_id] = run
-            posted["direction"] += self._post_direction(run, outcome, existing)
+            try:
+                posted["direction"] += self._post_direction(run, outcome, existing)
+            except Exception as exc:  # noqa: BLE001 - one bad record must not stop the rest
+                posted["errors"] += 1
+                logger.warning("credit for run %s failed: %s", run.id, exc)
         for run in self.store.list_research_runs(limit=1_000_000):
             if run.proposal_id and run.proposal_id not in runs_by_proposal:
                 if run.status == ResearchRunStatus.COMPLETED and not is_eval_run(run):
                     runs_by_proposal[run.proposal_id] = run
         for lot in closed_lots(self.store):
             run = runs_by_proposal.get(lot.proposal.id)
-            if run is not None:
+            if run is None:
+                continue
+            try:
                 posted["money"] += self._post_money(run, lot, existing)
-        if posted["direction"] or posted["money"]:
+            except Exception as exc:  # noqa: BLE001 - one bad record must not stop the rest
+                posted["errors"] += 1
+                logger.warning(
+                    "credit for closed position %s failed: %s", lot.proposal.id, exc
+                )
+        if any(posted.values()):
             self.store.audit("credit_entries_posted", **posted)
         return posted
 
     def _traded(self, run: ResearchRun) -> OrderProposal | None:
-        """The filled buy the run's decision opened, if any."""
+        """The filled buy the run's decision opened, if any.
+
+        Only a buy whose initial risk can be measured counts: without it no money entry
+        could ever be posted, and the direction entry would keep only part of its weight.
+        """
         if not run.proposal_id:
             return None
         proposal = self.store.get_proposal(run.proposal_id)
@@ -490,7 +513,14 @@ class CreditService:
             if proposal.execution and proposal.execution.broker_order_id
             else None
         )
-        return proposal if snapshot and snapshot.filled_quantity > 1e-12 else None
+        if not snapshot or snapshot.filled_quantity <= 1e-12:
+            return None
+        price = snapshot.average_fill_price or proposal.limit_price
+        if not price or not initial_risk(
+            proposal, float(price), snapshot.filled_quantity
+        ):
+            return None
+        return proposal
 
     def _post_direction(
         self, run: ResearchRun, outcome: DecisionOutcome, existing: set[str]

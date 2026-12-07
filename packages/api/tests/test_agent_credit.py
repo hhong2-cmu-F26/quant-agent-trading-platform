@@ -140,7 +140,7 @@ def test_each_role_gets_one_entry_and_reposting_adds_nothing(make_store, tmp_pat
         store, "2026-06-01", rating="Buy", alpha=0.03, trader="Sell", plan="Hold"
     )
     posted = service(store).post_pending()
-    assert posted == {"direction": 3, "money": 0}
+    assert posted == {"direction": 3, "money": 0, "errors": 0}
     entries = {e.role: e for e in store.list_credit_entries()}
     assert set(entries) == {"portfolio_manager", "trader", "research_manager"}
     pm = entries["portfolio_manager"]
@@ -149,7 +149,7 @@ def test_each_role_gets_one_entry_and_reposting_adds_nothing(make_store, tmp_pat
     assert pm.scope == "paper" and pm.research_run_id == run.id
     assert pm.sigma > 0 and pm.z == pytest.approx(0.03 / pm.sigma)
     assert pm.points > 0 > entries["trader"].points
-    assert service(store).post_pending() == {"direction": 0, "money": 0}
+    assert service(store).post_pending() == {"direction": 0, "money": 0, "errors": 0}
     assert len(store.list_credit_entries()) == 3
 
 
@@ -168,7 +168,11 @@ def test_eval_runs_earn_nothing_and_backtests_keep_their_own_ledger():
 def test_off_mode_posts_nothing():
     store = InMemoryStore()
     add_run(store, "2026-06-01")
-    assert service(store, mode="off").post_pending() == {"direction": 0, "money": 0}
+    assert service(store, mode="off").post_pending() == {
+        "direction": 0,
+        "money": 0,
+        "errors": 0,
+    }
 
 
 def test_short_history_uses_the_fallback_volatility():
@@ -245,7 +249,7 @@ def test_a_closed_position_adds_money_to_the_portfolio_manager_only():
     )
     store.save_proposal(proposal)
 
-    assert service(store).post_pending() == {"direction": 3, "money": 1}
+    assert service(store).post_pending() == {"direction": 3, "money": 1, "errors": 0}
     entries = {(e.role, e.kind): e for e in store.list_credit_entries()}
     money = entries[("portfolio_manager", "money")]
     assert money.r_multiple == pytest.approx(100 / 50)  # gain 10 x 10, risk 10 x 5
@@ -401,3 +405,43 @@ def test_credit_routes(tmp_path, monkeypatch):
     assert len(ledger["entries"]) == 1
     assert client.get("/agents/credit?scope=other").status_code == 400
     assert client.get("/agents/credit?as_of=junk").status_code == 400
+
+
+def test_a_filled_buy_without_measurable_risk_keeps_full_direction_weight():
+    store = InMemoryStore()
+    proposal = filled_buy(
+        store, "nr", plan=ProtectionPlan(stop_loss_price=101.0)
+    )  # stop above entry
+    add_run(store, "2026-06-01", proposal_id=proposal.id)
+    service(store).post_pending()
+    pm = next(e for e in store.list_credit_entries() if e.role == "portfolio_manager")
+    assert not pm.traded and pm.s == pytest.approx(pm.s_dir)
+
+
+def test_scope_comes_from_the_run_when_it_recorded_one():
+    store = InMemoryStore()
+    run = add_run(store, "2026-06-01")
+    run.broker_mode = "robinhood"
+    store.save_research_run(run)
+    service(store).post_pending()  # the service itself says paper
+    assert {e.scope for e in store.list_credit_entries()} == {"live"}
+
+
+def test_one_bad_run_does_not_stop_the_rest():
+    store = InMemoryStore()
+    add_run(store, "2026-06-01")
+    bad = add_run(store, "2026-06-02")
+    bad.trade_date = "2026-13-01"
+    store.save_research_run(bad)
+    posted = service(store).post_pending()
+    assert posted["errors"] == 1 and posted["direction"] == 3
+
+
+def test_a_pipe_in_a_model_name_does_not_break_the_key():
+    key = credit.credit_key("trader", "research", "llama|instruct", "1")
+    assert credit.split_key(key) == {
+        "role": "trader",
+        "agent_id": "research",
+        "model": "llama/instruct",
+        "prompt_version": "1",
+    }

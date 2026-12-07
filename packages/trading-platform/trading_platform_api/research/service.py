@@ -250,6 +250,9 @@ class ResearchService:
             past_context=past_context or "",
             parameter_snapshot_id=snapshot_id,
             analyst_plan=analyst_plan,
+            broker_mode=os.getenv("TRADING_PLATFORM_BROKER_GATEWAY", "mock")
+            .strip()
+            .lower(),
         )
         self.store.save_research_run(run)
         self.store.audit(

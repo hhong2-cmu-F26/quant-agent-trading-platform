@@ -602,10 +602,15 @@ class ResearchTaskHandlers:
         from .research.credit import CreditConfig, CreditService
         from .research.parameters import active_research_parameters
 
-        params, _ = active_research_parameters(self.research.store)
-        credit = CreditService.from_memory(
-            self.research.store, self.research.memory, CreditConfig.from_params(params)
-        ).post_pending()
+        try:
+            params, _ = active_research_parameters(self.research.store)
+            credit = CreditService.from_memory(
+                self.research.store,
+                self.research.memory,
+                CreditConfig.from_params(params),
+            ).post_pending()
+        except Exception as exc:  # noqa: BLE001 - settlement is saved; credit retries next time
+            credit = {"error": f"{type(exc).__name__}: {exc}"}
         return {
             "settled": len(settled),
             "credit_entries": credit,

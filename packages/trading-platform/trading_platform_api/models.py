@@ -403,6 +403,8 @@ class ResearchRun(BaseModel):
     evidence_gate: dict[str, Any] | None = None
     # The dynamic analyst planner's choice (research/planner.py); None with fixed selection.
     analyst_plan: dict[str, Any] | None = None
+    # TRADING_PLATFORM_BROKER_GATEWAY when the run was made (paper or live credit).
+    broker_mode: str | None = None
 
 
 class ResearchDocument(BaseModel):
