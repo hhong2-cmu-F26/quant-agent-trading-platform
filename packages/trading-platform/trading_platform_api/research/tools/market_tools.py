@@ -236,7 +236,7 @@ class MarketDataToolkit:
             return toolkit.stock_data(symbol, start, end)
 
         @tool
-        def get_indicators(
+        def get_indicators(  # noqa: PLR0913 - the tool's schema args plus the two injected state fields
             indicator: Annotated[
                 str, "A technical indicator name such as 'rsi' or 'macd'"
             ],

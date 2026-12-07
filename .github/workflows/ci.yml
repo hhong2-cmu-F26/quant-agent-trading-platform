@@ -58,17 +58,10 @@ jobs:
         with:
           python-version: '3.13'
       - run: python -m pip install ruff==0.17.6
-      # Rules and target limits live in ruff.toml. Here complexity keeps its cap
-      # of 15 and the other limits are today's worst values, so new code can't
-      # make things worse; lower them toward ruff.toml's as functions are cleaned up.
+      # Rules and the size and complexity limits live in ruff.toml.
       - name: Lint the backend and tests
         run: >-
           python -m ruff check --output-format=github
-          --config "lint.mccabe.max-complexity=15"
-          --config "lint.pylint.max-args=12"
-          --config "lint.pylint.max-statements=69"
-          --config "lint.pylint.max-branches=14"
-          --config "lint.pylint.max-returns=12"
           packages/trading-platform/trading_platform_api packages/api/tests packages/worker
 
   pylint:

@@ -124,16 +124,17 @@ class DataSources:
     def call(
         self,
         kind: str,
-        yahoo: Callable[[], str],
-        alpha_vantage: Callable[[], str],
+        fetchers: dict[str, Callable[[], str]],
         order: tuple[str, ...] | None = None,
-        robinhood: Callable[[], str] | None = None,
     ) -> str:
-        sources = {"yfinance": yahoo}
-        if self.alpha_vantage is not None:
-            sources["alpha_vantage"] = alpha_vantage
-        if self.robinhood is not None and robinhood is not None:
-            sources["robinhood"] = robinhood
+        """The first answer among ``fetchers`` (keyed by vendor), skipping vendors that are off.
+        Yahoo is always on."""
+        configured = {
+            "yfinance": True,
+            "alpha_vantage": self.alpha_vantage is not None,
+            "robinhood": self.robinhood is not None,
+        }
+        sources = {name: f for name, f in fetchers.items() if configured[name]}
         return first_available(kind, sources, order)
 
 
@@ -170,8 +171,12 @@ def build_news_tools(
             "get_news",
             lambda: sources.call(
                 "news",
-                lambda: sources.yahoo.news(ticker, start, end),
-                lambda: sources.alpha_vantage.get_news(ticker, start, end),
+                {
+                    "yfinance": lambda: sources.yahoo.news(ticker, start, end),
+                    "alpha_vantage": lambda: sources.alpha_vantage.get_news(
+                        ticker, start, end
+                    ),
+                },
                 sources.news_order("news", end),
             ),
         )
@@ -191,10 +196,14 @@ def build_news_tools(
             "get_global_news",
             lambda: sources.call(
                 "global_news",
-                lambda: sources.yahoo.global_news(date, look_back_days, limit),
-                lambda: sources.alpha_vantage.get_global_news(
-                    date, look_back_days, limit
-                ),
+                {
+                    "yfinance": lambda: sources.yahoo.global_news(
+                        date, look_back_days, limit
+                    ),
+                    "alpha_vantage": lambda: sources.alpha_vantage.get_global_news(
+                        date, look_back_days, limit
+                    ),
+                },
                 sources.news_order("global_news", date),
             ),
         )
@@ -295,35 +304,15 @@ def build_fundamentals_tools(
             "get_fundamentals",
             lambda: sources.call(
                 "fundamentals",
-                lambda: sources.yahoo.fundamentals(ticker, date),
-                lambda: sources.alpha_vantage.get_fundamentals(ticker, date),
-                robinhood=lambda: sources.robinhood.fundamentals(ticker, date),
+                {
+                    "yfinance": lambda: sources.yahoo.fundamentals(ticker, date),
+                    "alpha_vantage": lambda: sources.alpha_vantage.get_fundamentals(
+                        ticker, date
+                    ),
+                    "robinhood": lambda: sources.robinhood.fundamentals(ticker, date),
+                },
             ),
         )
-
-    def _statement_tool(kind: str, doc: str):
-        def run(
-            freq: Annotated[
-                str, "Reporting frequency: annual or quarterly"
-            ] = "quarterly",
-            curr_date: Annotated[
-                str | None, "Current date you are trading at, yyyy-mm-dd"
-            ] = None,
-            ticker: Annotated[str, InjectedState("company_of_interest")] = "",
-            trade_date: Annotated[str, InjectedState("trade_date")] = "",
-        ) -> str:
-            date = as_of(curr_date, trade_date)
-            return guarded(
-                f"get_{kind}",
-                lambda: first_available(
-                    "statement",
-                    sources.statement_sources(ticker, kind, freq or "quarterly", date),
-                ),
-            )
-
-        run.__name__ = f"get_{kind}"
-        run.__doc__ = doc
-        return tool(run)
 
     @tool
     def get_insider_transactions(
@@ -335,12 +324,73 @@ def build_fundamentals_tools(
             "get_insider_transactions",
             lambda: sources.call(
                 "insider",
-                lambda: sources.yahoo.insider_transactions(ticker, trade_date or None),
-                lambda: sources.alpha_vantage.get_insider_transactions(
-                    ticker, trade_date or None
-                ),
+                {
+                    "yfinance": lambda: sources.yahoo.insider_transactions(
+                        ticker, trade_date or None
+                    ),
+                    "alpha_vantage": lambda: (
+                        sources.alpha_vantage.get_insider_transactions(
+                            ticker, trade_date or None
+                        )
+                    ),
+                },
             ),
         )
+
+    tools = [
+        get_fundamentals,
+        _statement_tool(
+            sources,
+            "balance_sheet",
+            "Retrieve balance sheet data for the company under analysis.",
+        ),
+        _statement_tool(
+            sources,
+            "cashflow",
+            "Retrieve cash flow statement data for the company under analysis.",
+        ),
+        _statement_tool(
+            sources,
+            "income_statement",
+            "Retrieve income statement data for the company under analysis.",
+        ),
+        get_insider_transactions,
+    ]
+    tools += _robinhood_fundamentals_tools(sources)
+    if store is not None:
+        tools.append(_entity_links_tool(store))
+    return tuple(tools)
+
+
+def _statement_tool(sources: DataSources, kind: str, doc: str):
+    """``get_<kind>``: one financial statement, from the first vendor that has it."""
+
+    def run(
+        freq: Annotated[str, "Reporting frequency: annual or quarterly"] = "quarterly",
+        curr_date: Annotated[
+            str | None, "Current date you are trading at, yyyy-mm-dd"
+        ] = None,
+        ticker: Annotated[str, InjectedState("company_of_interest")] = "",
+        trade_date: Annotated[str, InjectedState("trade_date")] = "",
+    ) -> str:
+        date = as_of(curr_date, trade_date)
+        return guarded(
+            f"get_{kind}",
+            lambda: first_available(
+                "statement",
+                sources.statement_sources(ticker, kind, freq or "quarterly", date),
+            ),
+        )
+
+    run.__name__ = f"get_{kind}"
+    run.__doc__ = doc
+    return tool(run)
+
+
+def _robinhood_fundamentals_tools(sources: DataSources) -> list:
+    """Fundamentals extras that need the Robinhood data source; empty when it is off."""
+    if sources.robinhood is None:
+        return []
 
     @tool
     def get_earnings_history(
@@ -385,45 +435,28 @@ def build_fundamentals_tools(
             lambda: sources.robinhood.analyst_ratings(ticker, date or None),
         )
 
-    tools = [
-        get_fundamentals,
-        _statement_tool(
-            "balance_sheet",
-            "Retrieve balance sheet data for the company under analysis.",
-        ),
-        _statement_tool(
-            "cashflow",
-            "Retrieve cash flow statement data for the company under analysis.",
-        ),
-        _statement_tool(
-            "income_statement",
-            "Retrieve income statement data for the company under analysis.",
-        ),
-        get_insider_transactions,
-    ]
-    if sources.robinhood is not None:
-        tools += [get_earnings_history, get_reported_financials, get_analyst_ratings]
-    if store is not None:
+    return [get_earnings_history, get_reported_financials, get_analyst_ratings]
 
-        @tool
-        def get_entity_links(
-            curr_date: Annotated[str, "Current date you are trading at, yyyy-mm-dd"],
-            ticker: Annotated[str, InjectedState("company_of_interest")] = "",
-            trade_date: Annotated[str, InjectedState("trade_date")] = "",
-        ) -> str:
-            """Retrieve how the company is linked to the other companies the platform follows:
-            shared sector and industry, shared top holders, politicians' disclosed trades, and
-            news naming another followed company (tagged supply, customer, partner, competitor
-            or mention). Built from stored documents known by the date."""
-            from .entity_graph import entity_links
 
-            date = as_of(curr_date, trade_date) or trade_date
-            return guarded(
-                "get_entity_links", lambda: entity_links(store, ticker, date)
-            )
+def _entity_links_tool(store: Repository):
+    """``get_entity_links``: the company's links to the other followed companies."""
 
-        tools.append(get_entity_links)
-    return tuple(tools)
+    @tool
+    def get_entity_links(
+        curr_date: Annotated[str, "Current date you are trading at, yyyy-mm-dd"],
+        ticker: Annotated[str, InjectedState("company_of_interest")] = "",
+        trade_date: Annotated[str, InjectedState("trade_date")] = "",
+    ) -> str:
+        """Retrieve how the company is linked to the other companies the platform follows:
+        shared sector and industry, shared top holders, politicians' disclosed trades, and
+        news naming another followed company (tagged supply, customer, partner, competitor
+        or mention). Built from stored documents known by the date."""
+        from .entity_graph import entity_links
+
+        date = as_of(curr_date, trade_date) or trade_date
+        return guarded("get_entity_links", lambda: entity_links(store, ticker, date))
+
+    return get_entity_links
 
 
 def build_robinhood_market_tools(sources: DataSources) -> tuple:
@@ -432,7 +465,7 @@ def build_robinhood_market_tools(sources: DataSources) -> tuple:
         return ()
 
     @tool
-    def get_technical_indicator(
+    def get_technical_indicator(  # noqa: PLR0913 - the tool's schema args plus the two injected state fields
         indicator: Annotated[
             str,
             "One of: ema, sma, rsi, momentum, roc, cci, williams_r, atr, mfi, adx, "
@@ -489,8 +522,12 @@ class SentimentFeeds:
             "get_news",
             lambda: self.sources.call(
                 "news",
-                lambda: self.sources.yahoo.news(ticker, start, end),
-                lambda: self.sources.alpha_vantage.get_news(ticker, start, end),
+                {
+                    "yfinance": lambda: self.sources.yahoo.news(ticker, start, end),
+                    "alpha_vantage": lambda: self.sources.alpha_vantage.get_news(
+                        ticker, start, end
+                    ),
+                },
                 self.sources.news_order("news", end),
             ),
         )

@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import re
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
@@ -176,7 +177,7 @@ def build_entity_graph(
     for symbol in symbols:
         _add_holders(graph, store, symbol, as_of)
         _add_politician_trades(graph, store, symbol, as_of)
-    _add_news_links(graph, store, symbols, names, as_of)
+    _add_news_links(graph, store, symbols, names)
     return graph
 
 
@@ -289,13 +290,11 @@ def _add_politician_trades(
 
 
 def _add_news_links(
-    graph: EntityGraph,
-    store: Repository,
-    symbols: list[str],
-    names: dict[str, str],
-    as_of: datetime,
+    graph: EntityGraph, store: Repository, symbols: list[str], names: dict[str, str]
 ) -> None:
-    """``news`` edges: an article about one company that names another, once per pair."""
+    """``news`` edges: an article about one company that names another, once per pair,
+    from news published by the graph's ``as_of``."""
+    as_of = graph.as_of
     patterns = {s: _mention_patterns(s, names.get(s)) for s in symbols}
     since = as_of - timedelta(days=NEWS_DAYS)
     for symbol in symbols:
@@ -379,65 +378,17 @@ def render_links(graph: EntityGraph, symbol: str) -> str:
         f"# Entity links for {_label(graph, me)} as of {day}",
         "Built from stored documents only; each line ends with its source document's date.",
     ]
-
     groups: dict[str, list[str]] = defaultdict(list)
-    for edge in graph.edges_of(me):
-        if edge.relation in ("in_sector", "in_industry"):
-            kind = edge.relation.removeprefix("in_")
-            peers = sorted(
-                _label(graph, e.source)
-                for e in graph.edges_of(edge.target, edge.relation)
-                if e.source != me
-            )
-            groups[f"{kind.title()}: {graph.nodes[edge.target]['label']}"] = [
-                f"Same {kind} among followed companies: "
-                + (", ".join(peers[:MAX_LISTED]) if peers else "none")
-                + f" (overview {edge.date})"
-            ]
-
-    holders = sorted(
-        graph.edges_of(me, "holds"), key=lambda e: e.weight or 0.0, reverse=True
-    )
-    for edge in holders[:MAX_LISTED]:
-        also = sorted(
-            {
-                graph.nodes[e.target]["label"]
-                for e in graph.edges_of(edge.source, "holds")
-                if e.target != me
-            }
-        )
-        line = f"{graph.nodes[edge.source]['label']}: {edge.detail or 'holder'}"
-        if also:
-            line += f"; also holds {', '.join(also[:MAX_LISTED])}"
+    groups.update(_peer_groups(graph, me))
+    for edge in _top(graph.edges_of(me, "holds"), key=lambda e: e.weight or 0.0):
+        line = _with_also(graph, edge, "holds", edge.detail or "holder")
         groups["Top holders"].append(f"{line} (snapshot {edge.date})")
-
-    trades = sorted(graph.edges_of(me, "traded"), key=lambda e: e.date, reverse=True)
-    for edge in trades[:MAX_LISTED]:
-        also = sorted(
-            {
-                graph.nodes[e.target]["label"]
-                for e in graph.edges_of(edge.source, "traded")
-                if e.target != me
-            }
-        )
-        line = f"{graph.nodes[edge.source]['label']}: {edge.detail}"
-        if also:
-            line += f"; also traded {', '.join(also[:MAX_LISTED])}"
+    for edge in _top(graph.edges_of(me, "traded"), key=lambda e: e.date):
+        line = _with_also(graph, edge, "traded", edge.detail)
         groups["Politician trades"].append(f"{line} (disclosed {edge.date})")
-
-    news = sorted(graph.edges_of(me, "news"), key=lambda e: e.date, reverse=True)
-    listed: set[tuple[str, str]] = set()
-    for edge in news:
-        if len(listed) >= MAX_LISTED * 2:
-            break
-        other = edge.target if edge.source == me else edge.source
-        relation, _, title = edge.detail.partition(": ")
-        if (other, title) in listed:
-            continue  # one story stored under both companies
-        listed.add((other, title))
-        groups[f"News links (last {NEWS_DAYS} days)"].append(
-            f"{_label(graph, other)} [{relation}]: {title} ({edge.date})"
-        )
+    news = _news_lines(graph, me)
+    if news:
+        groups[f"News links (last {NEWS_DAYS} days)"] = news
 
     if not groups:
         out.append("No links found in the stored documents.")
@@ -446,6 +397,62 @@ def render_links(graph: EntityGraph, symbol: str) -> str:
     if graph.truncated:
         out.append(f"\n<only the first {MAX_COMPANIES} followed companies were read>")
     return "\n".join(out)
+
+
+def _peer_groups(graph: EntityGraph, me: str) -> dict[str, list[str]]:
+    """The followed companies that share the company's sector and industry."""
+    groups: dict[str, list[str]] = {}
+    for edge in graph.edges_of(me):
+        if edge.relation not in ("in_sector", "in_industry"):
+            continue
+        kind = edge.relation.removeprefix("in_")
+        peers = sorted(
+            _label(graph, e.source)
+            for e in graph.edges_of(edge.target, edge.relation)
+            if e.source != me
+        )
+        groups[f"{kind.title()}: {graph.nodes[edge.target]['label']}"] = [
+            f"Same {kind} among followed companies: "
+            + (", ".join(peers[:MAX_LISTED]) if peers else "none")
+            + f" (overview {edge.date})"
+        ]
+    return groups
+
+
+def _top(edges: list[Edge], key: Callable[[Edge], Any]) -> list[Edge]:
+    return sorted(edges, key=key, reverse=True)[:MAX_LISTED]
+
+
+def _with_also(graph: EntityGraph, edge: Edge, relation: str, detail: str) -> str:
+    """``source: detail``, with the other companies the source has the same relation to."""
+    me = edge.target
+    also = sorted(
+        {
+            graph.nodes[e.target]["label"]
+            for e in graph.edges_of(edge.source, relation)
+            if e.target != me
+        }
+    )
+    line = f"{graph.nodes[edge.source]['label']}: {detail}"
+    if also:
+        line += f"; also {relation} {', '.join(also[:MAX_LISTED])}"
+    return line
+
+
+def _news_lines(graph: EntityGraph, me: str) -> list[str]:
+    news = sorted(graph.edges_of(me, "news"), key=lambda e: e.date, reverse=True)
+    listed: set[tuple[str, str]] = set()
+    lines = []
+    for edge in news:
+        if len(listed) >= MAX_LISTED * 2:
+            break
+        other = edge.target if edge.source == me else edge.source
+        relation, _, title = edge.detail.partition(": ")
+        if (other, title) in listed:
+            continue  # one story stored under both companies
+        listed.add((other, title))
+        lines.append(f"{_label(graph, other)} [{relation}]: {title} ({edge.date})")
+    return lines
 
 
 def entity_links(store: Repository, symbol: str, as_of: datetime | str) -> str:

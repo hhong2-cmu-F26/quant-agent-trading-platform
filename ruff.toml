@@ -1,11 +1,9 @@
 # Ruff settings for the Python packages.
 #
-# The size and complexity limits below are the target, after the unit guidelines
-# in SIG's maintainability model ("Building Maintainable Software"): simple units,
-# short units and small interfaces. Today's code doesn't meet them all yet, so CI
-# (.github/workflows/ci.yml) blocks at a complexity cap of 15 and at today's worst
-# values for the rest, which only stops things getting worse. Lower those CI values
-# as functions are cleaned up.
+# The size and complexity limits below follow the unit guidelines in SIG's
+# maintainability model ("Building Maintainable Software"): simple units, short
+# units and small interfaces. CI (.github/workflows/ci.yml) enforces them as they
+# are. An exception takes an inline `# noqa` with its reason.
 target-version = "py311"
 
 [lint]

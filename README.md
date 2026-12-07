@@ -516,7 +516,6 @@ To format an edited Python file before opening a PR, install `ruff==0.17.6` and
 run `python -m ruff format --target-version py311 <path-to-file>`.
 
 The size and complexity limits in `ruff.toml` (complexity 10, 4 arguments, 30
-statements, 10 branches, 6 returns per function) are the target, after SIG's
-maintainability guidelines. CI blocks at a complexity cap of 15 and at today's worst
-values for the rest instead, so a change can't make things worse;
-`python -m ruff check <path>` shows how far a file is from the target.
+statements, 10 branches, 6 returns per function) follow SIG's maintainability
+guidelines, and CI enforces them as they are; `python -m ruff check <path>` checks a
+file against them. An exception takes an inline `# noqa` with its reason.
