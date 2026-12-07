@@ -616,3 +616,39 @@ class DeskQuestion(BaseModel):
     evidence_gate: dict[str, Any] | None = None
     usage: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime = Field(default_factory=utc_now)
+
+
+class CreditEntry(BaseModel):
+    """One line of an agent's credit ledger (research/credit.py). Written once, never edited.
+
+    ``kind`` is "direction" (the call against the settled alpha) or "money" (the
+    realized result of the position the decision opened). ``s`` is the entry's share
+    of the decision's score; points are ``round(100 * s)``.
+    """
+
+    id: str  # "<run id>:<role>:<kind>", so posting twice is a no-op
+    kind: str
+    key: str
+    role: str
+    agent_id: str | None = None
+    model: str = ""
+    prompt_version: str = ""
+    research_run_id: str
+    proposal_id: str | None = None
+    scope: str  # "live", "paper" or "backtest"
+    symbol: str
+    trade_date: str
+    resolution_date: str
+    rating: str | None = None
+    traded: bool = False
+    alpha: float | None = None
+    sigma: float | None = None
+    z: float | None = None
+    s_dir: float | None = None
+    s_money: float | None = None
+    r_multiple: float | None = None
+    s: float
+    points: int
+    sector: str | None = None
+    regime: str | None = None
+    created_at: datetime = Field(default_factory=utc_now)

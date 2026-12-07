@@ -97,7 +97,10 @@ class DailyReviewService:
                 "cancelled_order_count": status_counts.get("cancelled", 0)
                 + broker_status_counts.get("cancelled", 0),
             },
-            performance_summary=self._performance_summary(backtests),
+            performance_summary={
+                **self._performance_summary(backtests),
+                "agent_credit": self._credit(report_day),
+            },
             anomalies=self._anomalies(
                 account,
                 pending_tasks,
@@ -154,6 +157,14 @@ class DailyReviewService:
             else None,
             "broker_fees": 0.0,
         }
+
+    def _credit(self, day: date) -> dict[str, Any]:
+        from .research.credit import credit_summary
+
+        try:
+            return credit_summary(self.store, day)
+        except Exception as exc:  # noqa: BLE001 - the review still goes out
+            return {"error": f"{type(exc).__name__}: {exc}"}
 
     def _failed_tasks(self, limit: int) -> list[Any]:
         return self.store.list_tasks(status="failed", limit=limit)

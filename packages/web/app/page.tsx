@@ -82,12 +82,16 @@ import {
   type EvidenceGate,
   type EvidenceItem,
   type ResearchRun,
-  type WorkerRunSummary
+  type WorkerRunSummary,
+  getAgentCredit,
+  getCreditLedger,
+  type CreditBoard,
+  type CreditEntry,
 } from "../lib/api";
 
 type DashboardData = Awaited<ReturnType<typeof loadDashboardData>>;
 
-const tabs = ["Operations", "Orders", "Broker", "AI Desk", "Ask", "Evals", "Triage", "Research", "Audit"] as const;
+const tabs = ["Operations", "Orders", "Broker", "AI Desk", "Ask", "Evals", "Credit", "Triage", "Research", "Audit"] as const;
 type Tab = (typeof tabs)[number];
 
 export default function DashboardPage() {
@@ -342,6 +346,7 @@ export default function DashboardPage() {
           {activeTab === "AI Desk" && <AiDesk data={data} onRefresh={refresh} onError={setError} />}
           {activeTab === "Ask" && <Ask onError={setError} />}
           {activeTab === "Evals" && <Evals data={data} onError={setError} />}
+          {activeTab === "Credit" && <Credit onError={setError} />}
           {activeTab === "Triage" && <Triage data={data} onError={setError} />}
           {activeTab === "Research" && <Research data={data} onRefresh={refresh} onError={setError} />}
           {activeTab === "Audit" && <Audit data={data} />}
@@ -1342,6 +1347,121 @@ function Triage({ data, onError }: { data: DashboardData; onError: (message: str
 }
 
 type EvalData = Awaited<ReturnType<typeof loadEvalData>>;
+
+function pct(value: number | null | undefined) {
+  return value === null || value === undefined ? "-" : `${Math.round(value * 100)}%`;
+}
+
+function Credit({ onError }: { onError: (message: string | null) => void }) {
+  const [scope, setScope] = useState<"decisions" | "backtest">("decisions");
+  const [board, setBoard] = useState<CreditBoard | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [entries, setEntries] = useState<CreditEntry[]>([]);
+
+  async function load(which = scope) {
+    try {
+      setBoard(await getAgentCredit(which));
+    } catch (exc) {
+      onError(exc instanceof Error ? exc.message : "Unable to load agent credit");
+    }
+  }
+
+  useEffect(() => {
+    load(scope);
+  }, [scope]);
+
+  async function open(key: string) {
+    setSelected(key);
+    try {
+      setEntries((await getCreditLedger(key)).entries);
+    } catch (exc) {
+      onError(exc instanceof Error ? exc.message : "Unable to load the ledger");
+    }
+  }
+
+  return (
+    <div className="grid two">
+      <Panel title="Agent Credit" icon={<BarChart3 />}>
+        <p className="hint">
+          Each settled decision is scored against the alpha its window delivered, scaled by the stock&apos;s volatility,
+          and a closed trade adds its result per unit of risk. Reliability is what the platform acts on: the
+          average score, shrunk toward zero and weighted toward recent decisions. Mode: {board?.mode ?? "-"}.
+        </p>
+        <div className="inlineForm">
+          <select aria-label="Credit scope" value={scope} onChange={(event) => setScope(event.target.value as typeof scope)}>
+            <option value="decisions">Live and paper</option>
+            <option value="backtest">Backtests</option>
+          </select>
+          <button className="actionButton secondary" type="button" onClick={() => load()}>
+            <RefreshCw size={16} /> Refresh
+          </button>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Role</th>
+              <th>Model</th>
+              <th>Decisions</th>
+              <th>Balance</th>
+              <th>Reliability (80%)</th>
+              <th>Hit</th>
+              <th>Hold</th>
+              <th>Review</th>
+              <th>Tier</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(board?.agents ?? []).map((row) => (
+              <tr key={row.key} onClick={() => open(row.key)} className={row.key === selected ? "selected" : undefined}>
+                <td>{row.role.replace(/_/g, " ")}</td>
+                <td>{row.model} v{row.prompt_version}</td>
+                <td>{row.decisions}</td>
+                <td>{row.balance}</td>
+                <td>
+                  {row.reliability.toFixed(3)} ({row.interval[0].toFixed(2)} to {row.interval[1].toFixed(2)})
+                </td>
+                <td>{pct(row.hit_rate)}</td>
+                <td>{pct(row.hold_rate)}</td>
+                <td>{pct(row.review_rate)}</td>
+                <td><Badge value={row.tier} /></td>
+              </tr>
+            ))}
+            {!board?.agents.length && (
+              <tr><td colSpan={9}>No credit yet. Entries are posted when decisions settle after the close.</td></tr>
+            )}
+          </tbody>
+        </table>
+      </Panel>
+      <Panel title="Ledger" icon={<FileText />}>
+        {selected ? <p className="hint">{selected}</p> : <p className="hint">Pick an agent to see its entries.</p>}
+        <table>
+          <thead>
+            <tr>
+              <th>Settled</th>
+              <th>Symbol</th>
+              <th>Call</th>
+              <th>Kind</th>
+              <th>z / R</th>
+              <th>Points</th>
+            </tr>
+          </thead>
+          <tbody>
+            {entries.map((entry) => (
+              <tr key={entry.id}>
+                <td>{entry.resolution_date}</td>
+                <td>{entry.symbol} {entry.trade_date}</td>
+                <td>{entry.rating ?? "-"}</td>
+                <td>{entry.kind}</td>
+                <td>{entry.kind === "money" ? `R ${entry.r_multiple?.toFixed(2)}` : `z ${entry.z?.toFixed(2)}`}</td>
+                <td>{entry.points > 0 ? `+${entry.points}` : entry.points}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Panel>
+    </div>
+  );
+}
 
 function Evals({ data, onError }: { data: DashboardData; onError: (message: string | null) => void }) {
   const [evalData, setEvalData] = useState<EvalData | null>(null);

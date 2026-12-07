@@ -33,7 +33,7 @@ version starts a new key (section 6).
 |---|---|---|
 | Portfolio Manager | the final rating | `ResearchRun.rating` |
 | Trader | Buy / Hold / Sell | `trader_proposal.action` |
-| Research Manager | the plan's recommendation, after the bull/bear debate | `ResearchPlan.recommendation`; the run keeps only the rendered `investment_plan` text today, so M.1 stores the recommendation on the run |
+| Research Manager | the plan's recommendation, after the bull/bear debate | the `**Recommendation**:` line of the stored `investment_plan` (a free-text plan without one isn't scored) |
 | Market, news, fundamentals and sentiment analysts | a new structured **lean**: direction and confidence at the head of each report | added in M.2 |
 
 Not scored:
@@ -82,13 +82,19 @@ review rate shows on the dashboard.
 ### 3.2 Money: did the trade earn?
 
 When the decision opened a position that filled and has since closed, the realized
-result also counts. It comes from Phase I's realized results, attributed through the
-proposal to its research run.
+result also counts. It's computed from the platform's own records: filled buys are
+matched first-in first-out against later filled sells and broker-held exits on the
+symbol, using the broker's fill prices. Those records carry no fees, so the result is
+before fees.
+
+- The money part goes to the Portfolio Manager's key only. Its rating opened the
+  position. The trader and analysts may have argued the other way, so their calls are
+  scored on direction alone, at full weight.
 
 - The result belongs to the run that **opened** the position (the buy). The run whose
   Sell closed it is scored on direction only: it didn't choose the entry, so the
   entry's gain or loss says nothing about it.
-- `R = realized gain after fees / initial risk`. The initial risk comes from the
+- `R = realized gain / initial risk`. The initial risk comes from the
   entry's protection plan: quantity × (entry − stop) when the plan has a stop, and
   otherwise quantity × entry × `max_loss_pct` / 100. When both are set, the smaller
   risk is used, as the protection review enforces both.
@@ -96,8 +102,9 @@ proposal to its research run.
 
 ### 3.3 Combined
 
-- `s = 0.6 · s_dir + 0.4 · s_money` when the decision traded, and `s = s_dir` when it
-  didn't.
+- For the Portfolio Manager, `s = 0.6 · s_dir + 0.4 · s_money` when the decision
+  opened a position, and `s = s_dir` when it didn't. The direction entry is posted at
+  settlement with 0.6 of its score, and the money entry when the position closes.
 - Each entry posts `points = round(100 · s)` to the ledger. A Buy that's right by one
   `σ` earns 100 if it didn't trade. If it traded, it earns 60 plus 40 × R (from −20
   to +180). A wrong one loses the same way.
@@ -218,16 +225,19 @@ approval and, where it changes behavior, a golden-set eval.
 
 | Key | Default |
 |---|---|
-| `credit_enabled` | `observe` (`off`, `observe`, `prompt`, `size`) |
-| `credit_dir_weight` / `credit_money_weight` | 0.6 / 0.4 |
+| `credit_mode` | `observe` (`off`, `observe`, `prompt`, `size`) |
+| `credit_dir_weight` (the money weight is 1 minus it) | 0.6 |
 | `credit_vol_window_days` | 60 |
 | `credit_prior_count` (`n₀`) | 20 |
 | `credit_half_life_days` | 60 |
 | `credit_min_decisions` | 20 |
-| `credit_tiers` | the thresholds and multipliers in section 5 |
+| `credit_trusted_multiplier` | 1.0 (at most 1.25) |
 | `credit_pin_points` / `credit_pin_days` | −150 / 60 |
 
-`credit_enabled` runs in stages:
+The tier thresholds and the Watch multiplier are fixed in code (`CreditConfig`), so
+changing them goes through code review rather than a parameter change.
+
+`credit_mode` runs in stages:
 
 - `observe`: the ledger and score only
 - `prompt`: the records in prompts
@@ -240,10 +250,12 @@ Each stage is an approved change.
 - **M.1 Ledger and score, observe only.**
   - `credit.py` scores each settled `DecisionOutcome`, plus the realized result once
     the trade closes, and posts `CreditEntry` rows.
-  - A worker job runs right after `settle_pending`.
+  - The post-close `research.settle_decisions` task posts entries right after it
+    settles decisions.
   - `GET /agents/credit` returns the leaderboard (credit key, balance, reliability,
-    interval, tier it would have, counts by sector and regime).
-  - `GET /agents/credit/{key}/ledger` returns the entries.
+    interval, tier it would have, counts by sector and regime), and
+    `GET /agents/credit?scope=backtest` the backtests'.
+  - `GET /agents/credit/ledger?key=...` returns a key's entries.
   - A dashboard table and a line in the daily review.
   - Nothing changes behavior.
   - **Done when:** every settled decision and closed trade has exactly one entry;
@@ -256,13 +268,13 @@ Each stage is an approved change.
   - It's scored like a rating, and stored on the run.
   - **Done when:** every analyst on a completed run has a lean, and the leaderboard
     shows analysts.
-- **M.3 Records in prompts (`credit_enabled = prompt`).**
+- **M.3 Records in prompts (`credit_mode = prompt`).**
   - The record block for each scored role; analysts' reliability in the Portfolio
     Manager's prompt; pinned costly lessons; golden candidates from costly losses.
   - Approved only with a golden-set eval at least as good as without the records.
   - **Done when:** a run's prompt shows its keys' records as of the trade date, and
     the eval comparing with and without them is stored with the approval.
-- **M.4 Sizing and probation (`credit_enabled = size`).**
+- **M.4 Sizing and probation (`credit_mode = size`).**
   - Tier multipliers in the bridge; Watch proposals need manual approval; probation
     runs are shadow-only.
   - A move that lowers risk is applied and audited; a move that raises it opens a

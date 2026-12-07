@@ -37,6 +37,7 @@ from .models import (
     Incident,
     TriageCase,
     DeskQuestion,
+    CreditEntry,
     utc_now,
 )
 
@@ -517,6 +518,26 @@ class SQLiteStore:
     def list_desk_questions(self, limit: int = 50) -> list[DeskQuestion]:
         questions = self._list("desk_question", DeskQuestion)
         return sorted(questions, key=lambda q: q.created_at, reverse=True)[:limit]
+
+    def add_credit_entry(self, entry: CreditEntry) -> bool:
+        """Add an entry unless one with its id exists; True when it was added."""
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "INSERT OR IGNORE INTO objects (kind, id, payload_json, updated_at) VALUES (?, ?, ?, ?)",
+                (
+                    "credit_entry",
+                    entry.id,
+                    entry.model_dump_json(),
+                    utc_now().isoformat(),
+                ),
+            )
+            return cursor.rowcount == 1
+
+    def list_credit_entries(self) -> list[CreditEntry]:
+        return sorted(
+            self._list("credit_entry", CreditEntry),
+            key=lambda e: (e.resolution_date, e.id),
+        )
 
     def audit(self, event_type: str, **payload) -> None:
         with self._connect() as conn:

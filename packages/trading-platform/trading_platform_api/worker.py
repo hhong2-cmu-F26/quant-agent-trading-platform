@@ -599,8 +599,16 @@ class ResearchTaskHandlers:
         if self.research.memory is None:
             raise ValueError("decision memory is disabled")
         settled = self.research.memory.settle_pending(task.payload.get("symbol"))
+        from .research.credit import CreditConfig, CreditService
+        from .research.parameters import active_research_parameters
+
+        params, _ = active_research_parameters(self.research.store)
+        credit = CreditService.from_memory(
+            self.research.store, self.research.memory, CreditConfig.from_params(params)
+        ).post_pending()
         return {
             "settled": len(settled),
+            "credit_entries": credit,
             "outcomes": [
                 o.model_dump(mode="json", exclude={"reflection"}) for o in settled
             ],

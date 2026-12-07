@@ -27,6 +27,7 @@ from .models import (
     Incident,
     TriageCase,
     DeskQuestion,
+    CreditEntry,
 )
 
 
@@ -192,6 +193,8 @@ class Repository(Protocol):
         self, status: str | None = None, limit: int = 500
     ) -> list[TriageCase]: ...
     def save_desk_question(self, question: DeskQuestion) -> DeskQuestion: ...
+    def add_credit_entry(self, entry: CreditEntry) -> bool: ...
+    def list_credit_entries(self) -> list[CreditEntry]: ...
     def get_desk_question(self, question_id: str) -> DeskQuestion | None: ...
     def list_desk_questions(self, limit: int = 50) -> list[DeskQuestion]: ...
     def audit(self, event_type: str, **payload) -> None: ...
@@ -273,6 +276,7 @@ class InMemoryStore:
     incidents: dict[str, Incident] = field(default_factory=dict)
     triage_cases: dict[str, TriageCase] = field(default_factory=dict)
     desk_questions: dict[str, DeskQuestion] = field(default_factory=dict)
+    credit_entries: dict[str, CreditEntry] = field(default_factory=dict)
     audit_events: list[dict] = field(default_factory=list)
     _research_plan_lock: Lock = field(
         default_factory=Lock, init=False, repr=False, compare=False
@@ -670,6 +674,18 @@ class InMemoryStore:
     def list_desk_questions(self, limit: int = 50) -> list[DeskQuestion]:
         questions = list(self.desk_questions.values())
         return sorted(questions, key=lambda q: q.created_at, reverse=True)[:limit]
+
+    def add_credit_entry(self, entry: CreditEntry) -> bool:
+        """Add an entry unless one with its id exists; True when it was added."""
+        if entry.id in self.credit_entries:
+            return False
+        self.credit_entries[entry.id] = entry
+        return True
+
+    def list_credit_entries(self) -> list[CreditEntry]:
+        return sorted(
+            self.credit_entries.values(), key=lambda e: (e.resolution_date, e.id)
+        )
 
     def audit(self, event_type: str, **payload) -> None:
         self.audit_events.append(
