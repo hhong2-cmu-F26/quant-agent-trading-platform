@@ -611,7 +611,7 @@ export type EvalMetrics = {
   directional_count: number;
   hit_rate: number | null;
   mean_directional_alpha: number | null;
-  by_rating: Record<string, { count: number; hit_rate: number | null; mean_alpha: number | null }>;
+  by_rating: Record<string, { count: number; hit_rate: number | null; mean_outcome_return: number | null }>;
   gate_pass_rate: number | null;
   total_tokens: number;
   mean_tokens: number | null;

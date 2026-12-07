@@ -45,7 +45,8 @@ def run_readonly_agent(
     ``ledger`` may already hold evidence the opening message shows (the incident,
     say). ``final_prompt`` may contain ``{index}``, filled with the evidence index.
     """
-    tools = list(with_evidence(tools, ledger))
+    # the records these agents read quote outside text, so results are fenced as data
+    tools = list(with_evidence(tools, ledger, fenced=True))
     by_name = {t.name: t for t in tools}
     config = {"callbacks": [guard]}
     messages: list[Any] = [
@@ -96,4 +97,14 @@ def run_readonly_agent(
 def opening_with_evidence(ledger: EvidenceLedger, evidence_id: str, tool: str) -> str:
     """The labelled text of evidence already in the ledger, for an opening message."""
     item = ledger.get(evidence_id)
-    return label(evidence_id, tool, item.text if item else "")
+    return label(evidence_id, tool, item.text if item else "", fenced=True)
+
+
+def scan_note(scanned: int, cap: int, what: str) -> str:
+    """A line telling the model a scan stopped at its cap, or "" when it didn't."""
+    if scanned < cap:
+        return ""
+    return (
+        f"\n<the search stopped at {cap} {what}; others may exist that were not "
+        "searched, so a record missing here may still exist>"
+    )

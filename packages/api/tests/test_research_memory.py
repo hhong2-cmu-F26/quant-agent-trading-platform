@@ -16,30 +16,58 @@ class NoVendor:
 
     def fetch_bars(self, symbol, start, end):
         from trading_platform_api.data.errors import NoMarketDataError
+
         raise NoMarketDataError(symbol)
 
 
 def seed(store, symbol, start, closes):
-    store.save_price_bars([PriceBar(symbol=symbol, timestamp=start + timedelta(days=i), open=c, high=c, low=c,
-                                    close=c) for i, c in enumerate(closes)])
+    store.save_price_bars(
+        [
+            PriceBar(
+                symbol=symbol,
+                timestamp=start + timedelta(days=i),
+                open=c,
+                high=c,
+                low=c,
+                close=c,
+            )
+            for i, c in enumerate(closes)
+        ]
+    )
 
 
 def make_memory(store):
-    toolkit = MarketDataToolkit(store, BarIngestionService(store, OHLCVRouter([NoVendor()])))
-    reflector = Reflector(ScriptedChatModel(responder=lambda m, t: "Lesson: momentum held."))
+    toolkit = MarketDataToolkit(
+        store, BarIngestionService(store, OHLCVRouter([NoVendor()]))
+    )
+    reflector = Reflector(
+        ScriptedChatModel(responder=lambda m, t: "Lesson: momentum held.")
+    )
     return DecisionMemory(store, toolkit, lambda: reflector, holding_days=5)
 
 
 def completed_run(store, symbol="AAPL", trade_date="2025-01-02", rating="Buy"):
-    return store.save_research_run(ResearchRun(symbol=symbol, trade_date=trade_date, status="completed",
-                                               rating=rating, final_decision=f"Rating: {rating}"))
+    return store.save_research_run(
+        ResearchRun(
+            symbol=symbol,
+            trade_date=trade_date,
+            status="completed",
+            rating=rating,
+            final_decision=f"Rating: {rating}",
+        )
+    )
 
 
 def test_settles_once_window_has_traded_and_computes_alpha():
     store = InMemoryStore()
     start = datetime(2025, 1, 2, tzinfo=UTC)
     seed(store, "AAPL", start, [100, 101, 102, 103, 104, 110, 111])
-    seed(store, "SPY", start - timedelta(days=3), [500, 500, 500, 500, 505, 505, 505, 505, 505, 510])
+    seed(
+        store,
+        "SPY",
+        start - timedelta(days=3),
+        [500, 500, 500, 500, 505, 505, 505, 505, 505, 510],
+    )
     run = completed_run(store)
     memory = make_memory(store)
 
@@ -47,7 +75,9 @@ def test_settles_once_window_has_traded_and_computes_alpha():
     assert len(outcomes) == 1
     o = outcomes[0]
     assert round(o.raw_return, 4) == 0.10 and round(o.benchmark_return, 4) == 0.01
-    assert o.resolution_date == "2025-01-07" and o.reflection == "Lesson: momentum held."
+    assert (
+        o.resolution_date == "2025-01-07" and o.reflection == "Lesson: momentum held."
+    )
     assert memory.settle_pending() == []
     assert store.get_decision_outcome(run.id).alpha_return == o.alpha_return
 
@@ -80,15 +110,33 @@ def test_research_run_receives_lessons(tmp_path):
     from test_research_service import make_service
 
     store = InMemoryStore()
-    service = make_service(store, ingestion=BarIngestionService(store, OHLCVRouter([NoVendor()])))
+    service = make_service(
+        store, ingestion=BarIngestionService(store, OHLCVRouter([NoVendor()]))
+    )
     from trading_platform_api.models import DecisionOutcome
-    store.save_decision_outcome(DecisionOutcome(
-        research_run_id="r0", symbol="AAPL", trade_date="2024-12-01", rating="Buy", benchmark="SPY",
-        holding_days=5, raw_return=0.05, benchmark_return=0.01, alpha_return=0.04,
-        resolution_date="2024-12-06", reflection="Earlier lesson."))
+
+    store.save_decision_outcome(
+        DecisionOutcome(
+            research_run_id="r0",
+            symbol="AAPL",
+            trade_date="2024-12-01",
+            rating="Buy",
+            benchmark="SPY",
+            holding_days=5,
+            raw_return=0.05,
+            benchmark_return=0.01,
+            alpha_return=0.04,
+            resolution_date="2024-12-06",
+            reflection="Earlier lesson.",
+        )
+    )
     run = service.analyze("AAPL", trade_date="2025-01-02")
     assert "Earlier lesson." in run.past_context
-    pm_prompt = next(c["prompt"] for c in service.llms.deep.calls if c.get("schema") == "PortfolioDecision")
+    pm_prompt = next(
+        c["prompt"]
+        for c in service.llms.deep.calls
+        if c.get("schema") == "PortfolioDecision"
+    )
     assert "Earlier lesson." in pm_prompt
 
 
@@ -99,7 +147,12 @@ def test_benchmark_follows_the_exchange_suffix(monkeypatch):
     assert resolve_benchmark("AAPL") == "SPY"
     assert resolve_benchmark("BRK.B") == "SPY"
     assert resolve_benchmark("7203.T") == "^N225"
-    assert resolve_benchmark("2330.TW") == "^TWII" and resolve_benchmark("6488.TWO") == "^TWII"
+    assert resolve_benchmark("130A.T") == "^N225"
+    assert resolve_benchmark("ABC.T") == "SPY"  # a US share class, not Tokyo
+    assert (
+        resolve_benchmark("2330.TW") == "^TWII"
+        and resolve_benchmark("6488.TWO") == "^TWII"
+    )
     assert resolve_benchmark("SHOP.TO") == "^GSPTSE"
     assert resolve_benchmark("SHOP.TO", explicit="qqq") == "QQQ"
     monkeypatch.setenv("TRADING_PLATFORM_BENCHMARK", "IWM")
