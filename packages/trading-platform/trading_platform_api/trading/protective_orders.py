@@ -29,6 +29,7 @@ from ..broker.gateway import (
     ProtectiveOrderUpdate,
     advanced_order_is_open,
 )
+from ..core.env import env_flag
 from ..core.models import (
     OrderProposal,
     OrderSide,
@@ -64,9 +65,8 @@ class ProtectiveOrderConfig:
 
     @classmethod
     def from_env(cls) -> "ProtectiveOrderConfig":
-        raw = os.getenv("TRADING_PLATFORM_AUTO_PROTECT", "true").strip().lower()
         return cls(
-            enabled=raw not in {"0", "false", "no", "off"},
+            enabled=env_flag("TRADING_PLATFORM_AUTO_PROTECT", True),
             reward_risk=float(os.getenv("TRADING_PLATFORM_PROTECT_REWARD_RISK", "1.0")),
         )
 

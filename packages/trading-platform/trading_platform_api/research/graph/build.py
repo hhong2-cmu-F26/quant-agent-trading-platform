@@ -12,13 +12,14 @@ from langchain_core.messages import HumanMessage
 from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import ToolNode
 
-from .agents.aggressive_debator import create_aggressive_debator
-from .agents.bear_researcher import create_bear_researcher
-from .agents.bull_researcher import create_bull_researcher
-from .agents.conservative_debator import create_conservative_debator
+from .agents.researcher import create_bear_researcher, create_bull_researcher
+from .agents.risk_debator import (
+    create_aggressive_debator,
+    create_conservative_debator,
+    create_neutral_debator,
+)
 from .agents.fundamentals_analyst import create_fundamentals_analyst
 from .agents.market_analyst import create_market_analyst
-from .agents.neutral_debator import create_neutral_debator
 from .agents.news_analyst import create_news_analyst
 from .agents.portfolio_manager import create_portfolio_manager
 from .agents.research_manager import create_research_manager

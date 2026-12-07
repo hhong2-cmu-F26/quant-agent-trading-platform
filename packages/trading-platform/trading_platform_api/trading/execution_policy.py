@@ -4,6 +4,7 @@ import os
 from dataclasses import dataclass
 from datetime import UTC
 
+from ..core.env import env_flag
 from ..core.models import ExecutionPolicyDecision, OrderProposal, OrderSide, utc_now
 
 
@@ -30,16 +31,12 @@ class ExecutionPolicyConfig:
         """
         broker = os.getenv("TRADING_PLATFORM_BROKER_GATEWAY", "mock").strip().lower()
         simulated = broker in {"", "mock", "mock_robinhood", "paper"}
-        raw = os.getenv("TRADING_PLATFORM_ALLOW_AUTO_SUBMIT", "").strip().lower()
-        allow = simulated if not raw else raw in {"1", "true", "yes", "on"}
+        allow = env_flag("TRADING_PLATFORM_ALLOW_AUTO_SUBMIT", simulated, invalid=False)
         return cls(
             allow_auto_submit=allow,
-            block_broker_warnings=os.getenv(
-                "TRADING_PLATFORM_BLOCK_BROKER_WARNINGS", "true"
-            )
-            .strip()
-            .lower()
-            not in {"0", "false", "no", "off"},
+            block_broker_warnings=env_flag(
+                "TRADING_PLATFORM_BLOCK_BROKER_WARNINGS", True
+            ),
             max_reviewed_notional=float(
                 os.getenv("TRADING_PLATFORM_MAX_REVIEWED_NOTIONAL", "1000")
             ),
@@ -80,51 +77,70 @@ class ExecutionPolicy:
         if not proposal.protection or not proposal.protection.approved:
             reasons.append("protection review is not approved")
 
-        if not proposal.broker_review:
-            reasons.append("broker review is required")
-        elif not proposal.broker_review.approved:
-            reasons.append("broker review is not approved")
-        else:
-            reviewed_notional = proposal.broker_review.estimated_notional
-            checks["reviewed_notional"] = reviewed_notional
-            if (
-                reviewed_notional is not None
-                and reviewed_notional > self.config.max_reviewed_notional
-            ):
-                reasons.append("reviewed notional exceeds execution policy limit")
-            if self.config.block_broker_warnings and proposal.broker_review.warnings:
-                checks["broker_warnings"] = proposal.broker_review.warnings
-                reasons.append("broker review returned warnings")
-            if self.config.max_review_age_minutes > 0:
-                reviewed_at = proposal.broker_reviewed_at
-                if reviewed_at is None:
-                    reasons.append(
-                        "broker review has no time; review the proposal again"
-                    )
-                else:
-                    if reviewed_at.tzinfo is None:
-                        reviewed_at = reviewed_at.replace(tzinfo=UTC)
-                    age = (utc_now() - reviewed_at).total_seconds() / 60
-                    checks["review_age_minutes"] = round(age, 1)
-                    if age > self.config.max_review_age_minutes:
-                        reasons.append(
-                            "reviews are older than "
-                            f"{self.config.max_review_age_minutes:g} minutes; "
-                            "review the proposal again"
-                        )
+        reasons += self._broker_review_reasons(proposal, checks)
+        reasons += self._approval_reasons(proposal, approved_by, checks)
+        return ExecutionPolicyDecision(
+            approved=not reasons, reasons=reasons, checks=checks
+        )
 
+    def _broker_review_reasons(
+        self, proposal: OrderProposal, checks: dict[str, object]
+    ) -> list[str]:
+        """The broker review must exist, pass, stay within limits and still be fresh."""
+        review = proposal.broker_review
+        if not review:
+            return ["broker review is required"]
+        if not review.approved:
+            return ["broker review is not approved"]
+        reasons = []
+        checks["reviewed_notional"] = review.estimated_notional
+        if (
+            review.estimated_notional is not None
+            and review.estimated_notional > self.config.max_reviewed_notional
+        ):
+            reasons.append("reviewed notional exceeds execution policy limit")
+        if self.config.block_broker_warnings and review.warnings:
+            checks["broker_warnings"] = review.warnings
+            reasons.append("broker review returned warnings")
+        if self.config.max_review_age_minutes > 0:
+            reasons += self._review_age_reasons(proposal, checks)
+        return reasons
+
+    def _review_age_reasons(
+        self, proposal: OrderProposal, checks: dict[str, object]
+    ) -> list[str]:
+        reviewed_at = proposal.broker_reviewed_at
+        if reviewed_at is None:
+            return ["broker review has no time; review the proposal again"]
+        if reviewed_at.tzinfo is None:
+            reviewed_at = reviewed_at.replace(tzinfo=UTC)
+        age = (utc_now() - reviewed_at).total_seconds() / 60
+        checks["review_age_minutes"] = round(age, 1)
+        if age > self.config.max_review_age_minutes:
+            return [
+                "reviews are older than "
+                f"{self.config.max_review_age_minutes:g} minutes; "
+                "review the proposal again"
+            ]
+        return []
+
+    def _approval_reasons(
+        self,
+        proposal: OrderProposal,
+        approved_by: str | None,
+        checks: dict[str, object],
+    ) -> list[str]:
+        """A person's approval, or an automatic one the config and credit tier allow."""
         if proposal.credit_tier:
             checks["credit_tier"] = proposal.credit_tier
         if approved_by:
             checks["approved_by"] = approved_by
-        elif not self.config.allow_auto_submit:
-            reasons.append("manual execution approval required")
-        elif proposal.credit_tier == "watch":
+            return []
+        if not self.config.allow_auto_submit:
+            return ["manual execution approval required"]
+        if proposal.credit_tier == "watch":
             # A key on watch (docs/agent-credit.md, M.4) trades only with a person's yes.
-            reasons.append("credit tier watch: a person must approve this proposal")
-        elif proposal.credit_tier == "probation" and proposal.side == OrderSide.BUY:
-            reasons.append("credit tier probation: shadow only, no buys")
-
-        return ExecutionPolicyDecision(
-            approved=not reasons, reasons=reasons, checks=checks
-        )
+            return ["credit tier watch: a person must approve this proposal"]
+        if proposal.credit_tier == "probation" and proposal.side == OrderSide.BUY:
+            return ["credit tier probation: shadow only, no buys"]
+        return []

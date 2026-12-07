@@ -19,6 +19,7 @@ from ..data.ingestion import BarIngestionService
 from ..data.files import locked
 from ..data.symbols import normalize_symbol
 from ..data.vendors.yahoo_research import YahooResearchVendor
+from ..core.env import env_flag
 from ..core.models import ResearchRun, ResearchRunStatus, utc_now
 from ..core.store import Repository
 from ..data.config import cache_dir
@@ -95,9 +96,9 @@ class ResearchService:
         # Resumable runs (upstream's checkpoint_enabled): a run that fails part way
         # resumes from its last completed node on the next analyze of the same
         # symbol, date and settings. Off unless TRADING_PLATFORM_RESEARCH_CHECKPOINTS is set.
-        if checkpoint_dir is None and os.getenv(
-            "TRADING_PLATFORM_RESEARCH_CHECKPOINTS", ""
-        ).lower() in {"1", "true", "yes", "on"}:
+        if checkpoint_dir is None and env_flag(
+            "TRADING_PLATFORM_RESEARCH_CHECKPOINTS", False
+        ):
             checkpoint_dir = cache_dir()
         self.checkpoint_dir = Path(checkpoint_dir) if checkpoint_dir else None
         self.memory = (

@@ -9,6 +9,7 @@ K.1 rules. The tools only read, so the agent changes nothing.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
@@ -113,6 +114,14 @@ def opening_with_evidence(ledger: EvidenceLedger, evidence_id: str, tool: str) -
     """The labelled text of evidence already in the ledger, for an opening message."""
     item = ledger.get(evidence_id)
     return label(evidence_id, tool, item.text if item else "", fenced=True)
+
+
+def call_tool(name: str, live: Callable[[], str]) -> str:
+    """Run one read tool; an error becomes its result, since it is evidence, not a crash."""
+    try:
+        return live()
+    except Exception as exc:  # noqa: BLE001 - a tool error is evidence, not a crash
+        return f"<{name} failed: {type(exc).__name__}: {exc}>"
 
 
 def scan_note(scanned: int, cap: int, what: str) -> str:

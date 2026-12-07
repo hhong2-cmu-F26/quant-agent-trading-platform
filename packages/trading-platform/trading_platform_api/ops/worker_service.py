@@ -10,6 +10,7 @@ from pathlib import Path
 from ..broker.factory import build_broker_gateway_from_env
 from ..trading.execution_policy import ExecutionPolicy, ExecutionPolicyConfig
 from ..trading.orders import OrderWorkflow
+from ..core.env import env_flag
 from ..core.paths import default_data_dir
 from ..trading.risk import PortfolioRiskEngine
 from .scheduler import Scheduler
@@ -161,8 +162,7 @@ def main(argv: list[str] | None = None) -> int:
             poll_interval_seconds=args.poll_interval,
             max_iterations=args.max_iterations,
             schedule=args.schedule
-            or os.getenv("TRADING_PLATFORM_SCHEDULE_ENABLED", "").lower()
-            in ("1", "true"),
+            or env_flag("TRADING_PLATFORM_SCHEDULE_ENABLED", False),
         )
     )
     stats = service.run()

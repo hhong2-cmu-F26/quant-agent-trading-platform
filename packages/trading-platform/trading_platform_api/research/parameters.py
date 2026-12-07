@@ -63,6 +63,10 @@ def is_research_strategy(strategy_id: str) -> bool:
 
 
 def validate_research_parameters(parameters: dict[str, Any]) -> dict[str, Any]:
+    """The cleaned parameters; the first invalid one raises ValueError.
+
+    Each setting group has its own validator, run in a fixed order.
+    """
     unknown = sorted(set(parameters) - ALLOWED_KEYS)
     if unknown:
         raise ValueError(
@@ -70,30 +74,61 @@ def validate_research_parameters(parameters: dict[str, Any]) -> dict[str, Any]:
             f"(allowed: {', '.join(sorted(ALLOWED_KEYS))})"
         )
     cleaned: dict[str, Any] = {}
+    for validate in (
+        _clean_models,
+        _clean_analysts,
+        _clean_selection,
+        _clean_rounds,
+        _clean_bounded,
+    ):
+        cleaned |= validate(parameters)
+    if (
+        "default_max_loss_pct" in cleaned
+        and "max_stop_distance_pct" in cleaned
+        and cleaned["default_max_loss_pct"] > cleaned["max_stop_distance_pct"]
+    ):
+        raise ValueError("default_max_loss_pct can't be above max_stop_distance_pct")
+    cleaned.update(validate_credit_parameters(parameters))
+    return cleaned
+
+
+def _clean_models(parameters: dict[str, Any]) -> dict[str, Any]:
+    cleaned = {}
     for key in MODEL_KEYS:
         if key in parameters:
             value = str(parameters[key] or "").strip()
             if not value:
                 raise ValueError(f"{key} must be a model name")
             cleaned[key] = value
-    if "analysts" in parameters:
-        analysts = parameters["analysts"]
-        if isinstance(analysts, str):
-            analysts = [a for a in analysts.split(",")]
-        analysts = [str(a).strip() for a in analysts or [] if str(a).strip()]
-        bad = sorted(set(analysts) - set(DEFAULT_ANALYSTS))
-        if not analysts or bad:
-            raise ValueError(
-                f"analysts must be a non-empty subset of {', '.join(DEFAULT_ANALYSTS)}"
-            )
-        cleaned["analysts"] = list(dict.fromkeys(analysts))
-    if SELECTION_KEY in parameters:
-        mode = str(parameters[SELECTION_KEY] or "").strip().lower()
-        if mode not in SELECTION_MODES:
-            raise ValueError(
-                f"{SELECTION_KEY} must be one of {', '.join(SELECTION_MODES)}"
-            )
-        cleaned[SELECTION_KEY] = mode
+    return cleaned
+
+
+def _clean_analysts(parameters: dict[str, Any]) -> dict[str, Any]:
+    if "analysts" not in parameters:
+        return {}
+    analysts = parameters["analysts"]
+    if isinstance(analysts, str):
+        analysts = analysts.split(",")
+    analysts = [str(a).strip() for a in analysts or [] if str(a).strip()]
+    bad = sorted(set(analysts) - set(DEFAULT_ANALYSTS))
+    if not analysts or bad:
+        raise ValueError(
+            f"analysts must be a non-empty subset of {', '.join(DEFAULT_ANALYSTS)}"
+        )
+    return {"analysts": list(dict.fromkeys(analysts))}
+
+
+def _clean_selection(parameters: dict[str, Any]) -> dict[str, Any]:
+    if SELECTION_KEY not in parameters:
+        return {}
+    mode = str(parameters[SELECTION_KEY] or "").strip().lower()
+    if mode not in SELECTION_MODES:
+        raise ValueError(f"{SELECTION_KEY} must be one of {', '.join(SELECTION_MODES)}")
+    return {SELECTION_KEY: mode}
+
+
+def _clean_rounds(parameters: dict[str, Any]) -> dict[str, Any]:
+    cleaned = {}
     for key, (low, high) in ROUND_KEYS.items():
         if key in parameters:
             value = parameters[key]
@@ -103,19 +138,18 @@ def validate_research_parameters(parameters: dict[str, Any]) -> dict[str, Any]:
             if not low <= value <= high:
                 raise ValueError(f"{key} must be between {low} and {high}")
             cleaned[key] = value
+    return cleaned
+
+
+def _clean_bounded(parameters: dict[str, Any]) -> dict[str, Any]:
+    """Bridge and evidence-gate numbers, each within its inclusive bounds."""
+    cleaned = {}
     for key, (low, high) in {**BRIDGE_KEYS, **GATE_KEYS}.items():
         if key in parameters:
             value = float(parameters[key])
             if not low <= value <= high:
                 raise ValueError(f"{key} must be between {low:g} and {high:g}")
             cleaned[key] = value
-    if (
-        "default_max_loss_pct" in cleaned
-        and "max_stop_distance_pct" in cleaned
-        and cleaned["default_max_loss_pct"] > cleaned["max_stop_distance_pct"]
-    ):
-        raise ValueError("default_max_loss_pct can't be above max_stop_distance_pct")
-    cleaned.update(validate_credit_parameters(parameters))
     return cleaned
 
 

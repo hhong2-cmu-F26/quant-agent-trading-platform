@@ -1,9 +1,12 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from abc import ABC, abstractmethod
+from collections import defaultdict
 from datetime import UTC, datetime, timezone
 from threading import Lock
-from typing import Protocol
+from typing import Protocol, TypeVar
+
+from pydantic import BaseModel
 
 from .market_data import PriceBar
 from .models import (
@@ -30,6 +33,8 @@ from .models import (
     CreditEntry,
     CreditTierState,
 )
+
+ModelT = TypeVar("ModelT", bound=BaseModel)
 
 
 def _aware(value: datetime) -> datetime:
@@ -255,160 +260,433 @@ def filter_documents(
     return sorted(kept, key=lambda d: aware(d.published_at), reverse=True)[:limit]
 
 
-@dataclass
-class InMemoryStore:
-    agents: dict[str, Agent] = field(default_factory=dict)
-    tasks: dict[str, AgentTask] = field(default_factory=dict)
-    messages: dict[str, AgentMessage] = field(default_factory=dict)
-    proposals: dict[str, OrderProposal] = field(default_factory=dict)
-    broker_orders: dict[str, BrokerOrderSnapshot] = field(default_factory=dict)
-    positions: dict[str, PortfolioPosition] = field(default_factory=dict)
-    account_state: AccountState | None = None
-    price_bars: dict[tuple[str, str], PriceBar] = field(default_factory=dict)
-    backtests: dict[str, BacktestRecord] = field(default_factory=dict)
-    observations: dict[str, ObservationRecord] = field(default_factory=dict)
-    daily_reports: dict[str, DailyReviewReport] = field(default_factory=dict)
-    parameter_snapshots: dict[str, StrategyParameterSnapshot] = field(
-        default_factory=dict
-    )
-    parameter_changes: dict[str, StrategyParameterChange] = field(default_factory=dict)
-    research_runs: dict[str, ResearchRun] = field(default_factory=dict)
-    decision_outcomes: dict[str, DecisionOutcome] = field(default_factory=dict)
-    research_documents: dict[str, ResearchDocument] = field(default_factory=dict)
-    golden_cases: dict[str, GoldenCase] = field(default_factory=dict)
-    eval_runs: dict[str, EvalRun] = field(default_factory=dict)
-    incidents: dict[str, Incident] = field(default_factory=dict)
-    triage_cases: dict[str, TriageCase] = field(default_factory=dict)
-    desk_questions: dict[str, DeskQuestion] = field(default_factory=dict)
-    credit_entries: dict[str, CreditEntry] = field(default_factory=dict)
-    credit_tiers: dict[str, CreditTierState] = field(default_factory=dict)
-    audit_events: list[dict] = field(default_factory=list)
-    _research_plan_lock: Lock = field(
-        default_factory=Lock, init=False, repr=False, compare=False
-    )
-    _price_bar_lock: Lock = field(
-        default_factory=Lock, init=False, repr=False, compare=False
-    )
+class RecordStore(ABC):
+    """Every ``Repository`` method, written once over a few storage primitives.
+
+    A backend stores each record as (kind, id) -> model and supplies the
+    primitives: ``_put``, ``_get``, ``_list`` and ``_add_new``. It also supplies the
+    operations that need its own locking or transactions: price bars, the
+    research plan, and the audit log. Everything else, every filter, key and
+    sort order, lives here, so the in-memory and SQLite stores can't drift.
+    """
+
+    # -- storage primitives -------------------------------------------------------
+
+    @abstractmethod
+    def _put(self, kind: str, object_id: str, model: BaseModel) -> None: ...
+
+    @abstractmethod
+    def _get(
+        self, kind: str, object_id: str, model_type: type[ModelT]
+    ) -> ModelT | None: ...
+
+    @abstractmethod
+    def _list(self, kind: str, model_type: type[ModelT]) -> list[ModelT]: ...
+
+    @abstractmethod
+    def _add_new(self, kind: str, items: list[tuple[str, BaseModel]]) -> int:
+        """Store the items whose id is not taken yet; returns how many were added."""
+
+    # -- operations each backend implements ---------------------------------------
+
+    @abstractmethod
+    def save_price_bars(self, bars: list[PriceBar]) -> list[PriceBar]: ...
+
+    @abstractmethod
+    def list_price_bars(
+        self, symbol: str, limit: int | None = 200, as_of: datetime | None = None
+    ) -> list[PriceBar]: ...
+
+    @abstractmethod
+    def record_research_plan(
+        self, run_id: str, proposal: OrderProposal | None, outcome: str
+    ) -> tuple[str | None, bool]:
+        """Store a plan and its optional proposal together, preserving any existing proposal."""
+
+    @abstractmethod
+    def audit(self, event_type: str, **payload) -> None: ...
+
+    @abstractmethod
+    def list_audit_events(self) -> list[dict]: ...
+
+    # -- agents, tasks and messages -----------------------------------------------
 
     def add_agent(self, agent: Agent) -> Agent:
-        self.agents[agent.id] = agent
+        self._put("agent", agent.id, agent)
         return agent
 
     def get_agent(self, agent_id: str) -> Agent | None:
-        return self.agents.get(agent_id)
+        return self._get("agent", agent_id, Agent)
 
     def list_agents(self) -> list[Agent]:
-        return list(self.agents.values())
+        return self._list("agent", Agent)
 
     def add_task(self, task: AgentTask) -> AgentTask:
-        self.tasks[task.id] = task
+        return self.save_task(task)
+
+    def save_task(self, task: AgentTask) -> AgentTask:
+        self._put("task", task.id, task)
         return task
 
     def get_task(self, task_id: str) -> AgentTask | None:
-        return self.tasks.get(task_id)
+        return self._get("task", task_id, AgentTask)
 
     def list_tasks(self, status: str | None = None, limit: int = 20) -> list[AgentTask]:
-        tasks = list(self.tasks.values())
-        if status is not None:
-            tasks = [task for task in tasks if task.status == status]
-        return sorted(tasks, key=lambda task: task.created_at)[:limit]
+        return _oldest_first(_with_status(self._list("task", AgentTask), status), limit)
 
     def list_tasks_for_agent(
         self, agent_id: str, status: str | None = None, limit: int = 20
     ) -> list[AgentTask]:
-        tasks = [task for task in self.tasks.values() if task.agent_id == agent_id]
-        if status is not None:
-            tasks = [task for task in tasks if task.status == status]
-        return sorted(tasks, key=lambda task: task.created_at)[:limit]
-
-    def save_task(self, task: AgentTask) -> AgentTask:
-        self.tasks[task.id] = task
-        return task
+        tasks = [t for t in self._list("task", AgentTask) if t.agent_id == agent_id]
+        return _oldest_first(_with_status(tasks, status), limit)
 
     def add_message(self, message: AgentMessage) -> AgentMessage:
-        self.messages[message.id] = message
+        return self.save_message(message)
+
+    def save_message(self, message: AgentMessage) -> AgentMessage:
+        self._put("message", message.id, message)
         return message
 
     def get_message(self, message_id: str) -> AgentMessage | None:
-        return self.messages.get(message_id)
+        return self._get("message", message_id, AgentMessage)
 
     def list_messages(
         self, unread_only: bool = False, limit: int = 20
     ) -> list[AgentMessage]:
-        messages = list(self.messages.values())
-        if unread_only:
-            messages = [message for message in messages if not message.read]
-        return sorted(messages, key=lambda message: message.created_at)[:limit]
+        return _oldest_first(
+            _unread(self._list("message", AgentMessage), unread_only), limit
+        )
 
     def list_messages_for_agent(
         self, agent_id: str, unread_only: bool = False, limit: int = 20
     ) -> list[AgentMessage]:
         messages = [
-            message
-            for message in self.messages.values()
-            if message.agent_id == agent_id
+            m for m in self._list("message", AgentMessage) if m.agent_id == agent_id
         ]
-        if unread_only:
-            messages = [message for message in messages if not message.read]
-        return sorted(messages, key=lambda message: message.created_at)[:limit]
+        return _oldest_first(_unread(messages, unread_only), limit)
 
-    def save_message(self, message: AgentMessage) -> AgentMessage:
-        self.messages[message.id] = message
-        return message
+    # -- proposals, broker orders, positions and the account ----------------------
 
     def add_proposal(self, proposal: OrderProposal) -> OrderProposal:
-        self.proposals[proposal.id] = proposal
+        return self.save_proposal(proposal)
+
+    def save_proposal(self, proposal: OrderProposal) -> OrderProposal:
+        self._put("proposal", proposal.id, proposal)
         return proposal
 
     def get_proposal(self, proposal_id: str) -> OrderProposal | None:
-        return self.proposals.get(proposal_id)
+        return self._get("proposal", proposal_id, OrderProposal)
 
     def list_proposals(
         self, status: str | None = None, limit: int | None = 50
     ) -> list[OrderProposal]:
-        proposals = list(self.proposals.values())
-        if status is not None:
-            proposals = [
-                proposal for proposal in proposals if proposal.status == status
-            ]
-        return sorted(
-            proposals, key=lambda proposal: proposal.created_at, reverse=True
-        )[:limit]
-
-    def save_proposal(self, proposal: OrderProposal) -> OrderProposal:
-        self.proposals[proposal.id] = proposal
-        return proposal
+        return _newest_first(
+            _with_status(self._list("proposal", OrderProposal), status), limit
+        )
 
     def save_broker_order(self, snapshot: BrokerOrderSnapshot) -> BrokerOrderSnapshot:
-        self.broker_orders[snapshot.broker_order_id] = snapshot
+        self._put("broker_order", snapshot.broker_order_id, snapshot)
         return snapshot
 
     def get_broker_order(self, broker_order_id: str) -> BrokerOrderSnapshot | None:
-        return self.broker_orders.get(broker_order_id)
+        return self._get("broker_order", broker_order_id, BrokerOrderSnapshot)
 
     def list_broker_orders(self, limit: int = 50) -> list[BrokerOrderSnapshot]:
-        return sorted(
-            self.broker_orders.values(),
-            key=lambda snapshot: snapshot.observed_at,
-            reverse=True,
-        )[:limit]
+        return _newest_first(
+            self._list("broker_order", BrokerOrderSnapshot), limit, "observed_at"
+        )
 
     def save_position(self, position: PortfolioPosition) -> PortfolioPosition:
-        self.positions[position.symbol.upper()] = position
+        self._put("position", position.symbol.upper(), position)
         return position
 
     def get_position(self, symbol: str) -> PortfolioPosition | None:
-        return self.positions.get(symbol.upper())
+        return self._get("position", symbol.upper(), PortfolioPosition)
 
     def list_positions(self) -> list[PortfolioPosition]:
-        return list(self.positions.values())
+        return self._list("position", PortfolioPosition)
 
     def save_account_state(self, account: AccountState) -> AccountState:
-        self.account_state = account
+        self._put("account_state", "default", account)
         return account
 
     def get_account_state(self) -> AccountState | None:
-        return self.account_state
+        return self._get("account_state", "default", AccountState)
+
+    # -- backtests, observations, reports and parameters --------------------------
+
+    def save_backtest(self, record: BacktestRecord) -> BacktestRecord:
+        self._put("backtest", record.id, record)
+        return record
+
+    def get_backtest(self, backtest_id: str) -> BacktestRecord | None:
+        return self._get("backtest", backtest_id, BacktestRecord)
+
+    def list_backtests(
+        self, symbol: str | None = None, limit: int = 50
+    ) -> list[BacktestRecord]:
+        return _newest_first(
+            _for_symbol(self._list("backtest", BacktestRecord), symbol), limit
+        )
+
+    def save_observation(self, record: ObservationRecord) -> ObservationRecord:
+        saved = record.model_copy(update={"symbol": record.symbol.strip().upper()})
+        self._put("observation", saved.id, saved)
+        return saved
+
+    def get_observation(self, observation_id: str) -> ObservationRecord | None:
+        return self._get("observation", observation_id, ObservationRecord)
+
+    def list_observations(
+        self, status: str | None = None, symbol: str | None = None, limit: int = 50
+    ) -> list[ObservationRecord]:
+        records = _with_status(self._list("observation", ObservationRecord), status)
+        return _newest_first(_for_symbol(records, symbol), limit)
+
+    def save_daily_report(self, report: DailyReviewReport) -> DailyReviewReport:
+        self._put("daily_report", report.id, report)
+        return report
+
+    def get_daily_report(self, report_id: str) -> DailyReviewReport | None:
+        return self._get("daily_report", report_id, DailyReviewReport)
+
+    def list_daily_reports(self, limit: int = 50) -> list[DailyReviewReport]:
+        return _newest_first(
+            self._list("daily_report", DailyReviewReport), limit, "generated_at"
+        )
+
+    def save_parameter_snapshot(
+        self, snapshot: StrategyParameterSnapshot
+    ) -> StrategyParameterSnapshot:
+        self._put("parameter_snapshot", snapshot.id, snapshot)
+        return snapshot
+
+    def get_parameter_snapshot(
+        self, snapshot_id: str
+    ) -> StrategyParameterSnapshot | None:
+        return self._get("parameter_snapshot", snapshot_id, StrategyParameterSnapshot)
+
+    def list_parameter_snapshots(
+        self, strategy_id: str | None = None, active_only: bool = False, limit: int = 50
+    ) -> list[StrategyParameterSnapshot]:
+        snapshots = _for_strategy(
+            self._list("parameter_snapshot", StrategyParameterSnapshot), strategy_id
+        )
+        if active_only:
+            snapshots = [snapshot for snapshot in snapshots if snapshot.active]
+        return _newest_first(snapshots, limit)
+
+    def save_parameter_change(
+        self, change: StrategyParameterChange
+    ) -> StrategyParameterChange:
+        self._put("parameter_change", change.id, change)
+        return change
+
+    def get_parameter_change(self, change_id: str) -> StrategyParameterChange | None:
+        return self._get("parameter_change", change_id, StrategyParameterChange)
+
+    def list_parameter_changes(
+        self, strategy_id: str | None = None, status: str | None = None, limit: int = 50
+    ) -> list[StrategyParameterChange]:
+        changes = _for_strategy(
+            self._list("parameter_change", StrategyParameterChange), strategy_id
+        )
+        return _newest_first(_with_status(changes, status), limit)
+
+    # -- research -----------------------------------------------------------------
+
+    def save_research_run(self, run: ResearchRun) -> ResearchRun:
+        self._put("research_run", run.id, run)
+        return run
+
+    def get_research_run(self, run_id: str) -> ResearchRun | None:
+        return self._get("research_run", run_id, ResearchRun)
+
+    def list_research_runs(
+        self, symbol: str | None = None, limit: int = 50
+    ) -> list[ResearchRun]:
+        return _newest_first(
+            _for_symbol(self._list("research_run", ResearchRun), symbol), limit
+        )
+
+    def save_decision_outcome(self, outcome: DecisionOutcome) -> DecisionOutcome:
+        self._put("decision_outcome", outcome.research_run_id, outcome)
+        return outcome
+
+    def get_decision_outcome(self, research_run_id: str) -> DecisionOutcome | None:
+        return self._get("decision_outcome", research_run_id, DecisionOutcome)
+
+    def list_decision_outcomes(
+        self, symbol: str | None = None, limit: int = 500
+    ) -> list[DecisionOutcome]:
+        outcomes = _for_symbol(self._list("decision_outcome", DecisionOutcome), symbol)
+        return sorted(
+            outcomes, key=lambda o: (o.resolution_date, o.trade_date), reverse=True
+        )[:limit]
+
+    def save_research_documents(self, documents: list[ResearchDocument]) -> int:
+        return self._add_new("research_document", [(d.id, d) for d in documents])
+
+    def list_research_documents(
+        self,
+        symbol: str,
+        kind: str,
+        as_of: datetime | None = None,
+        since: datetime | None = None,
+        limit: int = 50,
+    ) -> list[ResearchDocument]:
+        documents = self._list("research_document", ResearchDocument)
+        return filter_documents(documents, symbol, kind, as_of, since, limit)
+
+    def list_research_document_symbols(self, kind: str) -> list[str]:
+        documents = self._list("research_document", ResearchDocument)
+        return sorted({d.symbol for d in documents if d.kind == kind})
+
+    # -- evals, incidents and the desk --------------------------------------------
+
+    def save_golden_case(self, case: GoldenCase) -> GoldenCase:
+        self._put("golden_case", case.id, case)
+        return case
+
+    def get_golden_case(self, case_id: str) -> GoldenCase | None:
+        return self._get("golden_case", case_id, GoldenCase)
+
+    def list_golden_cases(
+        self, status: str | None = None, limit: int = 500
+    ) -> list[GoldenCase]:
+        return select_golden_cases(self._list("golden_case", GoldenCase), status, limit)
+
+    def save_eval_run(self, run: EvalRun) -> EvalRun:
+        self._put("eval_run", run.id, run)
+        return run
+
+    def get_eval_run(self, eval_id: str) -> EvalRun | None:
+        return self._get("eval_run", eval_id, EvalRun)
+
+    def list_eval_runs(self, limit: int = 50) -> list[EvalRun]:
+        return _newest_first(self._list("eval_run", EvalRun), limit)
+
+    def save_incident(self, incident: Incident) -> Incident:
+        self._put("incident", incident.id, incident)
+        return incident
+
+    def get_incident(self, incident_id: str) -> Incident | None:
+        return self._get("incident", incident_id, Incident)
+
+    def list_incidents(
+        self, status: str | None = None, limit: int = 100
+    ) -> list[Incident]:
+        return select_incidents(self._list("incident", Incident), status, limit)
+
+    def save_triage_case(self, case: TriageCase) -> TriageCase:
+        self._put("triage_case", case.id, case)
+        return case
+
+    def get_triage_case(self, case_id: str) -> TriageCase | None:
+        return self._get("triage_case", case_id, TriageCase)
+
+    def list_triage_cases(
+        self, status: str | None = None, limit: int = 500
+    ) -> list[TriageCase]:
+        return select_golden_cases(self._list("triage_case", TriageCase), status, limit)
+
+    def save_desk_question(self, question: DeskQuestion) -> DeskQuestion:
+        self._put("desk_question", question.id, question)
+        return question
+
+    def get_desk_question(self, question_id: str) -> DeskQuestion | None:
+        return self._get("desk_question", question_id, DeskQuestion)
+
+    def list_desk_questions(self, limit: int = 50) -> list[DeskQuestion]:
+        return _newest_first(self._list("desk_question", DeskQuestion), limit)
+
+    # -- agent credit -------------------------------------------------------------
+
+    def add_credit_entry(self, entry: CreditEntry) -> bool:
+        """Add an entry unless one with its id exists; True when it was added."""
+        return self._add_new("credit_entry", [(entry.id, entry)]) == 1
+
+    def list_credit_entries(self) -> list[CreditEntry]:
+        return sorted(
+            self._list("credit_entry", CreditEntry),
+            key=lambda e: (e.resolution_date, e.id),
+        )
+
+    def save_credit_tier(self, state: CreditTierState) -> CreditTierState:
+        self._put("credit_tier", state.key, state)
+        return state
+
+    def get_credit_tier(self, key: str) -> CreditTierState | None:
+        return self._get("credit_tier", key, CreditTierState)
+
+    def list_credit_tiers(self) -> list[CreditTierState]:
+        return sorted(self._list("credit_tier", CreditTierState), key=lambda s: s.key)
+
+
+def _with_status(records: list[ModelT], status: str | None) -> list[ModelT]:
+    if status is None:
+        return records
+    return [record for record in records if record.status == status]
+
+
+def _unread(messages: list[AgentMessage], unread_only: bool) -> list[AgentMessage]:
+    return [m for m in messages if not m.read] if unread_only else messages
+
+
+def _for_symbol(records: list[ModelT], symbol: str | None) -> list[ModelT]:
+    if symbol is None:
+        return records
+    wanted = symbol.strip().upper()
+    return [record for record in records if record.symbol.upper() == wanted]
+
+
+def _for_strategy(records: list[ModelT], strategy_id: str | None) -> list[ModelT]:
+    if strategy_id is None:
+        return records
+    return [record for record in records if record.strategy_id == strategy_id]
+
+
+def _oldest_first(records: list[ModelT], limit: int | None) -> list[ModelT]:
+    return sorted(records, key=lambda record: record.created_at)[:limit]
+
+
+def _newest_first(
+    records: list[ModelT], limit: int | None, field_name: str = "created_at"
+) -> list[ModelT]:
+    return sorted(
+        records, key=lambda record: getattr(record, field_name), reverse=True
+    )[:limit]
+
+
+class InMemoryStore(RecordStore):
+    """The repository in process memory, for tests and the API's default store."""
+
+    def __init__(self) -> None:
+        self._records: dict[str, dict[str, BaseModel]] = defaultdict(dict)
+        self.price_bars: dict[tuple[str, str], PriceBar] = {}
+        self.audit_events: list[dict] = []
+        self._research_plan_lock = Lock()
+        self._price_bar_lock = Lock()
+
+    def _put(self, kind: str, object_id: str, model: BaseModel) -> None:
+        self._records[kind][object_id] = model
+
+    def _get(
+        self, kind: str, object_id: str, model_type: type[ModelT]
+    ) -> ModelT | None:
+        return self._records[kind].get(object_id)  # type: ignore[return-value]
+
+    def _list(self, kind: str, model_type: type[ModelT]) -> list[ModelT]:
+        return list(self._records[kind].values())  # type: ignore[arg-type]
+
+    def _add_new(self, kind: str, items: list[tuple[str, BaseModel]]) -> int:
+        table = self._records[kind]
+        added = 0
+        for object_id, model in items:
+            if object_id not in table:
+                table[object_id] = model
+                added += 1
+        return added
 
     def save_price_bars(self, bars: list[PriceBar]) -> list[PriceBar]:
         normalized = [
@@ -438,269 +716,24 @@ class InMemoryStore:
             ]
         return bars_as_of(bars, as_of)[-limit if limit is not None else None :]
 
-    def save_backtest(self, record: BacktestRecord) -> BacktestRecord:
-        self.backtests[record.id] = record
-        return record
-
-    def get_backtest(self, backtest_id: str) -> BacktestRecord | None:
-        return self.backtests.get(backtest_id)
-
-    def list_backtests(
-        self, symbol: str | None = None, limit: int = 50
-    ) -> list[BacktestRecord]:
-        records = list(self.backtests.values())
-        if symbol is not None:
-            normalized_symbol = symbol.strip().upper()
-            records = [
-                record
-                for record in records
-                if record.symbol.upper() == normalized_symbol
-            ]
-        return sorted(records, key=lambda record: record.created_at, reverse=True)[
-            :limit
-        ]
-
-    def save_observation(self, record: ObservationRecord) -> ObservationRecord:
-        saved = record.model_copy(update={"symbol": record.symbol.strip().upper()})
-        self.observations[saved.id] = saved
-        return saved
-
-    def get_observation(self, observation_id: str) -> ObservationRecord | None:
-        return self.observations.get(observation_id)
-
-    def list_observations(
-        self, status: str | None = None, symbol: str | None = None, limit: int = 50
-    ) -> list[ObservationRecord]:
-        records = list(self.observations.values())
-        if status is not None:
-            records = [record for record in records if record.status == status]
-        if symbol is not None:
-            normalized_symbol = symbol.strip().upper()
-            records = [
-                record
-                for record in records
-                if record.symbol.upper() == normalized_symbol
-            ]
-        return sorted(records, key=lambda record: record.created_at, reverse=True)[
-            :limit
-        ]
-
-    def save_daily_report(self, report: DailyReviewReport) -> DailyReviewReport:
-        self.daily_reports[report.id] = report
-        return report
-
-    def get_daily_report(self, report_id: str) -> DailyReviewReport | None:
-        return self.daily_reports.get(report_id)
-
-    def list_daily_reports(self, limit: int = 50) -> list[DailyReviewReport]:
-        return sorted(
-            self.daily_reports.values(),
-            key=lambda report: report.generated_at,
-            reverse=True,
-        )[:limit]
-
-    def save_parameter_snapshot(
-        self, snapshot: StrategyParameterSnapshot
-    ) -> StrategyParameterSnapshot:
-        self.parameter_snapshots[snapshot.id] = snapshot
-        return snapshot
-
-    def get_parameter_snapshot(
-        self, snapshot_id: str
-    ) -> StrategyParameterSnapshot | None:
-        return self.parameter_snapshots.get(snapshot_id)
-
-    def list_parameter_snapshots(
-        self, strategy_id: str | None = None, active_only: bool = False, limit: int = 50
-    ) -> list[StrategyParameterSnapshot]:
-        snapshots = list(self.parameter_snapshots.values())
-        if strategy_id is not None:
-            snapshots = [
-                snapshot
-                for snapshot in snapshots
-                if snapshot.strategy_id == strategy_id
-            ]
-        if active_only:
-            snapshots = [snapshot for snapshot in snapshots if snapshot.active]
-        return sorted(
-            snapshots, key=lambda snapshot: snapshot.created_at, reverse=True
-        )[:limit]
-
-    def save_parameter_change(
-        self, change: StrategyParameterChange
-    ) -> StrategyParameterChange:
-        self.parameter_changes[change.id] = change
-        return change
-
-    def get_parameter_change(self, change_id: str) -> StrategyParameterChange | None:
-        return self.parameter_changes.get(change_id)
-
-    def list_parameter_changes(
-        self, strategy_id: str | None = None, status: str | None = None, limit: int = 50
-    ) -> list[StrategyParameterChange]:
-        changes = list(self.parameter_changes.values())
-        if strategy_id is not None:
-            changes = [
-                change for change in changes if change.strategy_id == strategy_id
-            ]
-        if status is not None:
-            changes = [change for change in changes if change.status == status]
-        return sorted(changes, key=lambda change: change.created_at, reverse=True)[
-            :limit
-        ]
-
-    def save_research_run(self, run: ResearchRun) -> ResearchRun:
-        self.research_runs[run.id] = run
-        return run
-
-    def get_research_run(self, run_id: str) -> ResearchRun | None:
-        return self.research_runs.get(run_id)
-
     def record_research_plan(
         self, run_id: str, proposal: OrderProposal | None, outcome: str
     ) -> tuple[str | None, bool]:
-        """Store a plan and its optional proposal together, preserving any existing proposal."""
         with self._research_plan_lock:
-            run = self.research_runs.get(run_id)
+            run = self.get_research_run(run_id)
             if run is None:
                 raise ValueError("research run not found")
             if run.proposal_id:
                 return run.proposal_id, False
             proposal_id = proposal.id if proposal else None
             if proposal:
-                self.proposals[proposal.id] = proposal
-            self.research_runs[run_id] = run.model_copy(
-                update={"proposal_id": proposal_id, "bridge_outcome": outcome}
+                self.save_proposal(proposal)
+            self.save_research_run(
+                run.model_copy(
+                    update={"proposal_id": proposal_id, "bridge_outcome": outcome}
+                )
             )
             return proposal_id, True
-
-    def list_research_runs(
-        self, symbol: str | None = None, limit: int = 50
-    ) -> list[ResearchRun]:
-        runs = list(self.research_runs.values())
-        if symbol is not None:
-            runs = [run for run in runs if run.symbol == symbol.strip().upper()]
-        return sorted(runs, key=lambda run: run.created_at, reverse=True)[:limit]
-
-    def save_decision_outcome(self, outcome: DecisionOutcome) -> DecisionOutcome:
-        self.decision_outcomes[outcome.research_run_id] = outcome
-        return outcome
-
-    def get_decision_outcome(self, research_run_id: str) -> DecisionOutcome | None:
-        return self.decision_outcomes.get(research_run_id)
-
-    def list_decision_outcomes(
-        self, symbol: str | None = None, limit: int = 500
-    ) -> list[DecisionOutcome]:
-        outcomes = list(self.decision_outcomes.values())
-        if symbol is not None:
-            outcomes = [o for o in outcomes if o.symbol == symbol.strip().upper()]
-        return sorted(
-            outcomes, key=lambda o: (o.resolution_date, o.trade_date), reverse=True
-        )[:limit]
-
-    def save_research_documents(self, documents: list[ResearchDocument]) -> int:
-        new = [d for d in documents if d.id not in self.research_documents]
-        for document in new:
-            self.research_documents[document.id] = document
-        return len(new)
-
-    def list_research_documents(
-        self,
-        symbol: str,
-        kind: str,
-        as_of: datetime | None = None,
-        since: datetime | None = None,
-        limit: int = 50,
-    ) -> list[ResearchDocument]:
-        return filter_documents(
-            self.research_documents.values(), symbol, kind, as_of, since, limit
-        )
-
-    def list_research_document_symbols(self, kind: str) -> list[str]:
-        return sorted(
-            {d.symbol for d in self.research_documents.values() if d.kind == kind}
-        )
-
-    def save_golden_case(self, case: GoldenCase) -> GoldenCase:
-        self.golden_cases[case.id] = case
-        return case
-
-    def get_golden_case(self, case_id: str) -> GoldenCase | None:
-        return self.golden_cases.get(case_id)
-
-    def list_golden_cases(
-        self, status: str | None = None, limit: int = 500
-    ) -> list[GoldenCase]:
-        return select_golden_cases(self.golden_cases.values(), status, limit)
-
-    def save_eval_run(self, run: EvalRun) -> EvalRun:
-        self.eval_runs[run.id] = run
-        return run
-
-    def get_eval_run(self, eval_id: str) -> EvalRun | None:
-        return self.eval_runs.get(eval_id)
-
-    def list_eval_runs(self, limit: int = 50) -> list[EvalRun]:
-        runs = list(self.eval_runs.values())
-        return sorted(runs, key=lambda run: run.created_at, reverse=True)[:limit]
-
-    def save_incident(self, incident: Incident) -> Incident:
-        self.incidents[incident.id] = incident
-        return incident
-
-    def get_incident(self, incident_id: str) -> Incident | None:
-        return self.incidents.get(incident_id)
-
-    def list_incidents(
-        self, status: str | None = None, limit: int = 100
-    ) -> list[Incident]:
-        return select_incidents(self.incidents.values(), status, limit)
-
-    def save_triage_case(self, case: TriageCase) -> TriageCase:
-        self.triage_cases[case.id] = case
-        return case
-
-    def get_triage_case(self, case_id: str) -> TriageCase | None:
-        return self.triage_cases.get(case_id)
-
-    def list_triage_cases(
-        self, status: str | None = None, limit: int = 500
-    ) -> list[TriageCase]:
-        return select_golden_cases(self.triage_cases.values(), status, limit)
-
-    def save_desk_question(self, question: DeskQuestion) -> DeskQuestion:
-        self.desk_questions[question.id] = question
-        return question
-
-    def get_desk_question(self, question_id: str) -> DeskQuestion | None:
-        return self.desk_questions.get(question_id)
-
-    def list_desk_questions(self, limit: int = 50) -> list[DeskQuestion]:
-        questions = list(self.desk_questions.values())
-        return sorted(questions, key=lambda q: q.created_at, reverse=True)[:limit]
-
-    def add_credit_entry(self, entry: CreditEntry) -> bool:
-        """Add an entry unless one with its id exists; True when it was added."""
-        if entry.id in self.credit_entries:
-            return False
-        self.credit_entries[entry.id] = entry
-        return True
-
-    def list_credit_entries(self) -> list[CreditEntry]:
-        return sorted(
-            self.credit_entries.values(), key=lambda e: (e.resolution_date, e.id)
-        )
-
-    def save_credit_tier(self, state: CreditTierState) -> CreditTierState:
-        self.credit_tiers[state.key] = state
-        return state
-
-    def get_credit_tier(self, key: str) -> CreditTierState | None:
-        return self.credit_tiers.get(key)
-
-    def list_credit_tiers(self) -> list[CreditTierState]:
-        return sorted(self.credit_tiers.values(), key=lambda s: s.key)
 
     def audit(self, event_type: str, **payload) -> None:
         self.audit_events.append(
