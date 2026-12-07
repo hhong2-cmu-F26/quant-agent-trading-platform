@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 from ..core.models import BrokerOrderSnapshot, OrderProposalCreate
 from . import wiring
-from .http import bad_request
+from .errors import bad_request
 
 router = APIRouter()
 

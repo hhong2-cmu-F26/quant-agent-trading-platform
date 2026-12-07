@@ -7,12 +7,16 @@ from pydantic import BaseModel, Field
 
 from ..core.market_data import PriceBar
 from ..core.models import StrategyParameterChange, StrategyParameterSnapshot
-from ..strategies.backtest import momentum_backtest_config, record_momentum_backtest
+from ..strategies.backtest import (
+    BacktestInputError,
+    momentum_backtest_config,
+    record_momentum_backtest,
+)
 from ..strategies.momentum import MomentumStrategy, MomentumStrategyConfig
 from ..strategies.paper import PaperTrade
 from ..strategies.scoring import StrategyScorer, StrategyScoringConfig
 from . import wiring
-from .http import bad_request
+from .errors import bad_request
 from .market_data import StoredFeatureRequest
 
 router = APIRouter()
@@ -221,20 +225,20 @@ async def replay_paper_trades(request: PaperReplayRequest):
 
 @router.post("/backtests/momentum")
 async def run_momentum_backtest(request: MomentumBacktestRequest):
-    config = momentum_backtest_config(request.model_dump())
+    config = momentum_backtest_config(request.model_dump(exclude={"bars"}))
     try:
         return record_momentum_backtest(wiring.repository, request.bars, config)
-    except ValueError as exc:
+    except BacktestInputError as exc:
         raise bad_request(exc) from exc
 
 
 @router.post("/backtests/momentum/from-store")
 async def run_stored_momentum_backtest(request: StoredMomentumBacktestRequest):
     bars = wiring.repository.list_price_bars(request.symbol, limit=request.limit)
-    config = momentum_backtest_config(request.model_dump())
+    config = momentum_backtest_config(request.model_dump(exclude={"bars"}))
     try:
         return record_momentum_backtest(wiring.repository, bars, config)
-    except ValueError as exc:
+    except BacktestInputError as exc:
         raise bad_request(exc) from exc
 
 

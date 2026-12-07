@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException
 
 from ..core.models import Agent, AgentMessage, AgentTask
 from . import wiring
-from .http import bad_request
+from .errors import bad_request
 
 router = APIRouter()
 

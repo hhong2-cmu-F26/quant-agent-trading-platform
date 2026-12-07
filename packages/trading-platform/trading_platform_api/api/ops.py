@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from ..assistants.triage.incidents import IncidentService
 from ..core.models import DailyReviewReport, ObservationRecord, ObservationStatus
 from . import wiring
-from .http import bad_request, day_param
+from .errors import bad_request, day_param
 
 router = APIRouter()
 

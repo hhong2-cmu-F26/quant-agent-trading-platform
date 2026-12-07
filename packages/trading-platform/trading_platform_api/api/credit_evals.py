@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from ..core.models import CaseReview
 from . import wiring
-from .http import bad_request
+from .errors import bad_request
 
 router = APIRouter()
 
@@ -43,11 +43,11 @@ class TriageEvalRequest(BaseModel):
 @router.get("/agents/credit")
 async def agent_credit(scope: str = "decisions", as_of: str | None = None) -> dict:
     """Every credit key's record: live and paper decisions, or ``scope=backtest``."""
-    from ..research.credit.ledger import credit_overview
+    from ..research.credit.ledger import CreditQueryError, credit_overview
 
     try:
         return credit_overview(wiring.repository, scope, as_of)
-    except ValueError as exc:
+    except CreditQueryError as exc:
         raise bad_request(exc) from exc
 
 

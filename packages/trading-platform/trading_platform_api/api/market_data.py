@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from ..core.market_data import PriceBar
 from . import wiring
-from .http import bad_request
+from .errors import bad_request
 
 router = APIRouter()
 

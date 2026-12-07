@@ -249,6 +249,10 @@ def backtest_record_from_result(
     )
 
 
+class BacktestInputError(ValueError):
+    """The bars or config cannot be backtested."""
+
+
 def momentum_backtest_config(values: dict[str, Any]) -> MomentumBacktestConfig:
     """The config named by ``values``, ignoring keys that are not config fields."""
     names = {f.name for f in fields(MomentumBacktestConfig)}
@@ -260,8 +264,11 @@ def record_momentum_backtest(
 ) -> dict[str, Any]:
     """Run the momentum backtest over ``bars``, then save and audit its record.
 
-    Raises ``ValueError`` when the bars cannot be backtested."""
-    result = MomentumBacktestEngine(config).run(bars)
+    Raises ``BacktestInputError`` when the bars cannot be backtested."""
+    try:
+        result = MomentumBacktestEngine(config).run(bars)
+    except ValueError as exc:
+        raise BacktestInputError(str(exc)) from exc
     record = store.save_backtest(backtest_record_from_result(result, config))
     store.audit(
         "backtest_recorded",

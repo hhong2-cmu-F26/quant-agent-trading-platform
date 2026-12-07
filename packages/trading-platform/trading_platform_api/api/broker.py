@@ -9,7 +9,7 @@ from ..assistants.triage.incidents import IncidentService
 from ..core.models import AccountState
 from ..trading.live_safety import LiveSafetyConfig, LiveSafetyService
 from . import wiring
-from .http import bad_request
+from .errors import bad_request
 
 router = APIRouter()
 

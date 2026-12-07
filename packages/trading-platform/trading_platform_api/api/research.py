@@ -11,7 +11,7 @@ from pydantic import BaseModel
 
 from ..research.service import list_run_summaries
 from . import wiring
-from .http import bad_request
+from .errors import bad_request
 
 router = APIRouter()
 
