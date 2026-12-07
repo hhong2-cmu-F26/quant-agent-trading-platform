@@ -12,5 +12,4 @@ out/
 *.log
 *.tsbuildinfo
 /data/
-apps/data/
 .pytest_tmp/
