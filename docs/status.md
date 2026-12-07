@@ -177,7 +177,7 @@ runs. M.4 waits for L.
   - turning records on needs a golden-set eval no worse than one without them; the approval keeps both eval ids
 - [x] **M.4 Sizing and probation** (`credit_mode` size; built, not turned on):
   - the tier in force per Portfolio Manager key multiplies the bridge's notional, and the proposal carries `credit_tier`
-  - Watch proposals need a person's approval; probation is shadow-only (no proposal, `credit_shadow_run`)
+  - Watch proposals need a person's approval; probation is shadow-only for buys (no proposal, `credit_shadow_run`), and sells still go through
   - lowering a tier is automatic; a raise waits for `POST /agents/credit/tiers/approve`
   - turning sizing on needs 40 trading days of credit history (and Phase L, the approver's call)
 - [ ] **M.5 Later:** the risk debaters scored against a sizing counterfactual; the planner reads analysts' sector records.

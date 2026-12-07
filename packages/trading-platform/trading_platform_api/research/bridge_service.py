@@ -106,7 +106,7 @@ class ResearchBridgeService:
             credit_tier=sizing["tier"] if sizing else None,
             credit_key=sizing["key"] if sizing else None,
         )
-        if sizing and sizing["tier"] == "probation":
+        if sizing and sizing["tier"] == "probation" and plan.request is None:
             self.store.audit(
                 "credit_shadow_run",
                 research_run_id=run.id,

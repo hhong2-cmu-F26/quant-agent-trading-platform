@@ -7,8 +7,8 @@ the trade the bridge plans:
   approved change raises it)
 * standard: the target notional
 * watch: ``watch_multiplier`` times it, and the proposal needs a person's approval
-* probation: shadow only. The bridge makes no proposal; the run still settles and
-  keeps earning credit.
+* probation: shadow only for buys. The bridge makes no buy proposal; the run still
+  settles and keeps earning credit. Sells still go through, since they lower risk.
 
 The tier in force is stored per key. The settle task compares it with the tier the
 record now gives: a move to less risk is applied at once and audited; a move to
@@ -29,6 +29,7 @@ from .credit import (
     TIERS,
     CreditConfig,
     leaderboard,
+    record,
     role_key,
 )
 
@@ -59,11 +60,22 @@ def tier_in_force(store: Repository, key: str) -> str:
 def sizing_for(
     store: Repository, run: ResearchRun, config: CreditConfig
 ) -> dict[str, Any] | None:
-    """How the run's Portfolio Manager key sizes its trade, or None when sizing is off."""
+    """How the run's Portfolio Manager key sizes its trade, or None when sizing is off.
+
+    The tier is the one in force, or the one the record gives now when that carries
+    less risk: a fall applies before the next settle task stores it. A rise still
+    waits for a person.
+    """
     if config.mode != SIZE_MODE:
         return None
     key = role_key(run, PORTFOLIO_MANAGER)
-    tier = tier_in_force(store, key)
+    entries = [
+        e
+        for e in store.list_credit_entries()
+        if e.key == key and e.scope in ("live", "paper")
+    ]
+    now = record(key, entries, None, config).tier
+    tier = min(tier_in_force(store, key), now, key=risk_rank)
     return {"key": key, "tier": tier, "multiplier": multiplier(tier, config)}
 
 

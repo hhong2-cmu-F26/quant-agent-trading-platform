@@ -139,6 +139,15 @@ def test_the_bridge_sizes_by_tier_and_marks_the_proposal():
         sizing={"key": KEY, "tier": "probation", "multiplier": 0.0},
     )
     assert shadow.action == BridgeAction.NONE and "shadow only" in shadow.reason
+    # a sell lowers risk, so probation lets it through
+    sell = plan_order(
+        run_for("Sell"),
+        agent_id="a",
+        reference_price=100.0,
+        position_quantity=5,
+        sizing={"key": KEY, "tier": "probation", "multiplier": 0.0},
+    )
+    assert sell.action == BridgeAction.SELL and sell.request.credit_tier == "probation"
 
 
 def test_sizing_is_off_unless_the_mode_is_size():
@@ -239,3 +248,20 @@ def test_turning_sizing_on_needs_the_history():
     run_golden_eval(service)
     with pytest.raises(ValueError, match="40 trading days of credit history"):
         governance.approve(change.id)
+
+
+def test_a_fallen_record_lowers_sizing_before_the_tiers_are_synced():
+    store = InMemoryStore()
+    run = run_for()
+    key = role_key(run, PORTFOLIO_MANAGER)
+    for i in range(12):
+        day = (datetime(2026, 6, 1) + timedelta(days=i)).date().isoformat()
+        store.add_credit_entry(entry(f"r{i}", -2.0, day, key=key, symbol=f"S{i}"))
+    assert store.get_credit_tier(key) is None
+    assert sizing_for(store, run, EASY)["tier"] == "probation"
+    # but a better record never raises sizing without a person
+    better = InMemoryStore()
+    better.save_credit_tier(CreditTierState(key=key, tier="watch"))
+    record_of(better, [2.0] * 12)
+    assert key == KEY
+    assert sizing_for(better, run, EASY)["tier"] == "watch"

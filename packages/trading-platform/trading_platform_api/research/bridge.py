@@ -100,10 +100,11 @@ def plan_order(
         )
     if rating == "Hold":
         return BridgePlan(BridgeAction.NONE, "rating is Hold", rating)
-    if sizing and sizing["tier"] == "probation":
+    if sizing and sizing["tier"] == "probation" and rating in ("Buy", "Overweight"):
+        # Sells lower risk, so they still go through.
         return BridgePlan(
             BridgeAction.NONE,
-            f"credit tier probation: shadow only, no proposal ({sizing['key']})",
+            f"credit tier probation: shadow only, no buy ({sizing['key']})",
             rating,
         )
     gate = run.evidence_gate

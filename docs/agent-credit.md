@@ -325,9 +325,11 @@ Each stage is an approved change.
     - The bridge multiplies a buy's target notional by the tier's multiplier and
       notes it in the rationale. Every proposal carries `credit_tier`.
     - The execution policy refuses to auto-submit a `watch` proposal; a person's
-      `/approve` is needed. On probation the bridge makes no proposal and audits
-      `credit_shadow_run`. That includes sells, so an open position is left to its
-      protective orders.
+      `/approve` is needed. On probation the bridge makes no buy and audits
+      `credit_shadow_run`. Sells still go through, since they lower risk.
+    - The bridge uses whichever carries less risk: the tier in force or the tier the
+      record gives now. A fall applies before the settle task stores it; a rise never
+      does without a person.
     - Approving a change to `credit_mode = size` needs 40 trading days since the
       first live or paper credit entry. Whether Phase L has passed is the
       approver's call.
