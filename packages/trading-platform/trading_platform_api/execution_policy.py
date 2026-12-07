@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from datetime import UTC
 
-from .models import ExecutionPolicyDecision, OrderProposal
+from .models import ExecutionPolicyDecision, OrderProposal, utc_now
 
 
 @dataclass(frozen=True)
@@ -11,6 +12,9 @@ class ExecutionPolicyConfig:
     allow_auto_submit: bool = False
     block_broker_warnings: bool = True
     max_reviewed_notional: float = 1_000.0
+    # A person may approve long after the reviews ran; past this age they must
+    # run again (buying power, positions and quotes move). 0 turns the check off.
+    max_review_age_minutes: float = 60.0
 
     @classmethod
     def from_env(cls) -> "ExecutionPolicyConfig":
@@ -21,6 +25,8 @@ class ExecutionPolicyConfig:
         on for the simulated brokers (mock, paper) and off for a live one, so going live
         needs an explicit opt-in. A person approving through ``/approve`` doesn't need it:
         every other check still applies to them.
+        ``TRADING_PLATFORM_MAX_REVIEW_AGE_MINUTES`` (default 60) is how old the broker
+        review may be when a proposal is approved.
         """
         broker = os.getenv("TRADING_PLATFORM_BROKER_GATEWAY", "mock").strip().lower()
         simulated = broker in {"", "mock", "mock_robinhood", "paper"}
@@ -36,6 +42,9 @@ class ExecutionPolicyConfig:
             not in {"0", "false", "no", "off"},
             max_reviewed_notional=float(
                 os.getenv("TRADING_PLATFORM_MAX_REVIEWED_NOTIONAL", "1000")
+            ),
+            max_review_age_minutes=float(
+                os.getenv("TRADING_PLATFORM_MAX_REVIEW_AGE_MINUTES", "60")
             ),
         )
 
@@ -55,12 +64,14 @@ class ExecutionPolicy:
         approval is automatic and needs ``allow_auto_submit``; with one, that check
         is the person's, and the rest still apply.
         """
+        approved_by = (approved_by or "").strip() or None
         reasons: list[str] = []
         checks: dict[str, object] = {
             "approval": "manual" if approved_by else "automatic",
             "allow_auto_submit": self.config.allow_auto_submit,
             "block_broker_warnings": self.config.block_broker_warnings,
             "max_reviewed_notional": self.config.max_reviewed_notional,
+            "max_review_age_minutes": self.config.max_review_age_minutes,
         }
 
         if not proposal.risk or not proposal.risk.approved:
@@ -84,6 +95,23 @@ class ExecutionPolicy:
             if self.config.block_broker_warnings and proposal.broker_review.warnings:
                 checks["broker_warnings"] = proposal.broker_review.warnings
                 reasons.append("broker review returned warnings")
+            if self.config.max_review_age_minutes > 0:
+                reviewed_at = proposal.broker_reviewed_at
+                if reviewed_at is None:
+                    reasons.append(
+                        "broker review has no time; review the proposal again"
+                    )
+                else:
+                    if reviewed_at.tzinfo is None:
+                        reviewed_at = reviewed_at.replace(tzinfo=UTC)
+                    age = (utc_now() - reviewed_at).total_seconds() / 60
+                    checks["review_age_minutes"] = round(age, 1)
+                    if age > self.config.max_review_age_minutes:
+                        reasons.append(
+                            "reviews are older than "
+                            f"{self.config.max_review_age_minutes:g} minutes; "
+                            "review the proposal again"
+                        )
 
         if approved_by:
             checks["approved_by"] = approved_by

@@ -479,7 +479,7 @@ async def broker_review(proposal_id: str):
 
 
 class ExecutionApprovalRequest(BaseModel):
-    approved_by: str | None = None
+    approved_by: str | None = Field(default=None, max_length=100)
 
 
 @app.post("/orders/proposals/{proposal_id}/approve")

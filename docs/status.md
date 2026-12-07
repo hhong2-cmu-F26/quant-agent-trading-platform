@@ -181,7 +181,9 @@ paper broker, then the real broker.
   is a person's approval (`approved_by`, recorded in the audit log), so it works
   with `TRADING_PLATFORM_ALLOW_AUTO_SUBMIT` off. Before, the flag blocked it too,
   so no live order could be placed. The flag now covers only approvals the
-  platform makes by itself.
+  platform makes by itself. An approval needs reviews from the last hour
+  (`TRADING_PLATFORM_MAX_REVIEW_AGE_MINUTES`), since a person may approve long
+  after the cycle ran.
 - [x] **Protection review on every path:** the execution policy, and so every
   approval, needs an approved protection review, and `submit` checks it again.
   Before, only the scheduled cycle stopped on it; the direct API path could skip it.

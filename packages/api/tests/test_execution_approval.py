@@ -8,6 +8,7 @@ or automatic, needs an approved protection review, not only the scheduled cycle'
 
 import asyncio
 import importlib
+from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -88,6 +89,39 @@ def test_a_blank_name_is_not_a_manual_approval():
     proposal_id = reviewed(flow, agent)
     with pytest.raises(ValueError, match="manual execution approval required"):
         flow.approve_for_execution(proposal_id, approved_by="   ")
+    decision = flow.execution_policy.evaluate(
+        flow.store.get_proposal(proposal_id), approved_by="  "
+    )
+    assert decision.checks["approval"] == "automatic"
+    assert "manual execution approval required" in decision.reasons
+
+
+def test_stale_reviews_must_run_again_before_approval():
+    store, flow, agent = workflow(max_review_age_minutes=30)
+    proposal_id = reviewed(flow, agent)
+    proposal = store.get_proposal(proposal_id)
+    proposal.broker_reviewed_at = proposal.broker_reviewed_at - timedelta(hours=5)
+    store.save_proposal(proposal)
+    with pytest.raises(
+        ValueError, match="older than 30 minutes; review the proposal again"
+    ):
+        flow.approve_for_execution(proposal_id, approved_by="alice")
+
+    flow.risk_review(proposal_id)
+    flow.protection_review(proposal_id)
+    asyncio.run(flow.broker_review(proposal_id))
+    approved = flow.approve_for_execution(proposal_id, approved_by="alice")
+    assert approved.status == ProposalStatus.APPROVED_FOR_EXECUTION
+    assert approved.execution_policy.checks["review_age_minutes"] < 1
+
+
+def test_review_age_check_can_be_turned_off():
+    store, flow, agent = workflow(max_review_age_minutes=0)
+    proposal_id = reviewed(flow, agent)
+    proposal = store.get_proposal(proposal_id)
+    proposal.broker_reviewed_at = proposal.broker_reviewed_at - timedelta(days=3)
+    store.save_proposal(proposal)
+    flow.approve_for_execution(proposal_id, approved_by="alice")
 
 
 def test_manual_approval_still_applies_the_notional_limit():
@@ -185,3 +219,8 @@ def test_api_approve_is_a_manual_approval(tmp_path, monkeypatch):
     refused = client.post(f"/orders/proposals/{unprotected}/approve")
     assert refused.status_code == 400
     assert "protection review is not approved" in refused.text
+
+    too_long = client.post(
+        f"/orders/proposals/{unprotected}/approve", json={"approved_by": "x" * 101}
+    )
+    assert too_long.status_code == 422

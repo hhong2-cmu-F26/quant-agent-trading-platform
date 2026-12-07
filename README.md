@@ -396,8 +396,11 @@ decides whether the platform may approve a reviewed proposal by itself: unset, i
 is on for the mock and paper brokers and off for a live broker. With it off the
 cycle stops at the policy with "manual execution approval required", and a person
 approves through `POST /orders/proposals/{id}/approve` (optional body
-`{"approved_by": "name"}`; the audit log records who). A manual approval skips
-only that one check. Every approval, manual or automatic, needs approved risk,
+`{"approved_by": "name"}`; the audit log records it, and approvals from the
+dashboard, which sends no name, are recorded as `operator`). A manual approval
+skips only that one check. The reviews must be recent: past
+`TRADING_PLATFORM_MAX_REVIEW_AGE_MINUTES` (default 60; 0 turns it off) run the
+risk, protection and broker reviews again before approving. Every approval, manual or automatic, needs approved risk,
 protection and broker reviews, and `TRADING_PLATFORM_MAX_REVIEWED_NOTIONAL`
 (default 1000) caps the notional either one approves.
 

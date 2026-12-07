@@ -79,7 +79,9 @@ The drill passes when the streak reaches ten.
   the policy; approve the ones you want with
   `POST /orders/proposals/{id}/approve` and `{"approved_by": "<you>"}`, then
   `POST /orders/proposals/{id}/submit`. The approval still needs passing risk,
-  protection and broker reviews.
+  protection and broker reviews, run within the last hour
+  (`TRADING_PLATFORM_MAX_REVIEW_AGE_MINUTES`); run them again for an older
+  proposal.
 - During that week the gateway records the live server's replies to orders,
   exits, cancels, approvals and trade history. Then run
   `python -m trading_platform_api.reply_check` (or `GET /live/replies`). It
