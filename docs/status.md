@@ -238,7 +238,7 @@ These were checked once on this machine. CI runs neither.
   token to Windows Credential Manager through the real backend, reads it back,
   rotates it, deletes it, and checks that a missing entry asks you to sign in
   again. No entry is left behind. It is an `integration` test, so CI skips it:
-  run `pytest -m integration packages/api/tests/test_keyring_integration.py`
+  run `pytest -m integration packages/trading-platform/tests/test_keyring_integration.py`
   after `pip install keyring`. macOS Keychain and Linux Secret Service are untested.
 - [x] **Dashboard dependencies.** `npm audit fix` cleared the critical Next.js
   advisory and the nanoid, sharp and source-map-js ones.

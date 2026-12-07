@@ -28,7 +28,7 @@ services:
     <<: *platform
     build: &python-build
       context: .
-      dockerfile: packages/api/Dockerfile
+      dockerfile: packages/trading-platform/Dockerfile
       target: api
     ports:
       - "8000:8000"

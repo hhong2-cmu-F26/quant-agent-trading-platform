@@ -1,19 +1,30 @@
 # Trading platform Python package
 
 The `quant-agent-trading-platform` distribution provides the
-`trading_platform_api` import package for the [API](../api/README.md)
-and [worker](../worker/README.md). It contains the order and risk
-rules, broker adapters, research graph, market data, task processing, and
-persistence.
+`trading_platform_api` import package. It contains the order and risk rules,
+broker adapters, research graph, market data, task processing, and persistence,
+and the two services that run them:
 
-## Install and test
+- the API, a FastAPI app (`trading_platform_api.main:app`) for research requests,
+  order workflows, portfolio queries and the dashboard;
+- the worker (`python -m trading_platform_api.ops.worker_service`), which runs
+  durable tasks and the trading-day scheduler; see [Run Worker](../../README.md#run-worker).
+
+`tests/` holds the Python test suite, and `Dockerfile` builds both services'
+images (targets `api` and `worker`).
+
+## Install, test and run
 
 From the repository root, use Python 3.11 or later.
 
 ```sh
 python -m pip install -e "./packages/trading-platform[test,providers]"
-python -m pytest -q packages/api
+python -m pytest -q packages/trading-platform
+python -m uvicorn trading_platform_api.main:app --reload
 ```
+
+The API defaults to port 8000. The [root README](../../README.md) documents broker
+configuration, API authentication, and Compose.
 
 The base installation includes the Anthropic and scripted clients. The
 `providers` extra adds OpenAI-compatible, Google, and Bedrock clients.

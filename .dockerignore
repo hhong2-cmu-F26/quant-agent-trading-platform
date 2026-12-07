@@ -2,7 +2,6 @@
 !packages/trading-platform/pyproject.toml
 !packages/trading-platform/README.md
 !packages/trading-platform/trading_platform_api/
-!packages/worker/run.py
 **/__pycache__/
 **/*.py[cod]
 **/.env*
