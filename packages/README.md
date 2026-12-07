@@ -1,7 +1,8 @@
 # Packages
 
-Every service and library in the platform is a package in this folder. Each one
-has its own README covering what it does and how to run, test and build it.
+Every package of the platform is in this folder; the worker runs from the
+trading-platform package. Each package has its own README covering what it does
+and how to run, test and build it.
 
 | Package | Language | What it is |
 | --- | --- | --- |
