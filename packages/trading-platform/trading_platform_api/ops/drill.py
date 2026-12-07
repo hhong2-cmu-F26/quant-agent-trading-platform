@@ -187,7 +187,7 @@ def _judge(day: date, records: _Records, today: date) -> dict[str, Any]:
             row["verdict"] = "fail"
             row["failures"].append("no pipeline cycle ran")
         return row
-    later = [records.starts[d] for d in sorted(records.starts) if d > key]
+    later = [at for d, at in records.starts.items() if d > key]
     next_start = min(later) if later else None
     window_end = next_start or datetime.max.replace(tzinfo=UTC)
 
