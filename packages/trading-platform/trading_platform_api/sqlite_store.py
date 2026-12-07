@@ -36,6 +36,7 @@ from .models import (
     EvalRun,
     Incident,
     TriageCase,
+    DeskQuestion,
     utc_now,
 )
 
@@ -489,6 +490,17 @@ class SQLiteStore:
         self, status: str | None = None, limit: int = 500
     ) -> list[TriageCase]:
         return select_golden_cases(self._list("triage_case", TriageCase), status, limit)
+
+    def save_desk_question(self, question: DeskQuestion) -> DeskQuestion:
+        self._put("desk_question", question.id, question)
+        return question
+
+    def get_desk_question(self, question_id: str) -> DeskQuestion | None:
+        return self._get("desk_question", question_id, DeskQuestion)
+
+    def list_desk_questions(self, limit: int = 50) -> list[DeskQuestion]:
+        questions = self._list("desk_question", DeskQuestion)
+        return sorted(questions, key=lambda q: q.created_at, reverse=True)[:limit]
 
     def audit(self, event_type: str, **payload) -> None:
         with self._connect() as conn:

@@ -388,7 +388,7 @@ read-only; nothing here places or changes an order.
 
 **K.4 Later, once K.1 to K.3 exist.**
 
-- **Ask the desk.** A read-only chat on the dashboard that answers questions
+- **Ask the desk.** (Built: `desk.py`.) A read-only chat on the dashboard that answers questions
   such as "why did we buy NVDA on the 3rd?" from stored runs, proposals and the
   audit log, citing evidence the same way.
 - **Dynamic specialists.** A primary agent chooses which analysts and tools each

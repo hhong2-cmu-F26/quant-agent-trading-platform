@@ -13,6 +13,7 @@ import {
   FileText,
   LineChart,
   ListChecks,
+  MessageSquare,
   Search,
   RefreshCw,
   RefreshCcw,
@@ -24,6 +25,10 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CAUSE_CATEGORIES,
+  askDesk,
+  listDeskQuestions,
+  loadDeskQuestion,
+  type DeskQuestion,
   askTriage,
   diagnoseIncident,
   loadIncident,
@@ -82,7 +87,7 @@ import {
 
 type DashboardData = Awaited<ReturnType<typeof loadDashboardData>>;
 
-const tabs = ["Operations", "Orders", "Broker", "AI Desk", "Evals", "Triage", "Research", "Audit"] as const;
+const tabs = ["Operations", "Orders", "Broker", "AI Desk", "Ask", "Evals", "Triage", "Research", "Audit"] as const;
 type Tab = (typeof tabs)[number];
 
 export default function DashboardPage() {
@@ -335,6 +340,7 @@ export default function DashboardPage() {
           )}
           {activeTab === "Broker" && <Broker onError={setError} />}
           {activeTab === "AI Desk" && <AiDesk data={data} onRefresh={refresh} onError={setError} />}
+          {activeTab === "Ask" && <Ask onError={setError} />}
           {activeTab === "Evals" && <Evals data={data} onError={setError} />}
           {activeTab === "Triage" && <Triage data={data} onError={setError} />}
           {activeTab === "Research" && <Research data={data} onRefresh={refresh} onError={setError} />}
@@ -1007,6 +1013,103 @@ function AiDesk({ data, onRefresh, onError }: { data: DashboardData; onRefresh: 
           </tbody>
         </table>
       </Panel>
+    </div>
+  );
+}
+
+function Ask({ onError }: { onError: (message: string | null) => void }) {
+  const [questions, setQuestions] = useState<DeskQuestion[]>([]);
+  const [selected, setSelected] = useState<DeskQuestion | null>(null);
+  const [question, setQuestion] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function load() {
+    try {
+      setQuestions(await listDeskQuestions());
+    } catch (exc) {
+      onError(exc instanceof Error ? exc.message : "Unable to load questions");
+    }
+  }
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  async function ask() {
+    setBusy(true);
+    onError(null);
+    try {
+      const answered = await askDesk(question.trim());
+      setQuestion("");
+      setSelected(answered);
+      await load();
+    } catch (exc) {
+      onError(exc instanceof Error ? exc.message : "Unable to ask the desk");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function show(id: string) {
+    try {
+      setSelected(await loadDeskQuestion(id));
+    } catch (exc) {
+      onError(exc instanceof Error ? exc.message : "Unable to load the answer");
+    }
+  }
+
+  const answer = selected?.answer;
+  return (
+    <div className="grid two">
+      <Panel title="Ask the Desk" icon={<MessageSquare />}>
+        <p className="hint">
+          Ask why the platform did something. The desk answers from stored research runs, proposals, broker orders,
+          outcomes and the audit log, citing what it read. It only reads.
+        </p>
+        <div className="inlineForm">
+          <input aria-label="Question" placeholder="Why did we buy NVDA on the 3rd?" value={question}
+            onChange={(event) => setQuestion(event.target.value)}
+            onKeyDown={(event) => { if (event.key === "Enter" && question.trim() && !busy) ask(); }} />
+          <button className="actionButton" type="button" disabled={!question.trim() || busy} onClick={ask}>
+            {busy ? "Answering..." : "Ask"}
+          </button>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Question</th>
+              <th>Asked</th>
+              <th>Check</th>
+            </tr>
+          </thead>
+          <tbody>
+            {questions.map((q) => (
+              <tr key={q.id} className={q.id === selected?.id ? "selected" : ""} onClick={() => show(q.id)}>
+                <td>{q.question}</td>
+                <td>{time(q.created_at)}</td>
+                <td>{q.error ? <Badge value="failed" /> : q.evidence_gate ? <Badge value={q.evidence_gate.passed ? "checked" : "unsupported"} /> : "-"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {questions.length === 0 && <p className="hint">No questions yet.</p>}
+      </Panel>
+      {selected && (
+        <Panel title="Answer" icon={<FileText />}>
+          <p><strong>{selected.question}</strong></p>
+          {selected.error && <p className="errorText">{selected.error}</p>}
+          {answer && (
+            <>
+              <p><Badge value={`${answer.confidence} confidence`} /></p>
+              <p>{answer.answer}</p>
+              {selected.evidence_gate && (
+                <EvidenceCheck gate={selected.evidence_gate} evidence={selected.evidence ?? []}
+                  failedNote=" Treat this answer as unsupported." failedLabel="unsupported" />
+              )}
+            </>
+          )}
+        </Panel>
+      )}
     </div>
   );
 }

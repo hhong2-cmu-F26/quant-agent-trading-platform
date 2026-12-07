@@ -303,6 +303,17 @@ a candidate triage case. Approved cases are replayed by `triage.eval` (or
 `POST /triage/evals`) on the tool results the agent saw, scoring whether it
 names the confirmed cause.
 
+## Ask the desk
+
+The dashboard's Ask tab takes questions about what the platform did, such as
+"why did we buy NVDA on the 3rd?" (`POST /desk/questions`). The desk agent reads
+stored research runs (decision, debate, analyst reports), proposals with their
+risk and broker results, broker orders, positions, scored outcomes and the audit
+log, and answers with claims that cite what it read. The claims are checked like
+the Portfolio Manager's, and the tab shows the check next to the answer. It only
+reads. Answers use the deep model and count against the daily token budget;
+questions and answers are kept (`GET /desk/questions`).
+
 ## Research from the command line
 
 ```bash

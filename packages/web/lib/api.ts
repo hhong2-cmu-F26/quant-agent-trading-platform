@@ -766,3 +766,33 @@ export async function resolveIncident(incidentId: string, category: string, caus
 export async function reviewTriageCase(caseId: string, approve: boolean) {
   return postJson<TriageCase>(`/triage/cases/${encodeURIComponent(caseId)}/${approve ? "approve" : "reject"}`, {});
 }
+
+export type DeskAnswer = {
+  answer: string;
+  confidence: "low" | "medium" | "high";
+  claims: { text: string; evidence: string[] }[];
+};
+
+export type DeskQuestion = {
+  id: string;
+  question: string;
+  asked_by?: string | null;
+  answer?: DeskAnswer | null;
+  error?: string | null;
+  evidence?: EvidenceItem[];
+  evidence_gate?: EvidenceGate | null;
+  usage?: Record<string, unknown>;
+  created_at: string;
+};
+
+export async function listDeskQuestions() {
+  return (await getJson<{ questions: DeskQuestion[] }>("/desk/questions?limit=30")).questions;
+}
+
+export async function loadDeskQuestion(questionId: string) {
+  return getJson<DeskQuestion>(`/desk/questions/${encodeURIComponent(questionId)}`);
+}
+
+export async function askDesk(question: string) {
+  return postJson<DeskQuestion>("/desk/questions", { question });
+}
