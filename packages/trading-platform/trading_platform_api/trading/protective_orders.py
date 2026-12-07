@@ -25,6 +25,7 @@ from datetime import timedelta
 
 from ..broker.gateway import (
     BrokerGateway,
+    ExitBracket,
     MCPTransportError,
     ProtectiveOrderUpdate,
     advanced_order_is_open,
@@ -250,22 +251,17 @@ class ProtectiveOrderService:
         )
         if not prices.ok:
             return self._record(proposal, order)
-        review = await self.broker.review_protective_order(
+        bracket = ExitBracket(
             proposal.symbol, prices.quantity, prices.take_profit, prices.stop_loss
         )
+        review = await self.broker.review_protective_order(bracket)
         if not review.approved:
             order.reasons = ["broker review: " + w for w in review.warnings] or [
                 "broker review not approved"
             ]
             order.raw = {**review.raw, "attempts": attempt, "ref_id": ref_id}
             return self._record(proposal, order)
-        receipt = await self.broker.place_protective_order(
-            proposal.symbol,
-            prices.quantity,
-            prices.take_profit,
-            prices.stop_loss,
-            ref_id=ref_id,
-        )
+        receipt = await self.broker.place_protective_order(bracket, ref_id=ref_id)
         order.broker_order_id = receipt.broker_order_id
         order.status = (
             ProtectiveOrderStatus.PENDING_APPROVAL

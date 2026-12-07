@@ -23,7 +23,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .gateway import BrokerGateway, ProtectiveOrderUpdate
+from .gateway import BrokerGateway, ExitBracket, ProtectiveOrderUpdate
 from ..data.date_window import market_today
 from ..data.files import locked
 from ..core.models import (
@@ -48,20 +48,23 @@ OPEN = {BrokerOrderStatus.SUBMITTED.value, BrokerOrderStatus.PARTIALLY_FILLED.va
 
 
 class PaperGateway(BrokerGateway):
+    # An unfilled order expires after this many bars.
+    EXPIRE_AFTER_DAYS = 1
+    # The simulated bid/ask spread around the last close.
+    SPREAD_BPS = 5.0
+
     def __init__(
         self,
         store: Repository,
         state_path: str | Path,
         starting_cash: float = 100_000.0,
-        expire_after_days: int = 1,
-        spread_bps: float = 5.0,
         today=market_today,
     ):
         self.store = store
         self.state_path = Path(state_path)
         self.starting_cash = float(starting_cash)
-        self.expire_after_days = expire_after_days
-        self.spread_bps = spread_bps
+        self.expire_after_days = self.EXPIRE_AFTER_DAYS
+        self.spread_bps = self.SPREAD_BPS
         self._today = today
 
     # -- state ----------------------------------------------------------------
@@ -412,9 +415,8 @@ class PaperGateway(BrokerGateway):
 
     supports_protective_orders = True
 
-    async def review_protective_order(
-        self, symbol, quantity, take_profit_price, stop_loss_price
-    ) -> BrokerReview:
+    async def review_protective_order(self, bracket: ExitBracket) -> BrokerReview:
+        symbol, quantity = bracket.symbol, bracket.quantity
         state = self._settled()
         held = state["positions"].get(symbol.upper(), {}).get("quantity", 0.0)
         committed = sum(
@@ -435,7 +437,7 @@ class PaperGateway(BrokerGateway):
         return BrokerReview(approved=True, raw={"adapter": "paper"})
 
     async def place_protective_order(
-        self, symbol, quantity, take_profit_price, stop_loss_price, ref_id
+        self, bracket: ExitBracket, ref_id: str
     ) -> ExecutionReceipt:
         broker_order_id = f"paper_oco_{ref_id}"
         with self._book():
@@ -443,10 +445,10 @@ class PaperGateway(BrokerGateway):
             book = state.setdefault("protective", {})
             if broker_order_id not in book:
                 book[broker_order_id] = {
-                    "symbol": symbol.upper(),
-                    "quantity": quantity,
-                    "take_profit_price": take_profit_price,
-                    "stop_loss_price": stop_loss_price,
+                    "symbol": bracket.symbol.upper(),
+                    "quantity": bracket.quantity,
+                    "take_profit_price": bracket.take_profit_price,
+                    "stop_loss_price": bracket.stop_loss_price,
                     "placed_date": self._today(),
                     "status": ProtectiveOrderStatus.ACTIVE.value,
                     "fill_price": None,

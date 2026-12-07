@@ -368,7 +368,7 @@ def test_http_mcp_transport_posts_tools_call_and_unwraps_structured_content():
                 },
             }
 
-    transport = FakeHTTPTransport("https://example.test/mcp", access_token="secret")
+    transport = FakeHTTPTransport("https://example.test/mcp", auth="secret")
 
     result = asyncio.run(
         transport.call_tool("get_equity_quotes", {"symbols": ["AAPL"]})

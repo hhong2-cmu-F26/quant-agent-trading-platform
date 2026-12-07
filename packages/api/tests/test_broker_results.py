@@ -2,6 +2,7 @@ import asyncio
 from datetime import UTC, date, datetime, timedelta
 
 from trading_platform_api.broker.gateway import (
+    ExitBracket,
     MockRobinhoodGateway,
     RobinhoodMCPGateway,
 )
@@ -303,9 +304,13 @@ class RobinhoodReplies:
 def test_robinhood_protective_order_round_trip():
     replies = RobinhoodReplies()
     gateway = RobinhoodMCPGateway(replies)
-    assert run(gateway.review_protective_order("aapl", 3, 110.0, 95.0)).approved
+    assert run(
+        gateway.review_protective_order(ExitBracket("aapl", 3, 110.0, 95.0))
+    ).approved
     receipt = run(
-        gateway.place_protective_order("aapl", 3, 110.0, 95.0, ref_id="oco_p1")
+        gateway.place_protective_order(
+            ExitBracket("aapl", 3, 110.0, 95.0), ref_id="oco_p1"
+        )
     )
     assert receipt.broker_order_id == OCO_ID
     assert replies.calls[2] == (

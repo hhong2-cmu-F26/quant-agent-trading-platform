@@ -6,6 +6,7 @@ import pytest
 
 from trading_platform_api.broker.gateway import HTTPMCPTransport, MCPTransportError
 from trading_platform_api.broker.mcp.client import (
+    OAuthClient,
     OAuthRefreshTokenProvider,
     parse_sse_messages,
 )
@@ -85,7 +86,7 @@ def transport(server, **kw):
 @pytest.mark.parametrize("sse", [False, True])
 def test_handshake_then_tool_call_with_session_headers(sse):
     server = FakeServer(sse=sse)
-    client = transport(server, access_token="tok")
+    client = transport(server, auth="tok")
     assert asyncio.run(
         client.call_tool("get_equity_quotes", {"symbols": ["AAPL"]})
     ) == {"echo": {"symbols": ["AAPL"]}}
@@ -158,20 +159,19 @@ def test_oauth_refresh_rotates_and_retries_on_401(tmp_path):
     path = tmp_path / "refresh_token"
     now = {"t": 0.0}
     provider = OAuthRefreshTokenProvider(
-        "https://auth.test/token",
-        "client",
+        OAuthClient("https://auth.test/token", "client"),
         "rt0",
         refresh_token_path=path,
         http_client=httpx.Client(transport=httpx.MockTransport(token_endpoint)),
-        clock=lambda: now["t"],
     )
+    provider.clock = lambda: now["t"]
     assert provider.token() == "at1" and provider.token() == "at1"
     assert path.read_text() == "rt1"
     now["t"] = 3590  # inside the refresh leeway
     assert provider.token() == "at2" and issued == ["rt0", "rt1"]
 
     server = FakeServer(require_token="at3")
-    client = transport(server, token_provider=provider)
+    client = transport(server, auth=provider)
     assert asyncio.run(client.call_tool("a", {})) == {"echo": {}}
     assert issued == ["rt0", "rt1", "rt2"]
 

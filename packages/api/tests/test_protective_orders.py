@@ -5,6 +5,7 @@ import pytest
 
 from trading_platform_api.ops.agent_os import AgentOS
 from trading_platform_api.broker.gateway import (
+    ExitBracket,
     MockRobinhoodGateway,
     ProtectiveOrderUpdate,
 )
@@ -427,9 +428,11 @@ def test_paper_exit_fills_against_later_bars(tmp_path, next_bar, status, price):
     assert run(paper.get_positions())[0].quantity == 3
 
     assert not run(
-        paper.review_protective_order("AAPL", 4, 110, 95)
+        paper.review_protective_order(ExitBracket("AAPL", 4, 110, 95))
     ).approved  # more than held
-    receipt = run(paper.place_protective_order("AAPL", 3, 110.0, 95.0, ref_id="p1"))
+    receipt = run(
+        paper.place_protective_order(ExitBracket("AAPL", 3, 110.0, 95.0), ref_id="p1")
+    )
     assert (
         run(paper.get_protective_order(receipt.broker_order_id)).status
         == ProtectiveOrderStatus.ACTIVE

@@ -13,6 +13,7 @@ from trading_platform_api.broker.gateway import HTTPMCPTransport, MCPAuthError
 from trading_platform_api.broker.factory import build_broker_gateway_from_env
 from trading_platform_api.broker.mcp.client import (
     MCPProtocolError,
+    OAuthClient,
     OAuthRefreshTokenProvider,
 )
 
@@ -100,10 +101,12 @@ def run_login(tmp_path, reply=None):
     result = mcp_login.login(
         ENDPOINT,
         tmp_path / "creds.json",
-        open_browser=False,
-        http=httpx.Client(transport=httpx.MockTransport(auth)),
-        listener=listener,
-        out=out,
+        mcp_login.LoginSettings(
+            open_browser=False,
+            http=httpx.Client(transport=httpx.MockTransport(auth)),
+            listener=listener,
+            out=out,
+        ),
     )
     return auth, listener, result
 
@@ -212,11 +215,9 @@ def test_rotated_refresh_token_survives_restart(tmp_path, legacy_file):
         return httpx.Response(200, json={"access_token": "at1", "refresh_token": "rt1"})
 
     provider = OAuthRefreshTokenProvider(
-        "https://api.test/t",
-        "cid",
+        OAuthClient("https://api.test/t", "cid", resource=ENDPOINT),
         "",
         refresh_token_path=path,
-        resource=ENDPOINT,
         http_client=httpx.Client(transport=httpx.MockTransport(token_endpoint)),
     )
     assert provider.token() == "at1"
@@ -229,7 +230,7 @@ def test_rotated_refresh_token_survives_restart(tmp_path, legacy_file):
             "refresh_token": "rt1",
         }
     restarted = OAuthRefreshTokenProvider(
-        "https://api.test/t", "cid", "", refresh_token_path=path
+        OAuthClient("https://api.test/t", "cid"), "", refresh_token_path=path
     )
     assert restarted.refresh_token == "rt1"
 
