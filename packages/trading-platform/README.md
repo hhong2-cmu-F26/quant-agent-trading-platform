@@ -20,8 +20,7 @@ The base installation includes the Anthropic and scripted clients. The
 The `keyring` extra enables the optional OS-backed OAuth secret store.
 
 Editable installs keep the shared database and cache under **data/** at the
-repository root (an existing **apps/data/** from an older checkout is still
-used). A regular installation outside the checkout uses **data/** in the
+repository root. A regular installation outside the checkout uses **data/** in the
 working directory. `TRADING_PLATFORM_DB_PATH` and
 `TRADING_PLATFORM_DATA_CACHE_DIR` override those paths independently.
 
