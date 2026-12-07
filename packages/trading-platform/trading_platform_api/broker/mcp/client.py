@@ -24,6 +24,7 @@ import json
 import os
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -147,31 +148,39 @@ def find_response(messages: list[Any], request_id: Any) -> dict[str, Any] | None
     return None
 
 
+@dataclass(frozen=True)
+class OAuthClient:
+    """The OAuth client that asks the token endpoint for tokens, and for what."""
+
+    token_url: str
+    client_id: str
+    client_secret: str | None = None
+    scope: str | None = None
+    resource: str | None = None
+
+
 class OAuthRefreshTokenProvider:
     """Access tokens from an OAuth refresh-token grant, refreshed shortly before expiry.
 
     A supplied refresh token takes precedence over the credentials file. Rotated
     tokens are written to the configured path and read on restarts without an override.
+    ``clock`` is ``time.time``; tests replace it.
     """
+
+    LEEWAY_SECONDS = 60.0
 
     def __init__(
         self,
-        token_url: str,
-        client_id: str,
+        client: OAuthClient,
         refresh_token: str,
-        client_secret: str | None = None,
-        scope: str | None = None,
         refresh_token_path: str | Path | None = None,
         http_client: httpx.Client | None = None,
-        clock=time.time,
-        leeway_seconds: float = 60.0,
-        resource: str | None = None,
     ):
-        self.token_url = token_url
-        self.client_id = client_id
-        self.client_secret = client_secret
-        self.scope = scope
-        self.resource = resource
+        self.token_url = client.token_url
+        self.client_id = client.client_id
+        self.client_secret = client.client_secret
+        self.scope = client.scope
+        self.resource = client.resource
         self.refresh_token_path = (
             Path(refresh_token_path) if refresh_token_path else None
         )
@@ -187,8 +196,8 @@ class OAuthRefreshTokenProvider:
             refresh_token = refresh_token or stored.get("refresh_token") or ""
         self.refresh_token = refresh_token
         self._http = http_client or httpx.Client(timeout=30.0)
-        self._clock = clock
-        self._leeway = leeway_seconds
+        self.clock = time.time
+        self._leeway = self.LEEWAY_SECONDS
         self._access_token: str | None = None
         self._expires_at = 0.0
         self._lock = threading.Lock()
@@ -197,7 +206,7 @@ class OAuthRefreshTokenProvider:
         with self._lock:
             if (
                 self._access_token is None
-                or self._clock() >= self._expires_at - self._leeway
+                or self.clock() >= self._expires_at - self._leeway
             ):
                 self._refresh()
             return self._access_token  # type: ignore[return-value]
@@ -230,7 +239,7 @@ class OAuthRefreshTokenProvider:
         if not body.get("access_token"):
             raise MCPProtocolError("OAuth token response has no access_token")
         self._access_token = body["access_token"]
-        self._expires_at = self._clock() + float(body.get("expires_in", 3600))
+        self._expires_at = self.clock() + float(body.get("expires_in", 3600))
         rotated = body.get("refresh_token")
         if rotated and rotated != self.refresh_token:
             self.refresh_token = rotated

@@ -536,7 +536,7 @@ GitHub Actions runs the `ci` workflow on pull requests and pushes to `main`.
 | Job | Check |
 | --- | --- |
 | `format` | Patch whitespace and Ruff formatting for changed Python files |
-| `lint` | Ruff correctness and whitespace checks across the backend and its tests |
+| `lint` | Ruff correctness, whitespace, and unit size and complexity checks across the backend and its tests |
 | `pylint` | Pylint errors across the API package |
 | `test` | Offline backend tests with the optional provider packages installed, plus a production dashboard build |
 | `types` | TypeScript checks across the dashboard |
@@ -544,3 +544,8 @@ GitHub Actions runs the `ci` workflow on pull requests and pushes to `main`.
 
 To format an edited Python file before opening a PR, install `ruff==0.17.6` and
 run `python -m ruff format --target-version py311 <path-to-file>`.
+
+The size and complexity limits in `ruff.toml` (complexity 10, 4 arguments, 30
+statements, 10 branches, 6 returns per function) follow SIG's maintainability
+guidelines, and CI enforces them as they are; `python -m ruff check <path>` checks a
+file against them. An exception takes an inline `# noqa` with its reason.

@@ -188,31 +188,42 @@ def _judge(day: date, records: _Records, today: date) -> dict[str, Any]:
             row["failures"].append("no pipeline cycle ran")
         return row
     later = [at for d, at in records.starts.items() if d > key]
-    next_start = min(later) if later else None
-    window_end = next_start or datetime.max.replace(tzinfo=UTC)
+    cycle = _Cycle(key, start, min(later) if later else None)
 
-    outcome = _cycle_outcome(records, key, start, window_end)
+    outcome = _cycle_outcome(records, cycle)
     _check_cycle(row, outcome)
-    mine = _check_runs(row, records, key, start, window_end)
+    mine = _check_runs(row, records, cycle)
     _check_unresearched(row, outcome, mine)
     _check_proposals(row, records, outcome)
-    submitted = _check_orders(row, records, start, window_end, next_start)
+    submitted = _check_orders(row, records, cycle)
     if row["failures"]:
         row["verdict"] = "fail"
-    elif submitted and next_start is None:
+    elif submitted and cycle.next_start is None:
         row["verdict"] = "pending"  # its orders are judged when the next cycle starts
     return row
 
 
-def _cycle_outcome(
-    records: _Records, key: str, start: datetime, window_end: datetime
-) -> dict[str, Any] | None:
+@dataclass(frozen=True)
+class _Cycle:
+    """One day's cycle: its trade date, when it started, and when the next began."""
+
+    key: str
+    start: datetime
+    next_start: datetime | None
+
+    @property
+    def window_end(self) -> datetime:
+        """The day's events run until the next cycle starts, or forever."""
+        return self.next_start or datetime.max.replace(tzinfo=UTC)
+
+
+def _cycle_outcome(records: _Records, cycle: _Cycle) -> dict[str, Any] | None:
     """The first completed or aborted event of the day's cycle, or None."""
     ended = [
         e
         for t in ("pipeline_cycle_completed", "pipeline_cycle_aborted")
-        for e in records.between(t, start, window_end)
-        if str(e.get("trade_date")) == key
+        for e in records.between(t, cycle.start, cycle.window_end)
+        if str(e.get("trade_date")) == cycle.key
     ]
     return min(ended, key=lambda e: e["_at"]) if ended else None
 
@@ -236,18 +247,13 @@ def _check_cycle(row: dict[str, Any], outcome: dict[str, Any] | None) -> None:
         row["failures"].append(f"the live safety check reported errors: {issues}")
 
 
-def _check_runs(
-    row: dict[str, Any],
-    records: _Records,
-    key: str,
-    start: datetime,
-    window_end: datetime,
-) -> list[Any]:
+def _check_runs(row: dict[str, Any], records: _Records, cycle: _Cycle) -> list[Any]:
     """The day's research runs: limit failures fail, other failures are reviewed."""
     mine = [
         r
         for r in records.runs
-        if r.trade_date == key and start <= _time(r.created_at) < window_end
+        if r.trade_date == cycle.key
+        and cycle.start <= _time(r.created_at) < cycle.window_end
     ]
     row["runs"] = len(mine)
     row["tokens"] = sum(int((r.usage or {}).get("total_tokens") or 0) for r in mine)
@@ -317,14 +323,11 @@ def _closed_at(records: _Records, proposal: Any) -> tuple[datetime | None, str |
 
 
 def _check_orders(
-    row: dict[str, Any],
-    records: _Records,
-    start: datetime,
-    window_end: datetime,
-    next_start: datetime | None,
+    row: dict[str, Any], records: _Records, cycle: _Cycle
 ) -> list[dict[str, Any]]:
     """Orders submitted after the cycle must close before the next cycle starts."""
-    submitted = records.between("order_submitted", start, window_end)
+    next_start = cycle.next_start
+    submitted = records.between("order_submitted", cycle.start, cycle.window_end)
     row["submitted"] = len(submitted)
     open_orders = []
     for e in submitted:

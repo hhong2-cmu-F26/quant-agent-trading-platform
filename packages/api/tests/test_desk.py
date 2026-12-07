@@ -1,6 +1,7 @@
 import pytest
 from langchain_core.messages import AIMessage
 
+from trading_platform_api.assistants.readonly_agent import AgentLimits
 from trading_platform_api.assistants.desk import DeskAgent, build_tools
 from trading_platform_api.core.models import (
     EVAL_AGENT_PREFIX,
@@ -174,7 +175,7 @@ def test_an_exhausted_budget_is_kept_on_the_question():
         budget_date=budget_day(),
         total_tokens=1_000_000,
     )
-    record = DeskAgent(store, desk_model, daily_token_budget=10).ask(
+    record = DeskAgent(store, desk_model, AgentLimits(daily_token_budget=10)).ask(
         "Why did we buy NVDA?"
     )
     assert record.answer is None

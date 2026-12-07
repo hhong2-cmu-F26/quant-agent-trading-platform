@@ -240,9 +240,7 @@ class TestOneRequestForAllSubreddits:
             return []
 
         with patch.object(reddit, "_fetch_subreddit_rss", side_effect=record):
-            reddit.fetch_reddit_posts(
-                "NVDA", subreddits=("a", "b", "c"), limit_per_sub=5
-            )
+            reddit.fetch_reddit_posts("NVDA", subreddits=("a", "b", "c"))
         # One full page, so a busy subreddit cannot crowd the others out.
         assert calls == [("a+b+c", reddit._FEED_PAGE)]
 
@@ -296,14 +294,15 @@ def test_posts_from_an_unrequested_or_unnamed_subreddit_are_not_dropped():
 
 
 @pytest.mark.unit
-def test_each_subreddit_keeps_its_own_quota():
+def test_each_subreddit_keeps_its_own_quota(monkeypatch):
+    monkeypatch.setattr(reddit, "LIMIT_PER_SUB", 3)
     busy = [
         {"title": f"A{i}", "created_utc": None, "selftext": "", "subreddit": "a"}
         for i in range(9)
     ]
     quiet = [{"title": "B0", "created_utc": None, "selftext": "", "subreddit": "b"}]
     with patch.object(reddit, "_fetch_subreddit_rss", return_value=busy + quiet):
-        out = reddit.fetch_reddit_posts("NVDA", subreddits=("a", "b"), limit_per_sub=3)
+        out = reddit.fetch_reddit_posts("NVDA", subreddits=("a", "b"))
     assert "A0" in out and "A2" in out and "A3" not in out  # capped per subreddit
     assert "B0" in out  # not crowded out
 
@@ -332,14 +331,15 @@ def _screen_out(*dropped):
 
 
 @pytest.mark.unit
-def test_screened_out_posts_free_their_subreddit_slots():
+def test_screened_out_posts_free_their_subreddit_slots(monkeypatch):
+    monkeypatch.setattr(reddit, "LIMIT_PER_SUB", 2)
     posts = [
         {"title": t, "created_utc": None, "selftext": "", "subreddit": "a"}
         for t in ("SPAM1", "SPAM2", "A1", "A2")
     ]
     with patch.object(reddit, "_fetch_subreddit_rss", return_value=posts):
         out = reddit.fetch_reddit_posts(
-            "NVDA", subreddits=("a",), limit_per_sub=2, screen=_screen_out("SPAM")
+            "NVDA", subreddits=("a",), screen=_screen_out("SPAM")
         )
     assert out.startswith("Screened: note")
     assert "A1" in out and "A2" in out and "SPAM" not in out

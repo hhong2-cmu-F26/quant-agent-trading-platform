@@ -22,21 +22,21 @@ cases are replayed.
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from dataclasses import dataclass
 from typing import Any
 
 from ...broker.results import latest_realized
 from ...data.documents import end_of_day
 from ...core.models import (
     GoldenCase,
-    GoldenCaseStatus,
+    CaseReview,
     OrderSide,
     ProposalStatus,
     ResearchRun,
     ResearchRunStatus,
     is_eval_run,
-    utc_now,
 )
-from ...core.store import Repository
+from ...core.store import PublishedWindow, Repository
 from ..bridge.plan import STRATEGY_ID
 from ..credit.ledger import CreditConfig
 from ..credit.prompts import costly_runs
@@ -171,10 +171,13 @@ def freeze_inputs(store: Repository, symbol: str, trade_date: str) -> dict[str, 
     ]
     since = cutoff - timedelta(days=NEWS_LOOKBACK_DAYS)
     news = store.list_research_documents(
-        symbol, "news", as_of=cutoff, since=since, limit=MAX_NEWS
+        symbol,
+        "news",
+        published=PublishedWindow(since=since, as_of=cutoff),
+        limit=MAX_NEWS,
     )
     fundamentals = store.list_research_documents(
-        symbol, "fundamentals", as_of=cutoff, limit=50
+        symbol, "fundamentals", published=PublishedWindow(as_of=cutoff), limit=50
     )
     if fundamentals:
         day = fundamentals[0].fetched_at.date()
@@ -222,32 +225,77 @@ def _candidates(store: Repository) -> dict[str, dict[str, Any]]:
     return found
 
 
+@dataclass(frozen=True)
+class MiningPlan:
+    """What a mining pass adds: a move must clear ``threshold`` to count, at most
+    ``per_selection`` cases of each kind in ``selections``, and with ``audit_empty``
+    off it audits only when it adds one."""
+
+    threshold: float = DEFAULT_THRESHOLD
+    per_selection: int = DEFAULT_PER_SELECTION
+    selections: tuple[str, ...] = SELECTIONS
+    audit_empty: bool = True
+
+    def __post_init__(self) -> None:
+        if self.threshold <= 0:
+            raise ValueError("threshold must be positive")
+        if self.per_selection < 1:
+            raise ValueError("per_selection must be at least 1")
+        unknown = set(self.selections) - set(SELECTIONS)
+        if unknown:
+            raise ValueError(f"unknown selections: {sorted(unknown)}")
+
+
+_Ranked = tuple[float, ResearchRun, dict[str, Any]]
+
+
 def mine_golden_cases(
-    store: Repository,
-    *,
-    threshold: float = DEFAULT_THRESHOLD,
-    per_selection: int = DEFAULT_PER_SELECTION,
-    selections: tuple[str, ...] = SELECTIONS,
-    audit_empty: bool = True,
+    store: Repository, plan: MiningPlan = MiningPlan()
 ) -> dict[str, Any]:
     """Add candidate cases for decisions not yet considered. Returns what was added and skipped.
 
-    ``selections`` limits which kinds are added: the settle task adds only costly
-    losses on its own, and with ``audit_empty`` off it audits only when it adds one.
+    The settle task adds only costly losses on its own (``plan.selections``).
     """
-    if threshold <= 0:
-        raise ValueError("threshold must be positive")
-    if per_selection < 1:
-        raise ValueError("per_selection must be at least 1")
-    unknown = set(selections) - set(SELECTIONS)
-    if unknown:
-        raise ValueError(f"unknown selections: {sorted(unknown)}")
+    ranked, skipped = _rank(store, plan.threshold)
+    added: list[GoldenCase] = []
+    no_bars = 0
+    for selection in plan.selections:
+        taken = 0
+        for item in sorted(
+            ranked[selection], key=lambda x: (-x[0], x[1].trade_date, x[1].symbol)
+        ):
+            if taken >= plan.per_selection:
+                break
+            _, run, _ = item
+            inputs = freeze_inputs(store, run.symbol, run.trade_date)
+            if not inputs["bars"]:
+                no_bars += 1
+                continue
+            added.append(store.save_golden_case(_case(item, selection, inputs)))
+            taken += 1
+    skipped["no_stored_bars"] = no_bars
+    result = {
+        "added": len(added),
+        "case_ids": [c.id for c in added],
+        "by_selection": {
+            s: sum(1 for c in added if c.selection == s) for s in SELECTIONS
+        },
+        "skipped": skipped,
+        "threshold": plan.threshold,
+    }
+    if added or plan.audit_empty:
+        store.audit("golden_cases_mined", **result)
+    return result
+
+
+def _rank(
+    store: Repository, threshold: float
+) -> tuple[dict[str, list[_Ranked]], dict[str, int]]:
+    """Each selection's new candidates with their scores, and counts of those skipped."""
     params, _ = active_research_parameters(store)
     costly = costly_runs(store, CreditConfig.from_params(params))
     known = {c.research_run_id for c in store.list_golden_cases(limit=100_000)}
-    ranked: dict[str, list[tuple[float, ResearchRun, dict[str, Any]]]] = {
-        s: [] for s in SELECTIONS
-    }
+    ranked: dict[str, list[_Ranked]] = {s: [] for s in SELECTIONS}
     skipped = {"already_considered": 0, "noise": 0, "not_research": 0}
     for run_id, entry in _candidates(store).items():
         if run_id in known:
@@ -267,80 +315,39 @@ def mine_golden_cases(
             continue
         selection, score = picked
         ranked[selection].append((score, run, entry))
-
-    added: list[GoldenCase] = []
-    no_bars = 0
-    for selection in selections:
-        taken = 0
-        for score, run, entry in sorted(
-            ranked[selection], key=lambda x: (-x[0], x[1].trade_date, x[1].symbol)
-        ):
-            if taken >= per_selection:
-                break
-            inputs = freeze_inputs(store, run.symbol, run.trade_date)
-            if not inputs["bars"]:
-                no_bars += 1
-                continue
-            case = store.save_golden_case(
-                GoldenCase(
-                    research_run_id=run.id,
-                    symbol=run.symbol,
-                    trade_date=run.trade_date,
-                    sources=entry["sources"],
-                    original_rating=run.rating,
-                    selection=selection,
-                    selection_score=round(score, 6),
-                    outcome=entry["outcome"],
-                    instrument_context=run.instrument_context,
-                    inputs=inputs,
-                    input_summary=summarize_inputs(inputs),
-                )
-            )
-            added.append(case)
-            taken += 1
-    skipped["no_stored_bars"] = no_bars
-    result = {
-        "added": len(added),
-        "case_ids": [c.id for c in added],
-        "by_selection": {
-            s: sum(1 for c in added if c.selection == s) for s in SELECTIONS
-        },
-        "skipped": skipped,
-        "threshold": threshold,
-    }
-    if added or audit_empty:
-        store.audit("golden_cases_mined", **result)
-    return result
+    return ranked, skipped
 
 
-def review_case(
-    store: Repository,
-    case_id: str,
-    approve: bool,
-    *,
-    reviewed_by: str | None = None,
-    note: str = "",
-) -> GoldenCase:
+def _case(item: _Ranked, selection: str, inputs: dict[str, Any]) -> GoldenCase:
+    score, run, entry = item
+    return GoldenCase(
+        research_run_id=run.id,
+        symbol=run.symbol,
+        trade_date=run.trade_date,
+        sources=entry["sources"],
+        original_rating=run.rating,
+        selection=selection,
+        selection_score=round(score, 6),
+        outcome=entry["outcome"],
+        instrument_context=run.instrument_context,
+        inputs=inputs,
+        input_summary=summarize_inputs(inputs),
+    )
+
+
+def review_case(store: Repository, case_id: str, review: CaseReview) -> GoldenCase:
     """Approve a case into the evaluation set, or reject it (also retires an approved case)."""
     case = store.get_golden_case(case_id)
     if case is None:
         raise ValueError("golden case not found")
-    status = GoldenCaseStatus.APPROVED if approve else GoldenCaseStatus.REJECTED
-    case = case.model_copy(
-        update={
-            "status": status,
-            "reviewed_by": reviewed_by,
-            "review_note": note,
-            "updated_at": utc_now(),
-        }
-    )
+    case = case.model_copy(update=review.changes())
     store.save_golden_case(case)
     store.audit(
         "golden_case_reviewed",
         case_id=case.id,
-        status=status.value,
-        reviewed_by=reviewed_by,
-        note=note,
+        status=review.status.value,
+        reviewed_by=review.reviewed_by,
+        note=review.note,
     )
     return case
 

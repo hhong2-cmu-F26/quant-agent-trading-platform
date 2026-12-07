@@ -314,44 +314,7 @@ class OpenAIClient(BaseLLMClient):
 
         if spec is not None:
             chat_cls = spec.chat_class
-
-            # base_url precedence: explicit client base_url (carries the config /
-            # TRADINGAGENTS_LLM_BACKEND_URL value) > provider env override (e.g.
-            # OLLAMA_BASE_URL) > provider default. None means use the SDK default.
-            env_base_url = (
-                os.environ.get(spec.base_url_env) if spec.base_url_env else None
-            )
-            base_url = self.base_url or env_base_url or spec.base_url
-            if spec.require_base_url and not base_url:
-                raise ValueError(
-                    f"Provider '{self.provider}' requires a base_url. Set it via "
-                    "backend_url / TRADINGAGENTS_LLM_BACKEND_URL to your endpoint, "
-                    "e.g. http://localhost:8000/v1 (vLLM) or http://localhost:1234/v1 "
-                    "(LM Studio)."
-                )
-            if base_url:
-                llm_kwargs["base_url"] = base_url
-
-            # API key: required unless key_optional; keyless local servers get a
-            # placeholder. The env-var name is the single source in api_key_env.
-            api_key_env = get_api_key_env(self.provider)
-            api_key = os.environ.get(api_key_env) if api_key_env else None
-            if api_key:
-                llm_kwargs["api_key"] = api_key
-            elif spec.key_optional:
-                llm_kwargs["api_key"] = spec.placeholder_key
-            elif api_key_env:
-                raise ValueError(
-                    f"API key for provider '{self.provider}' is not set. "
-                    f"Please set the {api_key_env} environment variable "
-                    f"(e.g. add {api_key_env}=your_key to your .env file)."
-                )
-
-            # The Responses API only exists on native OpenAI; if the user points
-            # the openai provider at a custom base_url (proxy/gateway/local), it
-            # only speaks Chat Completions, so keep Responses off there (#1024).
-            if spec.use_responses_api and _is_native_openai_base_url(base_url):
-                llm_kwargs["use_responses_api"] = True
+            llm_kwargs.update(self._provider_kwargs(spec))
         elif self.base_url:
             llm_kwargs["base_url"] = self.base_url
 
@@ -365,6 +328,50 @@ class OpenAIClient(BaseLLMClient):
 
         # The subclass (provider quirks) comes from the registry spec.
         return chat_cls(**llm_kwargs)
+
+    def _provider_kwargs(self, spec: Any) -> dict[str, Any]:
+        """The base URL, API key and API choice a registered provider needs."""
+        llm_kwargs: dict[str, Any] = {}
+        # base_url precedence: explicit client base_url (carries the config /
+        # TRADINGAGENTS_LLM_BACKEND_URL value) > provider env override (e.g.
+        # OLLAMA_BASE_URL) > provider default. None means use the SDK default.
+        env_base_url = os.environ.get(spec.base_url_env) if spec.base_url_env else None
+        base_url = self.base_url or env_base_url or spec.base_url
+        if spec.require_base_url and not base_url:
+            raise ValueError(
+                f"Provider '{self.provider}' requires a base_url. Set it via "
+                "backend_url / TRADINGAGENTS_LLM_BACKEND_URL to your endpoint, "
+                "e.g. http://localhost:8000/v1 (vLLM) or http://localhost:1234/v1 "
+                "(LM Studio)."
+            )
+        if base_url:
+            llm_kwargs["base_url"] = base_url
+        api_key = self._api_key(spec)
+        if api_key is not None:
+            llm_kwargs["api_key"] = api_key
+        # The Responses API only exists on native OpenAI; if the user points
+        # the openai provider at a custom base_url (proxy/gateway/local), it
+        # only speaks Chat Completions, so keep Responses off there (#1024).
+        if spec.use_responses_api and _is_native_openai_base_url(base_url):
+            llm_kwargs["use_responses_api"] = True
+        return llm_kwargs
+
+    def _api_key(self, spec: Any) -> str | None:
+        """The provider's key: required unless key_optional, where keyless local
+        servers get a placeholder. The env-var name is the single source in api_key_env."""
+        api_key_env = get_api_key_env(self.provider)
+        api_key = os.environ.get(api_key_env) if api_key_env else None
+        if api_key:
+            return api_key
+        if spec.key_optional:
+            return spec.placeholder_key
+        if api_key_env:
+            raise ValueError(
+                f"API key for provider '{self.provider}' is not set. "
+                f"Please set the {api_key_env} environment variable "
+                f"(e.g. add {api_key_env}=your_key to your .env file)."
+            )
+        return None
 
     def validate_model(self) -> bool:
         """Validate model for the provider."""

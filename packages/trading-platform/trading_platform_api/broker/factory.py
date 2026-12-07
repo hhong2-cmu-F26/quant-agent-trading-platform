@@ -76,6 +76,7 @@ def robinhood_transport_from_env() -> HTTPMCPTransport:
     refresh_path = os.getenv("ROBINHOOD_MCP_REFRESH_TOKEN_PATH")
     from .mcp.client import (
         DEFAULT_CREDENTIALS_PATH,
+        OAuthClient,
         OAuthRefreshTokenProvider,
         read_credentials,
     )
@@ -107,15 +108,18 @@ def robinhood_transport_from_env() -> HTTPMCPTransport:
             raise ValueError(
                 f"no refresh token in {refresh_path}; run python -m trading_platform_api.broker.mcp.login"
             )
-        provider = OAuthRefreshTokenProvider(
+        client = OAuthClient(
             token_url,
             client_id,
-            refresh_token or "",
             client_secret=os.getenv("ROBINHOOD_MCP_CLIENT_SECRET"),
             scope=os.getenv("ROBINHOOD_MCP_OAUTH_SCOPE") or stored.get("scope"),
-            refresh_token_path=refresh_path,
             resource=stored.get("resource"),
         )
+        provider = OAuthRefreshTokenProvider(
+            client, refresh_token or "", refresh_token_path=refresh_path
+        )
     return HTTPMCPTransport(
-        endpoint, access_token=token, timeout_seconds=timeout, token_provider=provider
+        endpoint,
+        auth=provider if provider is not None else token,
+        timeout_seconds=timeout,
     )

@@ -8,6 +8,7 @@ import pytest
 from trading_platform_api.broker.mcp.client import (
     KEYRING_SERVICE,
     MCPProtocolError,
+    OAuthClient,
     OAuthRefreshTokenProvider,
     read_credentials,
     write_credentials,
@@ -68,8 +69,7 @@ def test_rotated_token_goes_back_to_the_keychain(fake_keyring, tmp_path):
         )
 
     provider = OAuthRefreshTokenProvider(
-        "https://auth.test/token",
-        "c",
+        OAuthClient("https://auth.test/token", "c"),
         "",
         refresh_token_path=path,
         http_client=httpx.Client(transport=httpx.MockTransport(token_endpoint)),

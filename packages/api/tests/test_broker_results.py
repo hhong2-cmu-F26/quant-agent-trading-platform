@@ -2,6 +2,7 @@ import asyncio
 from datetime import UTC, date, datetime, timedelta
 
 from trading_platform_api.broker.gateway import (
+    ExitBracket,
     MockRobinhoodGateway,
     RobinhoodMCPGateway,
 )
@@ -16,6 +17,7 @@ from trading_platform_api.core.models import (
 )
 from trading_platform_api.strategies.scoring import StrategyScorer, attach_realized
 from trading_platform_api.core.store import InMemoryStore
+from builders import REQUIRED, with_defaults
 
 T0 = datetime(2026, 11, 2, 15, tzinfo=UTC)
 
@@ -41,7 +43,22 @@ class ResultsBroker(MockRobinhoodGateway):
         return self.trades
 
 
-def proposal(symbol, side, strategy, created, status="filled", exit_status=None):
+def proposal(symbol, side, **fields):
+    f = with_defaults(
+        {
+            "strategy": REQUIRED,
+            "created": REQUIRED,
+            "status": "filled",
+            "exit_status": None,
+        },
+        fields,
+    )
+    strategy, created, status, exit_status = (
+        f.strategy,
+        f.created,
+        f.status,
+        f.exit_status,
+    )
     p = OrderProposal(
         agent_id="a",
         symbol=symbol,
@@ -69,16 +86,21 @@ def proposal(symbol, side, strategy, created, status="filled", exit_status=None)
 def test_trades_are_attributed_to_the_strategy_that_made_the_position():
     store = InMemoryStore()
     for p in (
-        proposal("AAPL", OrderSide.BUY, "llm_multi_agent_v1", T0),
-        proposal("AAPL", OrderSide.SELL, "llm_multi_agent_v1", T0 + timedelta(days=3)),
+        proposal("AAPL", OrderSide.BUY, strategy="llm_multi_agent_v1", created=T0),
+        proposal(
+            "AAPL",
+            OrderSide.SELL,
+            strategy="llm_multi_agent_v1",
+            created=T0 + timedelta(days=3),
+        ),
         proposal(
             "MSFT",
             OrderSide.BUY,
-            "long_momentum_v1",
-            T0,
+            strategy="long_momentum_v1",
+            created=T0,
             exit_status=ProtectiveOrderStatus.STOP_LOSS_FILLED,
         ),
-        proposal("NVDA", OrderSide.BUY, "long_momentum_v1", T0),
+        proposal("NVDA", OrderSide.BUY, strategy="long_momentum_v1", created=T0),
     ):
         store.add_proposal(p)
     trades = [
@@ -163,6 +185,10 @@ ACCT, RHS = "5RH00001", "123456789"
 OCO_ID = "0a1b2c3d-0000-4000-8000-0000000000aa"
 
 
+def wrap(data):
+    return {"data": data, "guide": "..."}
+
+
 class RobinhoodReplies:
     """Shapes from the live server (robinhood-trading 1.21.1)."""
 
@@ -171,104 +197,120 @@ class RobinhoodReplies:
 
     async def call_tool(self, name, args):
         self.calls.append((name, args))
-        wrap = lambda d: {"data": d, "guide": "..."}  # noqa: E731
-        if name == "get_accounts":
-            return wrap(
-                {
-                    "accounts": [
-                        {
-                            "account_number": ACCT,
-                            "rhs_account_number": RHS,
-                            "agentic_allowed": True,
-                        }
-                    ]
-                }
-            )
-        if name == "review_advanced_order":
-            return wrap(
-                {
-                    "quote_data": {"last_trade_price": "100"},
-                    "customer_approval_required": False,
-                }
-            )
-        if name == "place_advanced_order":
-            return wrap({"id": OCO_ID, "state": "active"})
-        if name == "get_advanced_orders":
-            legs = [
-                {
-                    "order": {
-                        "id": "leg-tp",
-                        "type": "limit",
-                        "price": "110",
-                        "state": "cancelled",
+        reply = getattr(self, f"_{name}", None)
+        if reply is None:
+            raise AssertionError(name)
+        return reply(args)
+
+    def _get_accounts(self, args):
+        return wrap(
+            {
+                "accounts": [
+                    {
+                        "account_number": ACCT,
+                        "rhs_account_number": RHS,
+                        "agentic_allowed": True,
                     }
-                },
-                {
-                    "order": {
-                        "id": "leg-sl",
-                        "type": "market",
-                        "trigger": "stop",
-                        "stop_price": "95",
-                        "state": self.leg_state,
-                        "average_price": "94.90",
+                ]
+            }
+        )
+
+    def _review_advanced_order(self, args):
+        return wrap(
+            {
+                "quote_data": {"last_trade_price": "100"},
+                "customer_approval_required": False,
+            }
+        )
+
+    def _place_advanced_order(self, args):
+        return wrap({"id": OCO_ID, "state": "active"})
+
+    def _get_advanced_orders(self, args):
+        legs = [
+            {
+                "order": {
+                    "id": "leg-tp",
+                    "type": "limit",
+                    "price": "110",
+                    "state": "cancelled",
+                }
+            },
+            {
+                "order": {
+                    "id": "leg-sl",
+                    "type": "market",
+                    "trigger": "stop",
+                    "stop_price": "95",
+                    "state": self.leg_state,
+                    "average_price": "94.90",
+                }
+            },
+        ]
+        return wrap(
+            {
+                "advanced_orders": [
+                    {"id": OCO_ID, "state": "active", "advanced_order_links": legs}
+                ]
+            }
+        )
+
+    def _get_trade_approval_setting(self, args):
+        return wrap(
+            {"setting": {"account_number": ACCT, "human_must_approve_trades": True}}
+        )
+
+    def _get_trade_approvals(self, args):
+        return wrap(
+            {
+                "approvals": [
+                    {
+                        "approval_id": "ap1",
+                        "state": "PENDING",
+                        "title": "Buy 1 AAPL",
+                        "summary_lines": ["Limit $100"],
+                        "created_at": "2026-12-07T15:00:00Z",
                     }
-                },
-            ]
-            return wrap(
-                {
-                    "advanced_orders": [
-                        {"id": OCO_ID, "state": "active", "advanced_order_links": legs}
-                    ]
-                }
-            )
-        if name == "get_trade_approval_setting":
-            return wrap(
-                {"setting": {"account_number": ACCT, "human_must_approve_trades": True}}
-            )
-        if name == "get_trade_approvals":
-            return wrap(
-                {
-                    "approvals": [
-                        {
-                            "approval_id": "ap1",
-                            "state": "PENDING",
-                            "title": "Buy 1 AAPL",
-                            "summary_lines": ["Limit $100"],
-                            "created_at": "2026-12-07T15:00:00Z",
-                        }
-                    ]
-                }
-            )
-        if name == "decline_trade_approval":
-            return wrap({"approval_id": args["approval_id"], "state": "declined"})
-        if name == "get_equity_orders":
-            return wrap(
-                {
-                    "orders": [{"id": "o1", "symbol": "AAPL"}],
-                    "next": "" if args.get("cursor") else "c2",
-                }
-                if not args.get("cursor")
-                else {"orders": [{"id": "o2", "symbol": "MSFT"}]}
-            )
-        if name == "get_realized_pnl":
-            return wrap(
-                {
-                    "total_returns": "25.50",
-                    "total_rate_of_return": "1.2",
-                    "data_points": [{"number_of_trades": 2}, {"number_of_trades": 1}],
-                }
-            )
-        if name == "get_pnl_trade_history":
-            return wrap({"trades": [{"symbol": "AAPL"}], "next_cursor": ""})
-        raise AssertionError(name)
+                ]
+            }
+        )
+
+    def _decline_trade_approval(self, args):
+        return wrap({"approval_id": args["approval_id"], "state": "declined"})
+
+    def _get_equity_orders(self, args):
+        return wrap(
+            {
+                "orders": [{"id": "o1", "symbol": "AAPL"}],
+                "next": "" if args.get("cursor") else "c2",
+            }
+            if not args.get("cursor")
+            else {"orders": [{"id": "o2", "symbol": "MSFT"}]}
+        )
+
+    def _get_realized_pnl(self, args):
+        return wrap(
+            {
+                "total_returns": "25.50",
+                "total_rate_of_return": "1.2",
+                "data_points": [{"number_of_trades": 2}, {"number_of_trades": 1}],
+            }
+        )
+
+    def _get_pnl_trade_history(self, args):
+        return wrap({"trades": [{"symbol": "AAPL"}], "next_cursor": ""})
 
 
 def test_robinhood_protective_order_round_trip():
     replies = RobinhoodReplies()
     gateway = RobinhoodMCPGateway(replies)
-    assert run(gateway.review_protective_order("aapl", 3, 110.0, 95.0)).approved
+    assert run(
+        gateway.review_protective_order(ExitBracket("aapl", 3, 110.0, 95.0))
+    ).approved
     receipt = run(
-        gateway.place_protective_order("aapl", 3, 110.0, 95.0, ref_id="oco_p1")
+        gateway.place_protective_order(
+            ExitBracket("aapl", 3, 110.0, 95.0), ref_id="oco_p1"
+        )
     )
     assert receipt.broker_order_id == OCO_ID
     assert replies.calls[2] == (

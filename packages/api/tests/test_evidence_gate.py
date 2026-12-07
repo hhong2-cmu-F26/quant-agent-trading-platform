@@ -4,6 +4,9 @@ from test_research_bridge_service import setup as bridge_setup
 from test_research_graph import TOOLS, scripted_pair
 from test_research_parameters import attach_eval
 from test_research_service import make_service
+from trading_platform_api.research.service import RunOptions
+from trading_platform_api.research.graph.build import GraphHooks
+from trading_platform_api.core.models import StrategyParameterChange
 from trading_platform_api.strategies.parameter_governance import (
     ParameterGovernanceService,
 )
@@ -128,7 +131,7 @@ def test_wrapped_tools_label_and_record_their_results():
 def test_graph_records_evidence_and_shows_the_index_to_the_portfolio_manager():
     llms = scripted_pair()
     evidence = EvidenceLedger()
-    graph = build_research_graph(llms, TOOLS, evidence=evidence)
+    graph = build_research_graph(llms, TOOLS, hooks=GraphHooks(evidence=evidence))
     final = graph.invoke(initial_state("AAPL", "2025-01-02"), {"recursion_limit": 100})
 
     tools = sorted(item.tool for item in evidence.items())
@@ -171,7 +174,7 @@ def test_research_run_records_the_gate_and_the_bridge_holds_a_failed_decision():
         [{"text": "Market data shows a close of 999.99.", "evidence": ["E1"]}],
     )
     service = make_service(store, llms)
-    run = service.analyze("AAPL", trade_date="2025-01-02", agent_id=agent.id)
+    run = service.analyze("AAPL", "2025-01-02", RunOptions(agent_id=agent.id))
 
     assert run.evidence and run.evidence[0]["id"] == "E1"
     assert not run.evidence_gate["passed"]
@@ -194,7 +197,7 @@ def test_research_run_records_the_gate_and_the_bridge_holds_a_failed_decision():
 def test_a_supported_decision_goes_on_to_a_proposal():
     store, agent, _, _, bridge = bridge_setup()
     service = make_service(store, scripted_pair())
-    run = service.analyze("AAPL", trade_date="2025-01-02", agent_id=agent.id)
+    run = service.analyze("AAPL", "2025-01-02", RunOptions(agent_id=agent.id))
     assert run.evidence_gate["passed"], run.evidence_gate["reasons"]
     assert bridge.propose(run.id)["action"] == "buy"
 
@@ -203,8 +206,18 @@ def test_the_minimum_cited_share_goes_through_parameter_approval():
     store, agent, _, _, _ = bridge_setup()
     governance = ParameterGovernanceService(store)
     with pytest.raises(ValueError):
-        governance.propose("llm_multi_agent_v1", {"evidence_min_cited_share": 1.5})
-    change = governance.propose("llm_multi_agent_v1", {"evidence_min_cited_share": 0.4})
+        governance.propose(
+            StrategyParameterChange(
+                strategy_id="llm_multi_agent_v1",
+                proposed_parameters={"evidence_min_cited_share": 1.5},
+            )
+        )
+    change = governance.propose(
+        StrategyParameterChange(
+            strategy_id="llm_multi_agent_v1",
+            proposed_parameters={"evidence_min_cited_share": 0.4},
+        )
+    )
     attach_eval(store, change)
     governance.approve(change.id)
 
@@ -216,7 +229,7 @@ def test_the_minimum_cited_share_goes_through_parameter_approval():
         ],
     )
     run = make_service(store, llms).analyze(
-        "AAPL", trade_date="2025-01-02", agent_id=agent.id
+        "AAPL", "2025-01-02", RunOptions(agent_id=agent.id)
     )
     assert run.evidence_gate["min_cited_share"] == 0.4 and run.evidence_gate["passed"]
 
@@ -237,7 +250,7 @@ def test_report_shows_the_check_and_the_evidence():
     )
     report = render_report(
         make_service(store, llms).analyze(
-            "AAPL", trade_date="2025-01-02", agent_id=agent.id
+            "AAPL", "2025-01-02", RunOptions(agent_id=agent.id)
         )
     )
     assert "### Evidence Check" in report and "held the decision (REVIEW)" in report

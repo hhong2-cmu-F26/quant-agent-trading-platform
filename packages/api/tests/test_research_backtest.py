@@ -4,6 +4,7 @@ import pytest
 
 from trading_platform_api.core.market_data import PriceBar
 from trading_platform_api.research.evals.backtest import (
+    BacktestGrid,
     STRATEGY_ID,
     backtest_summary,
     run_research_backtest,
@@ -35,7 +36,7 @@ def test_backtest_runs_grid_settles_and_records_decision_metrics():
     service = make_service(store)
     add_spy(store)
     record = run_research_backtest(
-        service, ["aapl"], "2024-12-02", "2024-12-13", every_n_days=7
+        service, BacktestGrid(["aapl"], "2024-12-02", "2024-12-13", every_n_days=7)
     )
 
     assert record.strategy_id == STRATEGY_ID and record.symbol == "AAPL"
@@ -65,14 +66,18 @@ def test_backtest_rejects_oversized_or_empty_grids():
     with pytest.raises(ValueError, match="over the limit"):
         run_research_backtest(
             service,
-            ["AAPL", "MSFT"],
-            "2024-01-01",
-            "2024-12-31",
-            every_n_days=1,
-            max_cells=10,
+            BacktestGrid(
+                ["AAPL", "MSFT"],
+                "2024-01-01",
+                "2024-12-31",
+                every_n_days=1,
+                max_cells=10,
+            ),
         )
     with pytest.raises(ValueError, match="no trading days"):
-        run_research_backtest(service, ["AAPL"], "2024-12-07", "2024-12-08")
+        run_research_backtest(
+            service, BacktestGrid(["AAPL"], "2024-12-07", "2024-12-08")
+        )
 
 
 def test_research_backtest_worker_task():

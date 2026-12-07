@@ -179,16 +179,26 @@ def pkce_pair() -> tuple[str, str]:
     return verifier, challenge
 
 
-def authorize_url(
-    server: AuthServer, client_id: str, redirect_uri: str, challenge: str, state: str
-) -> str:
+@dataclass(frozen=True)
+class SignIn:
+    """One browser sign-in: the client, where the browser comes back, and the PKCE
+    verifier/challenge and state that tie the reply to this attempt."""
+
+    client_id: str
+    redirect_uri: str
+    verifier: str
+    challenge: str
+    state: str
+
+
+def authorize_url(server: AuthServer, sign_in: SignIn) -> str:
     query = {
         "response_type": "code",
-        "client_id": client_id,
-        "redirect_uri": redirect_uri,
-        "code_challenge": challenge,
+        "client_id": sign_in.client_id,
+        "redirect_uri": sign_in.redirect_uri,
+        "code_challenge": sign_in.challenge,
         "code_challenge_method": "S256",
-        "state": state,
+        "state": sign_in.state,
         "resource": server.resource,
     }
     if server.scopes:
@@ -269,12 +279,7 @@ def check_callback(params: dict[str, str] | None, state: str, issuer: str) -> st
 
 
 def exchange_code(
-    server: AuthServer,
-    client_id: str,
-    code: str,
-    redirect_uri: str,
-    verifier: str,
-    http: httpx.Client,
+    server: AuthServer, sign_in: SignIn, code: str, http: httpx.Client
 ) -> dict[str, Any]:
     response = http.post(
         server.token_endpoint,
@@ -282,9 +287,9 @@ def exchange_code(
         data={
             "grant_type": "authorization_code",
             "code": code,
-            "redirect_uri": redirect_uri,
-            "client_id": client_id,
-            "code_verifier": verifier,
+            "redirect_uri": sign_in.redirect_uri,
+            "client_id": sign_in.client_id,
+            "code_verifier": sign_in.verifier,
             "resource": server.resource,
         },
     )
@@ -302,36 +307,53 @@ def exchange_code(
     return body
 
 
+@dataclass
+class LoginSettings:
+    """How ``login`` runs: whether it opens the browser, how long it waits, a client
+    id to reuse instead of registering one, and (for tests) the HTTP client,
+    callback listener and output."""
+
+    open_browser: bool = True
+    timeout: float = 300.0
+    client_id: str | None = None
+    http: httpx.Client | None = None
+    listener: CallbackListener | None = None
+    out: Any = print
+
+
 def login(
-    endpoint: str,
-    path: Path,
-    open_browser: bool = True,
-    timeout: float = 300.0,
-    http: httpx.Client | None = None,
-    listener: CallbackListener | None = None,
-    client_id: str | None = None,
-    out=print,
+    endpoint: str, path: Path, settings: LoginSettings | None = None
 ) -> dict[str, Any]:
-    http = http or httpx.Client(timeout=30.0, follow_redirects=False)
+    settings = settings or LoginSettings()
+    out = settings.out
+    http = settings.http or httpx.Client(timeout=30.0, follow_redirects=False)
     server = discover(endpoint, http)
-    listener = listener or CallbackListener()
+    listener = settings.listener or CallbackListener()
     try:
-        client_id = client_id or register_client(server, listener.redirect_uri, http)
+        client_id = settings.client_id or register_client(
+            server, listener.redirect_uri, http
+        )
         verifier, challenge = pkce_pair()
-        state = secrets.token_urlsafe(24)
-        url = authorize_url(server, client_id, listener.redirect_uri, challenge, state)
+        sign_in = SignIn(
+            client_id,
+            listener.redirect_uri,
+            verifier,
+            challenge,
+            secrets.token_urlsafe(24),
+        )
+        url = authorize_url(server, sign_in)
         out(
             "Sign in to the broker in your browser. If it did not open, visit:\n  "
             + url
         )
-        if open_browser:
+        if settings.open_browser:
             webbrowser.open(url)
-        code = check_callback(listener.wait(timeout), state, server.issuer)
+        code = check_callback(
+            listener.wait(settings.timeout), sign_in.state, server.issuer
+        )
     finally:
         listener.close()
-    tokens = exchange_code(
-        server, client_id, code, listener.redirect_uri, verifier, http
-    )
+    tokens = exchange_code(server, sign_in, code, http)
     credentials = {
         "endpoint": endpoint,
         "token_url": server.token_endpoint,
@@ -382,9 +404,11 @@ def main(argv: list[str] | None = None) -> int:
         login(
             args.endpoint,
             path,
-            open_browser=not args.no_browser,
-            timeout=args.timeout,
-            client_id=args.client_id,
+            LoginSettings(
+                open_browser=not args.no_browser,
+                timeout=args.timeout,
+                client_id=args.client_id,
+            ),
         )
     except (MCPProtocolError, httpx.HTTPError) as exc:
         print(f"Sign-in failed: {exc}", file=sys.stderr)

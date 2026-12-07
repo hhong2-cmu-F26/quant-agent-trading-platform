@@ -5,6 +5,8 @@ import pytest
 from test_research_backtest import add_spy
 from test_research_graph import scripted_pair
 from test_research_service import _Ticker, make_service
+from trading_platform_api.research.service import ResearchSetup
+from trading_platform_api.core.models import CaseReview, StrategyParameterChange
 from trading_platform_api.ops.agent_os import AgentOS
 from trading_platform_api.broker.gateway import MockRobinhoodGateway
 from trading_platform_api.data.vendors.yahoo_research import YahooResearchVendor
@@ -27,9 +29,13 @@ from trading_platform_api.trading.orders import OrderWorkflow
 from trading_platform_api.strategies.parameter_governance import (
     ParameterGovernanceService,
 )
-from trading_platform_api.research.evals.backtest import run_research_backtest
+from trading_platform_api.research.evals.backtest import (
+    BacktestGrid,
+    run_research_backtest,
+)
 from trading_platform_api.research.bridge.plan import STRATEGY_ID
 from trading_platform_api.research.evals.golden import (
+    MiningPlan,
     classify,
     mine_golden_cases,
     review_case,
@@ -46,9 +52,12 @@ from trading_platform_api.trading.risk import RiskEngine
 from trading_platform_api.core.sqlite_store import SQLiteStore
 from trading_platform_api.core.store import InMemoryStore, document_id
 from trading_platform_api.ops.worker import build_default_worker
+from builders import REQUIRED, with_defaults
 
 
-def settled(store, symbol, trade_date, rating, alpha):
+def settled(store, symbol, trade_date, **fields):
+    f = with_defaults({"rating": REQUIRED, "alpha": REQUIRED}, fields)
+    rating, alpha = f.rating, f.alpha
     run = store.save_research_run(
         ResearchRun(
             symbol=symbol,
@@ -97,10 +106,10 @@ def seeded(store):
             ),
         ]
     )
-    win = settled(store, "AAPL", "2024-12-02", "Overweight", 0.06)
-    loss = settled(store, "AAPL", "2024-12-09", "Buy", -0.04)
-    missed = settled(store, "AAPL", "2024-12-16", "Hold", 0.05)
-    settled(store, "AAPL", "2024-12-23", "Buy", 0.001)  # noise
+    win = settled(store, "AAPL", "2024-12-02", rating="Overweight", alpha=0.06)
+    loss = settled(store, "AAPL", "2024-12-09", rating="Buy", alpha=-0.04)
+    missed = settled(store, "AAPL", "2024-12-16", rating="Hold", alpha=0.05)
+    settled(store, "AAPL", "2024-12-23", rating="Buy", alpha=0.001)  # noise
     return service, win, loss, missed
 
 
@@ -209,12 +218,12 @@ def test_review_moves_cases_in_and_out_of_the_set():
     seeded(store)
     mine_golden_cases(store)
     first, second, _ = store.list_golden_cases()
-    review_case(store, first.id, True, reviewed_by="op")
-    review_case(store, second.id, False, note="earnings gap")
+    review_case(store, first.id, CaseReview(approve=True, reviewed_by="op"))
+    review_case(store, second.id, CaseReview(approve=False, note="earnings gap"))
     assert [c.id for c in store.list_golden_cases(status="approved")] == [first.id]
     assert store.get_golden_case(second.id).review_note == "earnings gap"
     with pytest.raises(ValueError, match="not found"):
-        review_case(store, "golden_missing", True)
+        review_case(store, "golden_missing", CaseReview(approve=True))
 
 
 def offline_service(store):
@@ -234,13 +243,15 @@ def offline_service(store):
 
     return ResearchService(
         store,
-        llm_factory=scripted_pair,
-        settings=LLMSettings(provider="scripted"),
-        research_vendor=Broken(
-            ticker_factory=lambda s: _Ticker(), search=lambda q, n: []
-        ),
-        profile_lookup=lambda s: (_ for _ in ()).throw(
-            AssertionError("identity looked up")
+        ResearchSetup(
+            llm_factory=scripted_pair,
+            settings=LLMSettings(provider="scripted"),
+            research_vendor=Broken(
+                ticker_factory=lambda s: _Ticker(), search=lambda q, n: []
+            ),
+            profile_lookup=lambda s: (_ for _ in ()).throw(
+                AssertionError("identity looked up")
+            ),
         ),
     )
 
@@ -252,7 +263,7 @@ def approved_set():
     target = InMemoryStore()
     for case in source.list_golden_cases():
         target.save_golden_case(case)
-        review_case(target, case.id, True)
+        review_case(target, case.id, CaseReview(approve=True))
     return target
 
 
@@ -312,7 +323,11 @@ def test_change_is_approved_only_with_its_eval_and_shows_the_active_one():
     service = offline_service(store)
     governance = ParameterGovernanceService(store)
     baseline = run_golden_eval(service)
-    change = governance.propose(STRATEGY_ID, {"max_debate_rounds": 2})
+    change = governance.propose(
+        StrategyParameterChange(
+            strategy_id=STRATEGY_ID, proposed_parameters={"max_debate_rounds": 2}
+        )
+    )
 
     view = approval_view(store, change)
     assert (
@@ -353,7 +368,11 @@ def test_eval_with_other_parameters_does_not_count_for_a_change():
     store = approved_set()
     service = offline_service(store)
     governance = ParameterGovernanceService(store)
-    change = governance.propose(STRATEGY_ID, {"max_debate_rounds": 2})
+    change = governance.propose(
+        StrategyParameterChange(
+            strategy_id=STRATEGY_ID, proposed_parameters={"max_debate_rounds": 2}
+        )
+    )
     other = run_golden_eval(service, parameters={"max_debate_rounds": 3})
     change.evidence = {"eval_run_id": other.id}
     store.save_parameter_change(change)
@@ -403,15 +422,26 @@ def test_backtest_decisions_become_candidates():
     store = InMemoryStore()
     service = make_service(store)
     add_spy(store)
-    run_research_backtest(service, ["AAPL"], "2024-12-02", "2024-12-13", every_n_days=7)
-    assert mine_golden_cases(store, threshold=0.001)["by_selection"]["clear_win"] == 2
+    run_research_backtest(
+        service, BacktestGrid(["AAPL"], "2024-12-02", "2024-12-13", every_n_days=7)
+    )
+    assert (
+        mine_golden_cases(store, MiningPlan(threshold=0.001))["by_selection"][
+            "clear_win"
+        ]
+        == 2
+    )
 
 
 def test_an_eval_with_failed_cases_does_not_count_for_a_change():
     store = approved_set()
     service = offline_service(store)
     governance = ParameterGovernanceService(store)
-    change = governance.propose(STRATEGY_ID, {"max_debate_rounds": 2})
+    change = governance.propose(
+        StrategyParameterChange(
+            strategy_id=STRATEGY_ID, proposed_parameters={"max_debate_rounds": 2}
+        )
+    )
 
     class Failing:
         def analyze(self, *args, **kwargs):

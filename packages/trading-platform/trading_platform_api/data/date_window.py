@@ -12,7 +12,16 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+
+
+@dataclass(frozen=True)
+class DateRange:
+    """An inclusive window of yyyy-mm-dd days."""
+
+    start: str
+    end: str
 
 
 def to_utc(dt: datetime) -> datetime:
@@ -57,9 +66,7 @@ def is_historical(run_date) -> bool:
     return bool(run_date) and str(run_date) < get_current_date()
 
 
-def coverage_gap(
-    dates, start_date: str, end_date: str, source: str, subject: str
-) -> str | None:
+def coverage_gap(dates, window: DateRange, source: str, subject: str) -> str | None:
     """Placeholder for a window a feed did not fully observe, else None.
 
     Yahoo news and the Reddit and StockTwits feeds return their latest items
@@ -73,6 +80,7 @@ def coverage_gap(
     returned newest-first and unbroken in time; a merged or relevance-ranked
     result passes no dates, leaving only the present as the bound.
     """
+    start_date, end_date = window.start, window.end
     now = datetime.now(UTC)
     oldest = min((to_utc(d) for d in dates if d is not None), default=now)
     if datetime.strptime(end_date, "%Y-%m-%d").date() > now.date():

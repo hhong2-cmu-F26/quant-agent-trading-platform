@@ -10,13 +10,14 @@ from ..context import (
 from ..schemas import ResearchPlan, render_research_plan
 from ..structured import (
     NO_EXTERNAL_TOOLS,
-    bind_structured,
-    invoke_structured_or_freetext,
+    StructuredWriter,
 )
 
 
 def create_research_manager(llm):
-    structured_llm = bind_structured(llm, ResearchPlan, "Research Manager")
+    writer = StructuredWriter(
+        llm, ResearchPlan, render_research_plan, "Research Manager"
+    )
 
     def research_manager_node(state) -> dict:
         instrument_context = get_instrument_context_from_state(state)
@@ -55,13 +56,7 @@ Write these sections, in this order, starting with the recommendation on its own
 
 {NO_EXTERNAL_TOOLS}""" + get_language_instruction()
 
-        investment_plan = invoke_structured_or_freetext(
-            structured_llm,
-            llm,
-            prompt,
-            render_research_plan,
-            "Research Manager",
-        )
+        investment_plan = writer.write(prompt)
 
         new_investment_debate_state = {
             "history": investment_debate_state.get("history", ""),

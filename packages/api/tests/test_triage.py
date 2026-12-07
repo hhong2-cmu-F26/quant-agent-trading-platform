@@ -8,6 +8,7 @@ from trading_platform_api.ops.agent_os import AgentOS
 from trading_platform_api.broker.gateway import MockRobinhoodGateway
 from trading_platform_api.core.market_data import PriceBar
 from trading_platform_api.core.models import (
+    CaseReview,
     Agent,
     AgentRole,
     AgentTask,
@@ -338,7 +339,7 @@ def test_confirmed_incidents_become_cases_and_replay_from_recorded_results():
     )
     with pytest.raises(ValueError, match="no approved triage cases"):
         run_triage_eval(agent)
-    review_triage_case(store, case.id, True, reviewed_by="op")
+    review_triage_case(store, case.id, CaseReview(approve=True, reviewed_by="op"))
 
     # The replay serves recorded results, so changing the live records changes nothing.
     store.save_price_bars(

@@ -13,6 +13,7 @@ from trading_platform_api.trading.execution_policy import (
     ExecutionPolicyConfig,
 )
 from trading_platform_api.core.models import (
+    StrategyParameterChange,
     BrokerReview,
     CreditTierState,
     OrderProposal,
@@ -24,7 +25,11 @@ from trading_platform_api.core.models import (
     utc_now,
 )
 from trading_platform_api.research.bridge import service as bridge_service
-from trading_platform_api.research.bridge.plan import BridgeAction, plan_order
+from trading_platform_api.research.bridge.plan import (
+    BridgeAction,
+    OrderContext,
+    plan_order,
+)
 from trading_platform_api.research.credit.ledger import (
     PORTFOLIO_MANAGER,
     CreditConfig,
@@ -124,11 +129,10 @@ def run_for(rating="Buy"):
 
 def test_the_bridge_sizes_by_tier_and_marks_the_proposal():
     run = run_for()
-    full = plan_order(run, agent_id="a", reference_price=100.0)
+    full = plan_order(run, OrderContext(agent_id="a", reference_price=100.0))
     watch = plan_order(
         run,
-        agent_id="a",
-        reference_price=100.0,
+        OrderContext(agent_id="a", reference_price=100.0),
         sizing={"key": KEY, "tier": "watch", "multiplier": 0.5},
     )
     assert watch.request.quantity == full.request.quantity // 2
@@ -137,17 +141,14 @@ def test_the_bridge_sizes_by_tier_and_marks_the_proposal():
     assert full.request.credit_tier is None
     shadow = plan_order(
         run,
-        agent_id="a",
-        reference_price=100.0,
+        OrderContext(agent_id="a", reference_price=100.0),
         sizing={"key": KEY, "tier": "probation", "multiplier": 0.0},
     )
     assert shadow.action == BridgeAction.NONE and "shadow only" in shadow.reason
     # a sell lowers risk, so probation lets it through
     sell = plan_order(
         run_for("Sell"),
-        agent_id="a",
-        reference_price=100.0,
-        position_quantity=5,
+        OrderContext(agent_id="a", reference_price=100.0, position_quantity=5),
         sizing={"key": KEY, "tier": "probation", "multiplier": 0.0},
     )
     assert sell.action == BridgeAction.SELL and sell.request.credit_tier == "probation"
@@ -248,7 +249,11 @@ def test_turning_sizing_on_needs_the_history():
     store = approved_set()
     service = offline_service(store)
     governance = ParameterGovernanceService(store)
-    change = governance.propose(STRATEGY_ID, {"credit_mode": "size"})
+    change = governance.propose(
+        StrategyParameterChange(
+            strategy_id=STRATEGY_ID, proposed_parameters={"credit_mode": "size"}
+        )
+    )
     run_golden_eval(service, change_id=change.id)
     run_golden_eval(service)
     with pytest.raises(ValueError, match="40 trading days of credit history"):

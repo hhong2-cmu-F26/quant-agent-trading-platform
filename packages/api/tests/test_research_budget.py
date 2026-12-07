@@ -4,6 +4,7 @@ from langchain_core.messages import AIMessage
 from test_research_graph import scripted_pair
 from test_research_memory import completed_run
 from test_research_service import make_service
+from trading_platform_api.research.service import RunOptions
 from trading_platform_api.research.llm.budget import (
     BudgetExceeded,
     RunGuard,
@@ -42,7 +43,7 @@ def service(store, **settings):
 
 def test_run_records_token_usage_and_call_digests():
     store = InMemoryStore()
-    run = service(store).analyze("AAPL", trade_date="2025-01-02", analysts=["market"])
+    run = service(store).analyze("AAPL", "2025-01-02", RunOptions(analysts=["market"]))
     assert run.usage["call_count"] > 0
     assert run.usage["total_tokens"] == 110 * run.usage["call_count"]
     assert len(run.usage["calls"][0]["prompt_sha256"]) == 64
@@ -59,7 +60,7 @@ def test_daily_budget_stops_a_run_midway_then_refuses_new_ones():
     store = InMemoryStore()
     svc = service(store, daily_token_budget=300)
     with pytest.raises(BudgetExceeded):
-        svc.analyze("AAPL", trade_date="2025-01-02", analysts=["market"])
+        svc.analyze("AAPL", "2025-01-02", RunOptions(analysts=["market"]))
     failed = store.list_research_runs()[0]
     assert (
         failed.status == "failed"
@@ -67,7 +68,7 @@ def test_daily_budget_stops_a_run_midway_then_refuses_new_ones():
         and failed.usage["total_tokens"] >= 300
     )
     with pytest.raises(BudgetExceeded, match="used today"):
-        svc.analyze("AAPL", trade_date="2025-01-03", analysts=["market"])
+        svc.analyze("AAPL", "2025-01-03", RunOptions(analysts=["market"]))
     assert len(store.list_research_runs()) == 1
     assert store.list_audit_events()[-1]["event_type"] == "research_budget_exhausted"
 
@@ -79,7 +80,7 @@ def test_run_charges_reflection_before_starting_the_graph(monkeypatch):
     monkeypatch.setattr(svc.memory, "returns", lambda *args: (0.1, 0.02, "2025-01-09"))
 
     with pytest.raises(BudgetExceeded):
-        svc.analyze("AAPL", trade_date="2025-01-10", analysts=["market"])
+        svc.analyze("AAPL", "2025-01-10", RunOptions(analysts=["market"]))
     assert store.get_decision_outcome(earlier.id) is not None
     failed = store.list_research_runs()[0]
     assert failed.status == "failed"
@@ -101,7 +102,7 @@ def test_standalone_reflection_spend_persists_and_blocks_new_runs(monkeypatch):
 
     freshly_started = service(store, daily_token_budget=110)
     with pytest.raises(BudgetExceeded, match="used today"):
-        freshly_started.analyze("AAPL", trade_date="2025-01-10", analysts=["market"])
+        freshly_started.analyze("AAPL", "2025-01-10", RunOptions(analysts=["market"]))
 
 
 def test_run_time_limit():

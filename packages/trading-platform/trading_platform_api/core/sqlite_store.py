@@ -12,8 +12,9 @@ from .models import OrderProposal, ResearchDocument, ResearchRun, utc_now
 from .store import (
     ModelT,
     RecordStore,
+    ALL_TIME,
+    PublishedWindow,
     bars_as_of,
-    filter_documents,
     prepare_price_bar_batch,
 )
 
@@ -124,8 +125,7 @@ class SQLiteStore(RecordStore):
         self,
         symbol: str,
         kind: str,
-        as_of: datetime | None = None,
-        since: datetime | None = None,
+        published: PublishedWindow = ALL_TIME,
         limit: int = 50,
     ) -> list[ResearchDocument]:
         with self._connect() as conn:
@@ -136,7 +136,7 @@ class SQLiteStore(RecordStore):
         documents = [
             ResearchDocument.model_validate_json(row["payload_json"]) for row in rows
         ]
-        return filter_documents(documents, symbol, kind, as_of, since, limit)
+        return published.select(documents, symbol, kind, limit)
 
     def list_research_document_symbols(self, kind: str) -> list[str]:
         """Symbols with at least one stored document of ``kind`` (ids are kind:SYMBOL:hash)."""

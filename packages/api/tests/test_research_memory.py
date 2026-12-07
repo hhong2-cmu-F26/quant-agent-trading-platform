@@ -43,7 +43,7 @@ def make_memory(store):
     reflector = Reflector(
         ScriptedChatModel(responder=lambda m, t: "Lesson: momentum held.")
     )
-    return DecisionMemory(store, toolkit, lambda: reflector, holding_days=5)
+    return DecisionMemory(store, toolkit, lambda: reflector)
 
 
 def completed_run(store, symbol="AAPL", trade_date="2025-01-02", rating="Buy"):

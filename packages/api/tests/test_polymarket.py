@@ -12,9 +12,14 @@ import pytest
 import requests
 
 from trading_platform_api.data.vendors import polymarket
+from builders import REQUIRED, with_defaults
 
 
-def _market(question, prob, *, volume, end_date, closed=False, wk=None):
+def _market(question, prob, **fields):
+    f = with_defaults(
+        {"volume": REQUIRED, "end_date": REQUIRED, "closed": False, "wk": None}, fields
+    )
+    volume, end_date, closed, wk = f.volume, f.end_date, f.closed, f.wk
     return {
         "question": question,
         "outcomes": '["Yes", "No"]',

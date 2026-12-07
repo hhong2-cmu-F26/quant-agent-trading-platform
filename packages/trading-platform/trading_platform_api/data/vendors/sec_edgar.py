@@ -21,6 +21,7 @@ import json
 import logging
 import os
 import time
+from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 
@@ -177,22 +178,27 @@ def _span_index(fact: dict, spans: tuple[tuple[int, int], ...]) -> int | None:
     return next((i for i, (low, high) in enumerate(spans) if low <= days <= high), None)
 
 
+@dataclass(frozen=True)
+class _Periods:
+    """Which filed periods count: a duration fact must cover one of ``spans``
+    (an instant fact has no span and serves any), and with ``forms`` only periods
+    a filing of those forms reports are kept."""
+
+    spans: tuple[tuple[int, int], ...]
+    forms: tuple[str, ...] = ()
+
+
 def _as_of(
-    facts: dict,
-    tags: tuple[str, ...],
-    as_of_date: str,
-    spans: tuple[tuple[int, int], ...],
-    forms: tuple[str, ...] = (),
+    facts: dict, tags: tuple[str, ...], as_of_date: str, periods: _Periods
 ) -> tuple[dict, str]:
     """({(period end, span index): value}, unit) for the tags the filer reports, as known then.
 
     A period reported more than once takes its latest filing on or before the
     date, so an amendment counts from the day it was filed and not before. The
     unit comes from the filing: most lines are USD, earnings per share are
-    USD/shares, and scaling those alike would print a real figure as zero. A
-    duration fact (revenue, cash flow) must cover one of ``spans``; an instant
-    fact (a balance) has no span and serves any.
+    USD/shares, and scaling those alike would print a real figure as zero.
     """
+    spans, forms = periods.spans, periods.forms
     values: dict[tuple[str, int], float] = {}
     chosen_unit = "USD"
     # Tags are tried in order and a period keeps the first one that reports it:
@@ -221,26 +227,40 @@ def _as_of(
     return dict(sorted(values.items())), chosen_unit
 
 
-def _statement(kind: str, ticker: str, freq: str, as_of_date: str, title: str) -> str:
-    as_of_date = as_of_date or datetime.now().strftime("%Y-%m-%d")
+_TITLES = {
+    "balance_sheet": "Balance Sheet",
+    "income_statement": "Income Statement",
+    "cashflow": "Cash Flow Statement",
+}
+
+
+def _us_gaap_facts(ticker: str) -> dict:
     cik = cik_for(ticker)
     if cik is None:
         raise NoMarketDataError(ticker, ticker, "not a US SEC filer")
-
     facts = _cached_json(_FACTS_URL.format(cik=cik), f"CIK{cik}.json")
     us_gaap = (facts.get("facts") or {}).get("us-gaap")
     if not us_gaap:
         raise NoMarketDataError(ticker, ticker, "US filer with no us-gaap facts")
+    return us_gaap
 
-    quarterly = freq.lower() == "quarterly"
-    if quarterly:
+
+def _columns(freq: str) -> tuple[_Periods, list[str]]:
+    """The periods a ``freq`` statement shows, and each span's column suffix."""
+    if freq.lower() == "quarterly":
         spans = (_SPANS["quarterly"], *((low, high) for low, high, _ in _YEAR_TO_DATE))
         names = ["", *(f" ({months} months)" for _, _, months in _YEAR_TO_DATE)]
-    else:
-        spans, names = (_SPANS["annual"],), [""]
-    forms = () if quarterly else _ANNUAL_FORMS
+        return _Periods(spans), names
+    return _Periods((_SPANS["annual"],), _ANNUAL_FORMS), [""]
+
+
+def _statement(kind: str, ticker: str, freq: str, as_of_date: str) -> str:
+    title = _TITLES[kind]
+    as_of_date = as_of_date or datetime.now().strftime("%Y-%m-%d")
+    us_gaap = _us_gaap_facts(ticker)
+    filter_, names = _columns(freq)
     lines = {
-        label: _as_of(us_gaap, tags, as_of_date, spans, forms)
+        label: _as_of(us_gaap, tags, as_of_date, filter_)
         for label, tags in _STATEMENTS[kind]
     }
     # Each row takes the shortest span it reports for a period, and a column
@@ -267,38 +287,37 @@ def _statement(kind: str, ticker: str, freq: str, as_of_date: str, title: str) -
         f"# SEC EDGAR facts filed on or before {as_of_date}, at the values filed then\n\n"
     )
     rows = [",".join([""] + [end + names[index] for end, index in periods])]
-    for label, (values, unit) in lines.items():
-        # Every row spans the same columns, or a reader lines the table up wrong.
-        if not values:
-            rows.append(
-                ",".join(
-                    [label] + ["unavailable (not tagged by this filer)"] * len(periods)
-                )
-            )
-            continue
-        name = label if unit == "USD" else f"{label} ({unit})"
-        # Plain numbers: a thousands separator would split the CSV field.
-        cells = []
-        for end, index in periods:
-            value = (
-                values.get((end, index)) if chosen[label].get(end) == index else None
-            )
-            cells.append(
-                ""
-                if value is None
-                else f"{value / 1e6:.0f}"
-                if unit == "USD"
-                else f"{value:.2f}"
-            )
-        rows.append(",".join([name] + cells))
+    rows += [_row(label, line, chosen[label], periods) for label, line in lines.items()]
     return header + "\n".join(rows) + "\n"
+
+
+def _row(label: str, line: tuple[dict, str], chosen: dict, periods: list) -> str:
+    """One CSV row; every row spans the same columns, or a reader lines the table up wrong."""
+    values, unit = line
+    if not values:
+        return ",".join(
+            [label] + ["unavailable (not tagged by this filer)"] * len(periods)
+        )
+    name = label if unit == "USD" else f"{label} ({unit})"
+    # Plain numbers: a thousands separator would split the CSV field.
+    cells = []
+    for end, index in periods:
+        value = values.get((end, index)) if chosen.get(end) == index else None
+        cells.append(
+            ""
+            if value is None
+            else f"{value / 1e6:.0f}"
+            if unit == "USD"
+            else f"{value:.2f}"
+        )
+    return ",".join([name] + cells)
 
 
 def get_balance_sheet(
     ticker: str, freq: str = "quarterly", as_of_date: str | None = None
 ) -> str:
     """Balance sheet as filed on or before ``as_of_date``."""
-    return _statement("balance_sheet", ticker, freq, as_of_date, "Balance Sheet")
+    return _statement("balance_sheet", ticker, freq, as_of_date)
 
 
 def get_income_statement(
@@ -310,11 +329,11 @@ def get_income_statement(
     figure, and subtracting three separately filed quarters would invent a number
     with no filing date behind it.
     """
-    return _statement("income_statement", ticker, freq, as_of_date, "Income Statement")
+    return _statement("income_statement", ticker, freq, as_of_date)
 
 
 def get_cashflow(
     ticker: str, freq: str = "quarterly", as_of_date: str | None = None
 ) -> str:
     """Cash flow statement as filed on or before ``as_of_date``."""
-    return _statement("cashflow", ticker, freq, as_of_date, "Cash Flow Statement")
+    return _statement("cashflow", ticker, freq, as_of_date)

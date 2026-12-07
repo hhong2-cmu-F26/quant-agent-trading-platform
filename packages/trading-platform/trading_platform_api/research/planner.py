@@ -17,13 +17,13 @@ golden-set eval, and that eval must beat the fixed graph's
 from __future__ import annotations
 
 import math
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
 
 from pydantic import BaseModel, Field
 
-from ..core.store import Repository
+from ..core.store import PublishedWindow, Repository
 from .graph.build import ResearchGraphConfig
 from .parameters import SELECTION_KEY
 from .graph.structured import bind_structured, invoke_structured
@@ -87,12 +87,11 @@ def brief(store: Repository, symbol: str, trade_date: str) -> dict[str, Any]:
     news = store.list_research_documents(
         symbol,
         "news",
-        as_of=as_of,
-        since=as_of - timedelta(days=NEWS_DAYS),
+        published=PublishedWindow(since=as_of - timedelta(days=NEWS_DAYS), as_of=as_of),
         limit=MAX_NEWS_COUNT + 1,
     )
     fundamentals = store.list_research_documents(
-        symbol, "fundamentals", as_of=as_of, limit=1
+        symbol, "fundamentals", published=PublishedWindow(as_of=as_of), limit=1
     )
     return {
         "symbol": symbol,
@@ -122,12 +121,19 @@ def _prompt(facts: dict[str, Any], config: ResearchGraphConfig) -> str:
     )
 
 
+@dataclass(frozen=True)
+class PlanRequest:
+    """What the planner narrows: the approved graph ``config`` for one symbol and day."""
+
+    symbol: str
+    trade_date: str
+    config: ResearchGraphConfig
+
+
 def plan_analysts(
     llm: Any,
     store: Repository,
-    symbol: str,
-    trade_date: str,
-    config: ResearchGraphConfig,
+    request: PlanRequest,
     *,
     callbacks: list | None = None,
 ) -> tuple[ResearchGraphConfig, dict[str, Any]]:
@@ -136,6 +142,7 @@ def plan_analysts(
     The record holds the approved setup, the chosen one, the planner's reason and
     any error; on an error or an empty choice the approved setup is kept.
     """
+    config = request.config
     record: dict[str, Any] = {
         "mode": "dynamic",
         "approved_analysts": list(config.analysts),
@@ -146,7 +153,7 @@ def plan_analysts(
         "error": None,
     }
     try:
-        facts = brief(store, symbol, trade_date)
+        facts = brief(store, request.symbol, request.trade_date)
     except Exception as exc:  # noqa: BLE001 - a missing brief falls back to the fixed setup
         record["error"] = f"brief failed: {type(exc).__name__}: {exc}"
         return config, record

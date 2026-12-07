@@ -17,6 +17,7 @@ politician trades. Every method is point-in-time for its ``as_of`` date:
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
 
@@ -90,6 +91,17 @@ def _fmt(value: Any) -> str:
     if abs(number) >= 1e6:
         return f"{number / 1e6:,.2f}M"
     return f"{number:,.4f}".rstrip("0").rstrip(".")
+
+
+@dataclass(frozen=True)
+class IndicatorQuery:
+    """One technical indicator through a date: its name, how many daily values to
+    return, and the lookback period in bars (None for the indicator's default)."""
+
+    indicator: str
+    as_of_date: str
+    look_back_days: int = 30
+    period: int | None = None
 
 
 class RobinhoodResearchVendor:
@@ -398,16 +410,11 @@ class RobinhoodResearchVendor:
             )
         )
 
-    def technical_indicator(
-        self,
-        ticker: str,
-        indicator: str,
-        as_of_date: str,
-        look_back_days: int = 30,
-        period: int | None = None,
-    ) -> str:
+    def technical_indicator(self, ticker: str, query: IndicatorQuery) -> str:
         canonical = normalize_symbol(ticker)
-        indicator = indicator.strip().lower()
+        as_of_date, look_back_days = query.as_of_date, query.look_back_days
+        period = query.period
+        indicator = query.indicator.strip().lower()
         if indicator not in INDICATORS:
             return f"Unknown indicator {indicator!r}; choose one of: {', '.join(INDICATORS)}"
         as_of = date.fromisoformat(as_of_date)

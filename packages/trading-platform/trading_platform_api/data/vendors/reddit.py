@@ -29,7 +29,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from ..date_window import coverage_gap, in_window
+from ..date_window import DateRange, coverage_gap, in_window
 from ..symbols import crypto_base
 
 logger = logging.getLogger(__name__)
@@ -244,14 +244,16 @@ def _fetch_subreddit_rss(
     return posts
 
 
+# Posts shown per subreddit, and seconds to wait for the feed.
+LIMIT_PER_SUB = 5
+TIMEOUT_SECONDS = 10.0
+
+
 def fetch_reddit_posts(
     ticker: str,
     subreddits: Iterable[str] = DEFAULT_SUBREDDITS,
     *,
-    limit_per_sub: int = 5,
-    timeout: float = 10.0,
-    start_date: str | None = None,
-    end_date: str | None = None,
+    window: DateRange | None = None,
     screen=None,
 ) -> str:
     """Fetch recent Reddit posts mentioning ``ticker`` across finance
@@ -260,11 +262,10 @@ def fetch_reddit_posts(
     All subreddits are searched in one combined feed (``r/a+b+c``): anonymous
     RSS allows about one request per minute per IP, so a request per subreddit
     spent a back-off on almost every run. Each entry names its subreddit, and
-    posts are grouped back by it.
+    posts are grouped back by it, at most ``LIMIT_PER_SUB`` each.
 
-    When ``start_date``/``end_date`` (yyyy-mm-dd) are given, posts are trimmed to
-    that window so a historical run does not leak current discussion into a
-    backtest (#1220).
+    When ``window`` is given, posts are trimmed to it so a historical run does
+    not leak current discussion into a backtest (#1220).
 
     ``screen``, when given, takes each post's title and body and returns a keep
     flag per post and a note line that heads the block. It runs before the
@@ -273,35 +274,60 @@ def fetch_reddit_posts(
     # Crypto reaches us as a Yahoo pair (BTC-USD); search Reddit for the base
     # ("BTC") so the query actually matches discussion instead of near-nothing.
     ticker = crypto_base(ticker) or ticker
-    subreddits = list(subreddits)
-    label = ", ".join(f"r/{s}" for s in subreddits)
-    fetched = _fetch_subreddit_rss(ticker, "+".join(subreddits), _FEED_PAGE, timeout)
+    feed = _Feed(ticker, list(subreddits))
+    fetched = _fetch_subreddit_rss(
+        ticker, "+".join(feed.subreddits), _FEED_PAGE, TIMEOUT_SECONDS
+    )
     if fetched is None:
-        return f"<Reddit unavailable: fetch failed ({label}); this is not an absence of discussion>"
+        return f"<Reddit unavailable: fetch failed ({feed.label}); this is not an absence of discussion>"
 
-    window = bool(start_date and end_date)
+    start_date, end_date = (window.start, window.end) if window else (None, None)
     posts = _within_window(fetched, start_date, end_date)
     if not posts:
-        gap = window and coverage_gap(
-            _coverage_dates(fetched),
-            start_date,
-            end_date,
-            "Reddit search",
-            f"discussion of {ticker.upper()}",
-        )
-        period = f"within {start_date}..{end_date}" if window else "in the past 7 days"
-        return (
-            gap
-            or f"<no Reddit posts found mentioning {ticker.upper()} across {label} {period}>"
-        )
-
-    def sub_of(p):
-        return p.get("subreddit") or (
-            subreddits[0] if len(subreddits) == 1 else "unknown"
-        )
+        return feed.no_posts(fetched, window)
+    feed.page_full = len(fetched) >= _FEED_PAGE
 
     note, screened_out = "", set()
     if screen:
+        posts, note, screened_out = feed.screen(posts, screen)
+    blocks = [
+        feed.block(sub, sub_posts, screened_out) for sub, sub_posts in feed.group(posts)
+    ]
+    return "\n\n".join(([note] if note else []) + blocks)
+
+
+class _Feed:
+    """One combined-feed read: the ticker, the subreddits asked for, and how its
+    posts are screened, grouped back by subreddit and rendered."""
+
+    def __init__(self, ticker: str, subreddits: list[str]):
+        self.ticker = ticker
+        self.subreddits = subreddits
+        self.label = ", ".join(f"r/{s}" for s in subreddits)
+        self.page_full = False
+
+    def no_posts(self, fetched, window: DateRange | None) -> str:
+        gap, period = None, "in the past 7 days"
+        if window is not None and window.start and window.end:
+            gap = coverage_gap(
+                _coverage_dates(fetched),
+                window,
+                "Reddit search",
+                f"discussion of {self.ticker.upper()}",
+            )
+            period = f"within {window.start}..{window.end}"
+        return (
+            gap
+            or f"<no Reddit posts found mentioning {self.ticker.upper()} across {self.label} {period}>"
+        )
+
+    def sub_of(self, post) -> str:
+        return post.get("subreddit") or (
+            self.subreddits[0] if len(self.subreddits) == 1 else "unknown"
+        )
+
+    def screen(self, posts, screen):
+        """The posts the screen keeps, its note, and the subreddits that lost posts."""
         keep, note = screen(
             [
                 f"{p.get('title') or ''}\n{p.get('selftext') or ''}"[:_SCREEN_CHARS]
@@ -309,48 +335,48 @@ def fetch_reddit_posts(
             ]
         )
         screened_out = {
-            sub_of(p).lower() for p, kept in zip(posts, keep, strict=True) if not kept
+            self.sub_of(p).lower()
+            for p, kept in zip(posts, keep, strict=True)
+            if not kept
         }
-        posts = [p for p, kept in zip(posts, keep, strict=True) if kept]
+        return (
+            [p for p, kept in zip(posts, keep, strict=True) if kept],
+            note,
+            screened_out,
+        )
 
-    # Group by the subreddit each entry names, in the requested order. Nothing
-    # is dropped: an unlabelled post from a one-subreddit request belongs to it,
-    # and any other name gets its own block.
-    by_sub = {s.lower(): (s, []) for s in subreddits}
-    for p in posts:
-        by_sub.setdefault(sub_of(p).lower(), (sub_of(p), []))[1].append(p)
+    def group(self, posts):
+        """Posts by the subreddit each entry names, in the requested order. Nothing
+        is dropped: an unlabelled post from a one-subreddit request belongs to it,
+        and any other name gets its own block."""
+        by_sub = {s.lower(): (s, []) for s in self.subreddits}
+        for p in posts:
+            by_sub.setdefault(self.sub_of(p).lower(), (self.sub_of(p), []))[1].append(p)
+        return list(by_sub.values())
 
-    page_full = len(fetched) >= _FEED_PAGE
-    blocks = []
-    for sub, sub_posts in by_sub.values():
+    def block(self, sub: str, sub_posts, screened_out: set[str]) -> str:
+        ticker = self.ticker.upper()
         if not sub_posts:
             if sub.lower() in screened_out:
-                blocks.append(
-                    f"r/{sub}: <no posts about {ticker.upper()} after screening>"
-                )
-            else:
-                blocks.append(
-                    f"r/{sub}: <not among the newest {_FEED_PAGE} matches across {label}>"
-                    if page_full
-                    else f"r/{sub}: <no posts found mentioning {ticker.upper()}>"
-                )
-            continue
-        sub_posts = sub_posts[:limit_per_sub]  # the feed is newest-first
-        lines = [
-            f"r/{sub} — {len(sub_posts)} recent posts mentioning {ticker.upper()}:"
-        ]
-        for p in sub_posts:
-            title = (p.get("title") or "").replace("\n", " ").strip()
-            created = p.get("created_utc")
-            created_str = (
-                time.strftime("%Y-%m-%d", time.gmtime(created)) if created else "?"
+                return f"r/{sub}: <no posts about {ticker} after screening>"
+            return (
+                f"r/{sub}: <not among the newest {_FEED_PAGE} matches across {self.label}>"
+                if self.page_full
+                else f"r/{sub}: <no posts found mentioning {ticker}>"
             )
-            selftext = (p.get("selftext") or "").replace("\n", " ").strip()
-            if len(selftext) > 240:
-                selftext = selftext[:240] + "…"
-            lines.append(
-                f"  [{created_str}] {title}"
-                + (f"\n    body excerpt: {selftext}" if selftext else "")
-            )
-        blocks.append("\n".join(lines))
-    return "\n\n".join(([note] if note else []) + blocks)
+        sub_posts = sub_posts[:LIMIT_PER_SUB]  # the feed is newest-first
+        lines = [f"r/{sub} — {len(sub_posts)} recent posts mentioning {ticker}:"]
+        lines += [_post_line(p) for p in sub_posts]
+        return "\n".join(lines)
+
+
+def _post_line(post) -> str:
+    title = (post.get("title") or "").replace("\n", " ").strip()
+    created = post.get("created_utc")
+    created_str = time.strftime("%Y-%m-%d", time.gmtime(created)) if created else "?"
+    selftext = (post.get("selftext") or "").replace("\n", " ").strip()
+    if len(selftext) > 240:
+        selftext = selftext[:240] + "…"
+    return f"  [{created_str}] {title}" + (
+        f"\n    body excerpt: {selftext}" if selftext else ""
+    )

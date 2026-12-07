@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import UTC, datetime, timezone
 from threading import Lock
 from typing import Protocol, TypeVar
@@ -35,6 +36,39 @@ from .models import (
 )
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
+
+
+def _aware(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+@dataclass(frozen=True)
+class PublishedWindow:
+    """A point-in-time read: documents published in [since, as_of], either end open."""
+
+    since: datetime | None = None
+    as_of: datetime | None = None
+
+    def holds(self, published_at: datetime) -> bool:
+        at = _aware(published_at)
+        return (self.as_of is None or at <= _aware(self.as_of)) and (
+            self.since is None or at >= _aware(self.since)
+        )
+
+    def select(
+        self, documents, symbol: str, kind: str, limit: int
+    ) -> list[ResearchDocument]:
+        """Documents of the symbol and kind published in the window, newest first."""
+        symbol = symbol.strip().upper()
+        kept = [
+            d
+            for d in documents
+            if d.symbol == symbol and d.kind == kind and self.holds(d.published_at)
+        ]
+        return sorted(kept, key=lambda d: _aware(d.published_at), reverse=True)[:limit]
+
+
+ALL_TIME = PublishedWindow()
 
 
 def _aware(value: datetime) -> datetime:
@@ -175,8 +209,7 @@ class Repository(Protocol):
         self,
         symbol: str,
         kind: str,
-        as_of: datetime | None = None,
-        since: datetime | None = None,
+        published: PublishedWindow = ALL_TIME,
         limit: int = 50,
     ) -> list[ResearchDocument]: ...
     def list_research_document_symbols(self, kind: str) -> list[str]: ...
@@ -233,31 +266,6 @@ def document_id(kind: str, symbol: str, key: str) -> str:
     import hashlib
 
     return f"{kind}:{symbol.strip().upper()}:{hashlib.sha256(key.encode('utf-8')).hexdigest()[:20]}"
-
-
-def filter_documents(
-    documents,
-    symbol: str,
-    kind: str,
-    as_of: datetime | None,
-    since: datetime | None,
-    limit: int,
-) -> list[ResearchDocument]:
-    """Point-in-time read: documents of the symbol and kind published in [since, as_of], newest first."""
-    symbol = symbol.strip().upper()
-
-    def aware(value: datetime) -> datetime:
-        return value if value.tzinfo else value.replace(tzinfo=UTC)
-
-    kept = [
-        d
-        for d in documents
-        if d.symbol == symbol
-        and d.kind == kind
-        and (as_of is None or aware(d.published_at) <= aware(as_of))
-        and (since is None or aware(d.published_at) >= aware(since))
-    ]
-    return sorted(kept, key=lambda d: aware(d.published_at), reverse=True)[:limit]
 
 
 class RecordStore(ABC):
@@ -531,12 +539,11 @@ class RecordStore(ABC):
         self,
         symbol: str,
         kind: str,
-        as_of: datetime | None = None,
-        since: datetime | None = None,
+        published: PublishedWindow = ALL_TIME,
         limit: int = 50,
     ) -> list[ResearchDocument]:
         documents = self._list("research_document", ResearchDocument)
-        return filter_documents(documents, symbol, kind, as_of, since, limit)
+        return published.select(documents, symbol, kind, limit)
 
     def list_research_document_symbols(self, kind: str) -> list[str]:
         documents = self._list("research_document", ResearchDocument)

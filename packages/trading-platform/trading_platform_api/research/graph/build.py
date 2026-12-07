@@ -95,14 +95,14 @@ class ConditionalLogic:
         return "Aggressive Analyst"
 
 
-def _analyst_graph(
-    node_name: str, report_key: str, agent, tools: tuple, max_tool_rounds: int
-):
-    """One analyst on a private message history; returns only its report.
+def _analyst_graph(names: tuple[str, str], agent, tools: tuple, max_tool_rounds: int):
+    """One analyst (its node name and report key) on a private message history;
+    returns only its report.
 
     After ``max_tool_rounds`` rounds of tool calls it is told to write its report,
     so a model that keeps calling tools cannot exhaust the recursion limit.
     """
+    node_name, report_key = names
     output = TypedDict(
         f"{report_key.title().replace('_', '')}Output", {report_key: str}
     )
@@ -141,59 +141,81 @@ def _analyst_graph(
     return graph.compile()
 
 
+@dataclass(frozen=True)
+class GraphHooks:
+    """What a compiled graph is attached to: a checkpointer that makes it resumable,
+    and an evidence ledger that records and labels every tool result (the Portfolio
+    Manager then sees the index and cites it)."""
+
+    checkpointer: Any = None
+    evidence: EvidenceLedger | None = None
+
+
 def build_research_graph(
     llms: LLMPair,
     tools: dict[str, tuple],
     config: ResearchGraphConfig | None = None,
-    checkpointer: Any = None,
-    evidence: EvidenceLedger | None = None,
+    hooks: GraphHooks | None = None,
 ):
-    """Compile the graph. ``tools`` maps analyst key -> its LangChain tools.
-
-    With an ``evidence`` ledger, every tool result is recorded and labeled with an
-    evidence id, and the Portfolio Manager sees the index and cites it.
-    """
+    """Compile the graph. ``tools`` maps analyst key -> its LangChain tools."""
     config = config or ResearchGraphConfig()
+    hooks = hooks or GraphHooks()
     if not config.analysts:
         raise ValueError("at least one analyst must be selected")
-    logic = ConditionalLogic(config.max_debate_rounds, config.max_risk_rounds)
     workflow = StateGraph(AgentState)
-
+    analysts = _Analysts(llms, tools, config.max_tool_rounds, hooks.evidence)
     analyst_nodes = []
     for key in config.analysts:
+        name, node = analysts.node(key)
+        workflow.add_node(name, node)
+        analyst_nodes.append(name)
+    _add_debaters(workflow, llms, hooks.evidence)
+    _wire(workflow, analyst_nodes, config)
+    return workflow.compile(checkpointer=hooks.checkpointer)
+
+
+@dataclass(frozen=True)
+class _Analysts:
+    """Builds each analyst's node on the quick model with its tools."""
+
+    llms: LLMPair
+    tools: dict[str, tuple]
+    max_tool_rounds: int
+    evidence: EvidenceLedger | None
+
+    def node(self, key: str) -> tuple[str, Any]:
         if key in (SENTIMENT_KEY, "sentiment"):
-            feeds = tools.get(SENTIMENT_KEY)
-            if feeds is None:
-                raise ValueError(
-                    "the sentiment analyst needs tools['social'] (a SentimentFeeds)"
-                )
-            if evidence is not None:
-                feeds = EvidenceFeeds(feeds, evidence)
-            workflow.add_node(
-                "Sentiment Analyst", create_sentiment_analyst(llms.quick, feeds)
-            )
-            analyst_nodes.append("Sentiment Analyst")
-            continue
+            return "Sentiment Analyst", self._sentiment()
         if key not in ANALYSTS:
             raise ValueError(f"unknown analyst key: {key}")
         node_name, report_key, factory = ANALYSTS[key]
-        analyst_tools = tuple(tools.get(key, ()))
+        analyst_tools = tuple(self.tools.get(key, ()))
         if not analyst_tools:
             raise ValueError(f"analyst {key!r} has no tools")
-        if evidence is not None:
-            analyst_tools = with_evidence(analyst_tools, evidence)
-        workflow.add_node(
-            node_name,
-            _analyst_graph(
-                node_name,
-                report_key,
-                factory(llms.quick, analyst_tools),
-                analyst_tools,
-                config.max_tool_rounds,
-            ),
+        if self.evidence is not None:
+            analyst_tools = with_evidence(analyst_tools, self.evidence)
+        return node_name, _analyst_graph(
+            (node_name, report_key),
+            factory(self.llms.quick, analyst_tools),
+            analyst_tools,
+            self.max_tool_rounds,
         )
-        analyst_nodes.append(node_name)
 
+    def _sentiment(self):
+        feeds = self.tools.get(SENTIMENT_KEY)
+        if feeds is None:
+            raise ValueError(
+                "the sentiment analyst needs tools['social'] (a SentimentFeeds)"
+            )
+        if self.evidence is not None:
+            feeds = EvidenceFeeds(feeds, self.evidence)
+        return create_sentiment_analyst(self.llms.quick, feeds)
+
+
+def _add_debaters(
+    workflow: StateGraph, llms: LLMPair, evidence: EvidenceLedger | None
+) -> None:
+    """The researchers, managers, trader and risk debaters after the analysts."""
     workflow.add_node("Bull Researcher", create_bull_researcher(llms.quick))
     workflow.add_node("Bear Researcher", create_bear_researcher(llms.quick))
     workflow.add_node("Research Manager", create_research_manager(llms.deep))
@@ -205,6 +227,11 @@ def build_research_graph(
         "Portfolio Manager", create_portfolio_manager(llms.deep, evidence)
     )
 
+
+def _wire(
+    workflow: StateGraph, analyst_nodes: list[str], config: ResearchGraphConfig
+) -> None:
+    logic = ConditionalLogic(config.max_debate_rounds, config.max_risk_rounds)
     # Analysts run side by side; the debate starts once every report is in.
     for node in analyst_nodes:
         workflow.add_edge(START, node)
@@ -220,27 +247,32 @@ def build_research_graph(
             node, logic.should_continue_risk_analysis, RISK_PATH_MAP
         )
     workflow.add_edge("Portfolio Manager", END)
-    return workflow.compile(checkpointer=checkpointer)
+
+
+@dataclass(frozen=True)
+class GraphContext:
+    """What the agents are told beside the symbol and date: the instrument, the
+    portfolio, past decisions and the agents' credit records."""
+
+    instrument: str = ""
+    portfolio: str = ""
+    past: str = ""
+    credit_records: dict[str, str] | None = None
 
 
 def initial_state(
-    symbol: str,
-    trade_date: str,
-    *,
-    instrument_context: str = "",
-    portfolio_context: str = "",
-    past_context: str = "",
-    credit_records: dict[str, str] | None = None,
+    symbol: str, trade_date: str, context: GraphContext | None = None
 ) -> dict[str, Any]:
+    context = context or GraphContext()
     return {
         "messages": [("human", symbol)],
         "company_of_interest": symbol,
         "asset_type": "stock",
-        "instrument_context": instrument_context,
+        "instrument_context": context.instrument,
         "trade_date": str(trade_date),
-        "past_context": past_context,
-        "credit_records": dict(credit_records or {}),
-        "portfolio_context": portfolio_context,
+        "past_context": context.past,
+        "credit_records": dict(context.credit_records or {}),
+        "portfolio_context": context.portfolio,
         "investment_debate_state": InvestDebateState(
             bull_history="", bear_history="", history="", current_response="", count=0
         ),

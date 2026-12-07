@@ -76,13 +76,20 @@ def decision_rating(run: ResearchRun) -> str | None:
     return decision.get("rating") or run.rating
 
 
+@dataclass(frozen=True)
+class OrderContext:
+    """Who proposes and what the account holds: the reference price, the position
+    already held and the buying power (None: unknown)."""
+
+    agent_id: str
+    reference_price: float | None
+    position_quantity: float = 0.0
+    buying_power: float | None = None
+
+
 def plan_order(
     run: ResearchRun,
-    *,
-    agent_id: str,
-    reference_price: float | None,
-    position_quantity: float = 0.0,
-    buying_power: float | None = None,
+    context: OrderContext,
     config: BridgeConfig | None = None,
     sizing: dict[str, Any] | None = None,
 ) -> BridgePlan:
@@ -90,51 +97,50 @@ def plan_order(
     tier and multiplier when credit_mode is size; None leaves sizing alone."""
     config = config or BridgeConfig()
     rating = decision_rating(run)
+    reason = _held(run, rating, sizing, context.reference_price)
+    if reason is not None:
+        return BridgePlan(BridgeAction.NONE, reason, rating)
+    planner = _Planner(run, rating, context, config, sizing)
+    plan = planner.buy() if rating in ("Buy", "Overweight") else planner.sell()
+    if sizing and plan.request is not None:
+        plan.request.credit_tier = sizing["tier"]
+    return plan
+
+
+def _held(
+    run: ResearchRun,
+    rating: str | None,
+    sizing: dict[str, Any] | None,
+    reference_price: float | None,
+) -> str | None:
+    """Why the decision makes no order, or None when it may."""
     if run.status != ResearchRunStatus.COMPLETED:
-        return BridgePlan(
-            BridgeAction.NONE, f"research run is {run.status.value}", rating
-        )
+        return f"research run is {run.status.value}"
     if rating not in {"Buy", "Overweight", "Hold", "Underweight", "Sell"}:
-        return BridgePlan(
-            BridgeAction.NONE, "decision has no readable rating (REVIEW)", rating
-        )
+        return "decision has no readable rating (REVIEW)"
     if rating == "Hold":
-        return BridgePlan(BridgeAction.NONE, "rating is Hold", rating)
+        return "rating is Hold"
     if sizing and sizing["tier"] == "probation" and rating in ("Buy", "Overweight"):
         # Sells lower risk, so they still go through.
-        return BridgePlan(
-            BridgeAction.NONE,
-            f"credit tier probation: shadow only, no buy ({sizing['key']})",
-            rating,
-        )
+        return f"credit tier probation: shadow only, no buy ({sizing['key']})"
+    return _unsupported(run, reference_price)
+
+
+def _unsupported(run: ResearchRun, reference_price: float | None) -> str | None:
+    """Why the decision's evidence or price can't carry an order, or None."""
     gate = run.evidence_gate
     if gate is not None and not gate.get("passed", False):
         reasons = (
             "; ".join(gate.get("reasons") or []) or "claims not supported by evidence"
         )
-        return BridgePlan(
-            BridgeAction.NONE,
-            f"evidence gate held the decision (REVIEW): {reasons}"[:600],
-            rating,
-        )
+        return f"evidence gate held the decision (REVIEW): {reasons}"[:600]
     if (
         reference_price is None
         or not math.isfinite(reference_price)
         or reference_price <= 0
     ):
-        return BridgePlan(BridgeAction.NONE, "no usable reference price", rating)
-
-    if rating in ("Buy", "Overweight"):
-        plan = _plan_buy(
-            run, rating, agent_id, reference_price, buying_power, config, sizing
-        )
-    else:
-        plan = _plan_sell(
-            run, rating, agent_id, reference_price, position_quantity, config
-        )
-    if sizing and plan.request is not None:
-        plan.request.credit_tier = sizing["tier"]
-    return plan
+        return "no usable reference price"
+    return None
 
 
 def _rationale(run: ResearchRun, rating: str, notes: list[str]) -> str:
@@ -143,107 +149,129 @@ def _rationale(run: ResearchRun, rating: str, notes: list[str]) -> str:
     return text + (f" | bridge: {'; '.join(notes)}" if notes else "")
 
 
-def _plan_buy(
-    run, rating, agent_id, reference, buying_power, config, sizing=None
-) -> BridgePlan:
-    notes: list[str] = []
-    notional = config.target_notional * (
-        1.0 if rating == "Buy" else config.overweight_fraction
-    )
-    if sizing:
-        notional *= sizing["multiplier"]
-        notes.append(
-            f"credit tier {sizing['tier']}: notional x{sizing['multiplier']:g}"
+@dataclass
+class _Planner:
+    """Turns one actionable rating into an order request."""
+
+    run: ResearchRun
+    rating: str
+    context: OrderContext
+    config: BridgeConfig
+    sizing: dict[str, Any] | None = None
+
+    def buy(self) -> BridgePlan:
+        config, rating = self.config, self.rating
+        notes: list[str] = []
+        notional = config.target_notional * (
+            1.0 if rating == "Buy" else config.overweight_fraction
         )
-    if buying_power is not None and buying_power < notional:
-        notes.append(f"notional capped by buying power {buying_power:.2f}")
-        notional = max(0.0, buying_power)
-
-    limit = round(reference * (1 + config.limit_price_buffer_pct / 100), 2)
-    entry = (run.trader_proposal or {}).get("entry_price")
-    if isinstance(entry, (int, float)) and entry > 0:
-        deviation = abs(entry - reference) / reference * 100
-        if deviation <= config.max_entry_deviation_pct:
-            limit = round(min(limit, entry), 2)
-            notes.append(f"trader entry {entry:.2f} used")
-        else:
+        if self.sizing:
+            notional *= self.sizing["multiplier"]
             notes.append(
-                f"trader entry {entry:.2f} ignored ({deviation:.1f}% from reference)"
+                f"credit tier {self.sizing['tier']}: notional x{self.sizing['multiplier']:g}"
             )
-
-    quantity = math.floor(notional / limit) if limit > 0 else 0
-    if quantity < 1:
+        buying_power = self.context.buying_power
+        if buying_power is not None and buying_power < notional:
+            notes.append(f"notional capped by buying power {buying_power:.2f}")
+            notional = max(0.0, buying_power)
+        limit = self._buy_limit(notes)
+        quantity = math.floor(notional / limit) if limit > 0 else 0
+        if quantity < 1:
+            return BridgePlan(
+                BridgeAction.NONE,
+                "target notional buys less than one share",
+                rating,
+                notes=notes,
+            )
+        request = OrderProposalCreate(
+            agent_id=self.context.agent_id,
+            symbol=self.run.symbol,
+            side=OrderSide.BUY,
+            quantity=float(quantity),
+            order_type=OrderType.LIMIT,
+            limit_price=limit,
+            strategy_id=config.strategy_id,
+            protection_plan=self._protection(limit, notes),
+            rationale=_rationale(self.run, rating, notes),
+        )
         return BridgePlan(
-            BridgeAction.NONE,
-            "target notional buys less than one share",
+            BridgeAction.BUY,
+            f"{rating}: buy {quantity} at {limit:.2f}",
             rating,
-            notes=notes,
+            request,
+            notes,
         )
 
-    stop = (run.trader_proposal or {}).get("stop_loss")
-    plan = ProtectionPlan(required=True, notes="from research bridge")
-    if (
-        isinstance(stop, (int, float))
-        and 0 < stop < limit
-        and (limit - stop) / limit * 100 <= config.max_stop_distance_pct
-    ):
-        plan.stop_loss_price = round(float(stop), 2)
-        notes.append(f"trader stop {stop:.2f} used")
-    else:
-        plan.max_loss_pct = config.default_max_loss_pct
-        if stop is not None:
-            notes.append(
-                f"trader stop {stop} unusable; default max loss {config.default_max_loss_pct}%"
+    def _buy_limit(self, notes: list[str]) -> float:
+        """The reference plus the buffer, or the trader's entry when it is close and lower."""
+        reference, config = self.context.reference_price, self.config
+        limit = round(reference * (1 + config.limit_price_buffer_pct / 100), 2)
+        entry = (self.run.trader_proposal or {}).get("entry_price")
+        if isinstance(entry, (int, float)) and entry > 0:
+            deviation = abs(entry - reference) / reference * 100
+            if deviation <= config.max_entry_deviation_pct:
+                limit = round(min(limit, entry), 2)
+                notes.append(f"trader entry {entry:.2f} used")
+            else:
+                notes.append(
+                    f"trader entry {entry:.2f} ignored ({deviation:.1f}% from reference)"
+                )
+        return limit
+
+    def _protection(self, limit: float, notes: list[str]) -> ProtectionPlan:
+        """The trader's stop when it is sane, else the default max loss; the PM's target."""
+        config = self.config
+        stop = (self.run.trader_proposal or {}).get("stop_loss")
+        plan = ProtectionPlan(required=True, notes="from research bridge")
+        if (
+            isinstance(stop, (int, float))
+            and 0 < stop < limit
+            and (limit - stop) / limit * 100 <= config.max_stop_distance_pct
+        ):
+            plan.stop_loss_price = round(float(stop), 2)
+            notes.append(f"trader stop {stop:.2f} used")
+        else:
+            plan.max_loss_pct = config.default_max_loss_pct
+            if stop is not None:
+                notes.append(
+                    f"trader stop {stop} unusable; default max loss {config.default_max_loss_pct}%"
+                )
+        target = (self.run.portfolio_decision or {}).get("price_target")
+        if isinstance(target, (int, float)) and target > limit:
+            plan.take_profit_price = round(float(target), 2)
+        return plan
+
+    def sell(self) -> BridgePlan:
+        rating, held = self.rating, self.context.position_quantity
+        if held <= 0:
+            return BridgePlan(
+                BridgeAction.NONE, f"{rating} with no position (long-only)", rating
             )
-    target = (run.portfolio_decision or {}).get("price_target")
-    if isinstance(target, (int, float)) and target > limit:
-        plan.take_profit_price = round(float(target), 2)
-
-    request = OrderProposalCreate(
-        agent_id=agent_id,
-        symbol=run.symbol,
-        side=OrderSide.BUY,
-        quantity=float(quantity),
-        order_type=OrderType.LIMIT,
-        limit_price=limit,
-        strategy_id=config.strategy_id,
-        protection_plan=plan,
-        rationale=_rationale(run, rating, notes),
-    )
-    return BridgePlan(
-        BridgeAction.BUY,
-        f"{rating}: buy {quantity} at {limit:.2f}",
-        rating,
-        request,
-        notes,
-    )
-
-
-def _plan_sell(
-    run, rating, agent_id, reference, position_quantity, config
-) -> BridgePlan:
-    if position_quantity <= 0:
-        return BridgePlan(
-            BridgeAction.NONE, f"{rating} with no position (long-only)", rating
+        quantity = (
+            held
+            if rating == "Sell"
+            else math.floor(held * self.config.underweight_fraction)
         )
-    quantity = (
-        position_quantity
-        if rating == "Sell"
-        else math.floor(position_quantity * config.underweight_fraction)
-    )
-    if quantity <= 0:
-        return BridgePlan(BridgeAction.NONE, "position too small to trim", rating)
-    limit = round(reference * (1 - config.limit_price_buffer_pct / 100), 2)
-    request = OrderProposalCreate(
-        agent_id=agent_id,
-        symbol=run.symbol,
-        side=OrderSide.SELL,
-        quantity=float(quantity),
-        order_type=OrderType.LIMIT,
-        limit_price=limit,
-        strategy_id=config.strategy_id,
-        rationale=_rationale(run, rating, []),
-    )
-    return BridgePlan(
-        BridgeAction.SELL, f"{rating}: sell {quantity} at {limit:.2f}", rating, request
-    )
+        if quantity <= 0:
+            return BridgePlan(BridgeAction.NONE, "position too small to trim", rating)
+        limit = round(
+            self.context.reference_price
+            * (1 - self.config.limit_price_buffer_pct / 100),
+            2,
+        )
+        request = OrderProposalCreate(
+            agent_id=self.context.agent_id,
+            symbol=self.run.symbol,
+            side=OrderSide.SELL,
+            quantity=float(quantity),
+            order_type=OrderType.LIMIT,
+            limit_price=limit,
+            strategy_id=self.config.strategy_id,
+            rationale=_rationale(self.run, rating, []),
+        )
+        return BridgePlan(
+            BridgeAction.SELL,
+            f"{rating}: sell {quantity} at {limit:.2f}",
+            rating,
+            request,
+        )

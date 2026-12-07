@@ -22,7 +22,7 @@ import logging
 from datetime import datetime
 from urllib.request import Request, urlopen
 
-from ..date_window import coverage_gap, in_window
+from ..date_window import DateRange, coverage_gap, in_window
 from ..symbols import crypto_base
 
 logger = logging.getLogger(__name__)
@@ -71,21 +71,24 @@ def _stocktwits_symbol(ticker: str) -> str:
     return f"{base}.X" if base else ticker.strip().upper()
 
 
+# Seconds to wait for the StockTwits stream.
+TIMEOUT_SECONDS = 10.0
+
+
 def fetch_stocktwits_messages(
     ticker: str,
     limit: int = 30,
-    timeout: float = 10.0,
-    start_date: str | None = None,
-    end_date: str | None = None,
+    *,
+    window: DateRange | None = None,
     screen=None,
 ) -> str:
     """Fetch recent StockTwits messages for ``ticker`` and return them as a
     formatted plaintext block ready for prompt injection.
 
-    When ``start_date``/``end_date`` (yyyy-mm-dd) are given, messages are trimmed
-    to that window, so a historical run never sees today's chatter (#1220). The
-    public stream only serves recent messages, so a window it cannot reach is
-    reported as unavailable rather than as silence.
+    When ``window`` is given, messages are trimmed to it, so a historical run
+    never sees today's chatter (#1220). The public stream only serves recent
+    messages, so a window it cannot reach is reported as unavailable rather than
+    as silence.
 
     ``screen``, when given, takes the message bodies and returns a keep flag per
     message and a note line that heads the block.
@@ -94,33 +97,14 @@ def fetch_stocktwits_messages(
     symbol has no messages, or the response shape is unexpected — the
     caller never has to special-case None or exceptions.
     """
-    url = _API.format(ticker=_stocktwits_symbol(ticker))
-    req = Request(url, headers={"User-Agent": _UA, "Accept": "application/json"})
-    try:
-        with urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read())
-    except (OSError, http.client.HTTPException, json.JSONDecodeError) as exc:
-        # OSError covers URLError/TimeoutError/connection resets; HTTPException
-        # covers chunked-transfer errors (IncompleteRead/BadStatusLine, #1024).
-        logger.warning("StockTwits fetch failed for %s: %s", ticker, exc)
-        return f"<stocktwits unavailable: {type(exc).__name__}>"
-
+    data = _fetch_stream(ticker)
+    if isinstance(data, str):
+        return data
     fetched = data.get("messages", []) if isinstance(data, dict) else []
+    start_date, end_date = (window.start, window.end) if window else (None, None)
     messages = _within_window(fetched, start_date, end_date)
     if not messages:
-        if start_date and end_date:
-            gap = coverage_gap(
-                (_created_at(m) for m in fetched),
-                start_date,
-                end_date,
-                "StockTwits",
-                f"messages about ${ticker.upper()}",
-            )
-            return gap or (
-                f"<no StockTwits messages for ${ticker.upper()} within "
-                f"{start_date}..{end_date}>"
-            )
-        return f"<no StockTwits messages found for ${ticker.upper()}>"
+        return _no_messages(ticker, fetched, window)
 
     note = ""
     if screen:
@@ -129,32 +113,61 @@ def fetch_stocktwits_messages(
         messages = [m for m, kept in zip(messages, keep, strict=True) if kept]
         if not messages:
             return f"{note}\n\n<none of the {screened} StockTwits messages is about ${ticker.upper()}>"
+    return _render(messages[:limit], note)
 
-    lines = []
-    bullish = bearish = unlabeled = 0
-    for m in messages[:limit]:
+
+def _fetch_stream(ticker: str):
+    """The stream's JSON, or a placeholder string when it can't be read."""
+    url = _API.format(ticker=_stocktwits_symbol(ticker))
+    req = Request(url, headers={"User-Agent": _UA, "Accept": "application/json"})
+    try:
+        with urlopen(req, timeout=TIMEOUT_SECONDS) as resp:
+            return json.loads(resp.read())
+    except (OSError, http.client.HTTPException, json.JSONDecodeError) as exc:
+        # OSError covers URLError/TimeoutError/connection resets; HTTPException
+        # covers chunked-transfer errors (IncompleteRead/BadStatusLine, #1024).
+        logger.warning("StockTwits fetch failed for %s: %s", ticker, exc)
+        return f"<stocktwits unavailable: {type(exc).__name__}>"
+
+
+def _no_messages(ticker: str, fetched: list, window: DateRange | None) -> str:
+    if window is None or not (window.start and window.end):
+        return f"<no StockTwits messages found for ${ticker.upper()}>"
+    gap = coverage_gap(
+        (_created_at(m) for m in fetched),
+        window,
+        "StockTwits",
+        f"messages about ${ticker.upper()}",
+    )
+    return gap or (
+        f"<no StockTwits messages for ${ticker.upper()} within "
+        f"{window.start}..{window.end}>"
+    )
+
+
+def _sentiment(message) -> str:
+    """The author's Bullish/Bearish label, or "no-label"."""
+    entities = message.get("entities") or {}
+    sentiment_obj = entities.get("sentiment") or {}
+    sentiment = sentiment_obj.get("basic") if isinstance(sentiment_obj, dict) else None
+    return sentiment if sentiment in ("Bullish", "Bearish") else "no-label"
+
+
+def _render(messages: list, note: str) -> str:
+    """One line per message under a count of the sentiment labels."""
+    lines, tags = [], []
+    for m in messages:
         created = m.get("created_at", "")
         user = (m.get("user") or {}).get("username", "?")
-        entities = m.get("entities") or {}
-        sentiment_obj = entities.get("sentiment") or {}
-        sentiment = (
-            sentiment_obj.get("basic") if isinstance(sentiment_obj, dict) else None
-        )
         body = _body(m).replace("\n", " ").strip()
         if len(body) > 280:
             body = body[:280] + "…"
-
-        if sentiment == "Bullish":
-            bullish += 1
-            tag = "Bullish"
-        elif sentiment == "Bearish":
-            bearish += 1
-            tag = "Bearish"
-        else:
-            unlabeled += 1
-            tag = "no-label"
+        tag = _sentiment(m)
+        tags.append(tag)
         lines.append(f"[{created} · @{user} · {tag}] {body}")
 
+    bullish, bearish = tags.count("Bullish"), tags.count("Bearish")
+    unlabeled = tags.count("no-label")
     total = bullish + bearish + unlabeled
     bull_pct = round(100 * bullish / total) if total else 0
     bear_pct = round(100 * bearish / total) if total else 0

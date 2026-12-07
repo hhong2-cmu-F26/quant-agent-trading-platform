@@ -37,7 +37,10 @@ from trading_platform_api.trading.protective_orders import (
     ProtectiveOrderService,
 )
 from trading_platform_api.broker.gateway import MockRobinhoodGateway
-from trading_platform_api.research.evals.backtest import run_research_backtest
+from trading_platform_api.research.evals.backtest import (
+    BacktestGrid,
+    run_research_backtest,
+)
 from trading_platform_api.research.bridge.service import ResearchBridgeService
 from trading_platform_api.research.llm.budget import budget_day, tokens_spent_today
 from trading_platform_api.research.evals.golden_eval import beats_fixed
@@ -238,7 +241,7 @@ def test_backtest_lessons_stay_inside_their_backtest():
     service = make_service(store)
     add_spy(store)
     record = run_research_backtest(
-        service, ["aapl"], "2024-12-02", "2024-12-13", every_n_days=7
+        service, BacktestGrid(["aapl"], "2024-12-02", "2024-12-13", every_n_days=7)
     )
     assert record.metrics["decision_count"] == 2
 
@@ -265,9 +268,9 @@ def test_backtest_counts_cells_that_did_not_complete(monkeypatch):
     add_spy(store)
     real = service.analyze
 
-    def stopped(symbol, **kwargs):
-        run_ = real(symbol, **kwargs)
-        if kwargs.get("trade_date") == "2024-12-09":
+    def stopped(symbol, trade_date=None, options=None):
+        run_ = real(symbol, trade_date, options)
+        if trade_date == "2024-12-09":
             run_.status = ResearchRunStatus.FAILED
             run_.error = "evidence gate held the run"
             store.save_research_run(run_)
@@ -275,7 +278,7 @@ def test_backtest_counts_cells_that_did_not_complete(monkeypatch):
 
     monkeypatch.setattr(service, "analyze", stopped)
     record = run_research_backtest(
-        service, ["aapl"], "2024-12-02", "2024-12-13", every_n_days=7
+        service, BacktestGrid(["aapl"], "2024-12-02", "2024-12-13", every_n_days=7)
     )
     assert record.metrics["failed_count"] == 1
     assert record.result["failures"][0]["error"] == "evidence gate held the run"

@@ -2,6 +2,7 @@ import pytest
 
 from test_research_graph import scripted_pair
 from test_research_service import make_service
+from trading_platform_api.research.service import RunOptions
 from trading_platform_api.research.graph import checkpointer
 from trading_platform_api.core.store import InMemoryStore
 
@@ -31,10 +32,10 @@ def test_a_failed_run_resumes_from_its_checkpoint_and_then_clears_it(tmp_path):
     llms = flaky_pair()
     service = make_service(store, llms=llms, checkpoint_dir=tmp_path)
     with pytest.raises(RuntimeError, match="hiccup"):
-        service.analyze("AAPL", trade_date="2025-01-02", analysts=["market"])
+        service.analyze("AAPL", "2025-01-02", RunOptions(analysts=["market"]))
     analyst_calls = sum(1 for c in llms.quick.calls if c.get("tools"))
 
-    run = service.analyze("AAPL", trade_date="2025-01-02", analysts=["market"])
+    run = service.analyze("AAPL", "2025-01-02", RunOptions(analysts=["market"]))
     assert run.status == "completed" and run.rating == "Overweight"
     assert run.resumed_from_step is not None
     assert (
@@ -46,7 +47,7 @@ def test_a_failed_run_resumes_from_its_checkpoint_and_then_clears_it(tmp_path):
         "research_run_completed",
     ]
 
-    fresh = service.analyze("AAPL", trade_date="2025-01-02", analysts=["market"])
+    fresh = service.analyze("AAPL", "2025-01-02", RunOptions(analysts=["market"]))
     assert fresh.resumed_from_step is None  # the completed run cleared its checkpoint
 
 
@@ -54,8 +55,8 @@ def test_changed_settings_do_not_resume_another_graph(tmp_path):
     store = InMemoryStore()
     service = make_service(store, llms=flaky_pair(), checkpoint_dir=tmp_path)
     with pytest.raises(RuntimeError):
-        service.analyze("AAPL", trade_date="2025-01-02", analysts=["market"])
-    run = service.analyze("AAPL", trade_date="2025-01-02", analysts=["market", "news"])
+        service.analyze("AAPL", "2025-01-02", RunOptions(analysts=["market"]))
+    run = service.analyze("AAPL", "2025-01-02", RunOptions(analysts=["market", "news"]))
     assert run.resumed_from_step is None
 
 

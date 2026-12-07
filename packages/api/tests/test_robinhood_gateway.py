@@ -38,123 +38,133 @@ class FakeTransport:
 
     async def call_tool(self, tool_name, arguments):
         self.calls.append((tool_name, arguments))
-        if tool_name == "get_accounts":
-            return wrap(
-                {
-                    "accounts": [
-                        {"account_number": "5RH00000", "agentic_allowed": False},
-                        {
-                            "account_number": ACCT,
-                            "agentic_allowed": True,
-                            "deactivated": False,
-                        },
-                    ]
-                }
-            )
-        if tool_name == "get_portfolio":
-            return wrap(
-                {
-                    "total_value": "8000.00",
-                    "cash": "3500.00",
-                    "buying_power": {
-                        "buying_power": "5000.00",
-                        "unleveraged_buying_power": "4000.00",
-                    },
-                }
-            )
-        if tool_name == "get_equity_positions":
-            if arguments.get("cursor") == "p2":
-                return wrap(
+        reply = getattr(self, f"_{tool_name}", None)
+        if reply is None:
+            raise AssertionError(f"unexpected tool {tool_name}")
+        return reply(arguments)
+
+    def _get_accounts(self, arguments):
+        return wrap(
+            {
+                "accounts": [
+                    {"account_number": "5RH00000", "agentic_allowed": False},
                     {
-                        "positions": [
-                            {
-                                "symbol": "msft",
-                                "quantity": "2",
-                                "average_buy_price": "410",
-                            }
-                        ]
-                    }
-                )
+                        "account_number": ACCT,
+                        "agentic_allowed": True,
+                        "deactivated": False,
+                    },
+                ]
+            }
+        )
+
+    def _get_portfolio(self, arguments):
+        return wrap(
+            {
+                "total_value": "8000.00",
+                "cash": "3500.00",
+                "buying_power": {
+                    "buying_power": "5000.00",
+                    "unleveraged_buying_power": "4000.00",
+                },
+            }
+        )
+
+    def _get_equity_positions(self, arguments):
+        if arguments.get("cursor") == "p2":
             return wrap(
                 {
                     "positions": [
                         {
-                            "symbol": "AAPL",
-                            "quantity": "4.0000",
-                            "average_buy_price": "175.50",
-                        },
-                        {"symbol": "GONE", "quantity": "0"},
-                    ],
-                    "next": "p2",
-                }
-            )
-        if tool_name == "get_equity_quotes":
-            return wrap(
-                {
-                    "results": [
-                        {
-                            "symbol": "AAPL",
-                            "quote": {
-                                "symbol": "AAPL",
-                                "bid_price": "189.90",
-                                "ask_price": "190.10",
-                                "last_trade_price": "190.00",
-                                "previous_close": "188.50",
-                            },
-                            "close": {"symbol": "AAPL", "price": "188.50"},
+                            "symbol": "msft",
+                            "quantity": "2",
+                            "average_buy_price": "410",
                         }
                     ]
                 }
             )
-        if tool_name == "get_equity_tradability":
-            return wrap(
-                {
-                    "results": [
-                        {"symbol": "AAPL", "tradeable": True, "state": "active"},
-                        {"symbol": "ZZZZ", "tradeable": False, "state": "inactive"},
-                    ]
-                }
-            )
-        if tool_name == "review_equity_order":
-            return wrap(
-                {
-                    "symbol": "AAPL",
-                    "order_checks": self.order_checks,
-                    "quote_data": {
-                        "ask_price": "100.50",
-                        "bid_price": "100.40",
-                        "last_trade_price": "100.45",
+        return wrap(
+            {
+                "positions": [
+                    {
+                        "symbol": "AAPL",
+                        "quantity": "4.0000",
+                        "average_buy_price": "175.50",
                     },
-                    "customer_approval_required": self.approval_required,
-                }
-            )
-        if tool_name == "place_equity_order":
-            if self.approval_required:
-                return wrap(
-                    {"customer_approval_required": True, "approval_id": "appr-1"}
-                )
-            return wrap({"id": ORDER_ID, "state": "unconfirmed"})
-        if tool_name == "cancel_equity_order":
-            return wrap({})
-        if tool_name == "get_equity_orders":
-            if self.orders is not None:
-                return wrap({"orders": self.orders})
-            return wrap(
-                {
-                    "orders": [
-                        {
-                            "id": arguments.get("order_id"),
+                    {"symbol": "GONE", "quantity": "0"},
+                ],
+                "next": "p2",
+            }
+        )
+
+    def _get_equity_quotes(self, arguments):
+        return wrap(
+            {
+                "results": [
+                    {
+                        "symbol": "AAPL",
+                        "quote": {
                             "symbol": "AAPL",
-                            "side": "buy",
-                            "state": "filled",
-                            "quantity": "2.00000000",
-                            "cumulative_quantity": "2.00000000",
-                            "average_price": "101.25",
-                        }
-                    ]
-                }
-            )
-        raise AssertionError(f"unexpected tool {tool_name}")
+                            "bid_price": "189.90",
+                            "ask_price": "190.10",
+                            "last_trade_price": "190.00",
+                            "previous_close": "188.50",
+                        },
+                        "close": {"symbol": "AAPL", "price": "188.50"},
+                    }
+                ]
+            }
+        )
+
+    def _get_equity_tradability(self, arguments):
+        return wrap(
+            {
+                "results": [
+                    {"symbol": "AAPL", "tradeable": True, "state": "active"},
+                    {"symbol": "ZZZZ", "tradeable": False, "state": "inactive"},
+                ]
+            }
+        )
+
+    def _review_equity_order(self, arguments):
+        return wrap(
+            {
+                "symbol": "AAPL",
+                "order_checks": self.order_checks,
+                "quote_data": {
+                    "ask_price": "100.50",
+                    "bid_price": "100.40",
+                    "last_trade_price": "100.45",
+                },
+                "customer_approval_required": self.approval_required,
+            }
+        )
+
+    def _place_equity_order(self, arguments):
+        if self.approval_required:
+            return wrap({"customer_approval_required": True, "approval_id": "appr-1"})
+        return wrap({"id": ORDER_ID, "state": "unconfirmed"})
+
+    def _cancel_equity_order(self, arguments):
+        return wrap({})
+
+    def _get_equity_orders(self, arguments):
+        if self.orders is not None:
+            return wrap({"orders": self.orders})
+        return wrap(
+            {
+                "orders": [
+                    {
+                        "id": arguments.get("order_id"),
+                        "symbol": "AAPL",
+                        "side": "buy",
+                        "state": "filled",
+                        "quantity": "2.00000000",
+                        "cumulative_quantity": "2.00000000",
+                        "average_price": "101.25",
+                    }
+                ]
+            }
+        )
 
 
 def limit_buy(**kw):
@@ -358,7 +368,7 @@ def test_http_mcp_transport_posts_tools_call_and_unwraps_structured_content():
                 },
             }
 
-    transport = FakeHTTPTransport("https://example.test/mcp", access_token="secret")
+    transport = FakeHTTPTransport("https://example.test/mcp", auth="secret")
 
     result = asyncio.run(
         transport.call_tool("get_equity_quotes", {"symbols": ["AAPL"]})

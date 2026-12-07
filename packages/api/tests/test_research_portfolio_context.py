@@ -1,4 +1,5 @@
 from test_research_service import make_service
+from trading_platform_api.research.service import RunOptions
 from trading_platform_api.core.models import AccountState, PortfolioPosition
 from trading_platform_api.research.tools.portfolio_context import (
     render_portfolio_context,
@@ -47,7 +48,7 @@ def test_historical_research_only_uses_explicit_portfolio_context(monkeypatch):
     store = InMemoryStore()
     store.save_account_state(AccountState(buying_power=5_000, cash=5_000, equity=5_000))
     service = make_service(store, use_memory=False)
-    run = service.analyze("AAPL", trade_date="2025-01-02", analysts=["market"])
+    run = service.analyze("AAPL", "2025-01-02", RunOptions(analysts=["market"]))
     assert run.portfolio_context == ""
     trader_prompt = next(
         c["prompt"]
@@ -58,8 +59,7 @@ def test_historical_research_only_uses_explicit_portfolio_context(monkeypatch):
 
     explicit = service.analyze(
         "AAPL",
-        trade_date="2025-01-02",
-        analysts=["market"],
-        portfolio_context="Snapshot for January 2",
+        "2025-01-02",
+        RunOptions(analysts=["market"], portfolio_context="Snapshot for January 2"),
     )
     assert explicit.portfolio_context == "Snapshot for January 2"

@@ -29,6 +29,7 @@ from trading_platform_api.research.credit import ledger as credit
 from trading_platform_api.research.credit.ledger import (
     CreditConfig,
     CreditService,
+    MarketFacts,
     direction_score,
     leaderboard,
     record,
@@ -36,6 +37,7 @@ from trading_platform_api.research.credit.ledger import (
 from trading_platform_api.research.parameters import validate_research_parameters
 from trading_platform_api.core.sqlite_store import SQLiteStore
 from trading_platform_api.core.store import InMemoryStore
+from builders import with_defaults
 
 
 def frame_factory(daily_vol=0.01, seed=1):
@@ -58,18 +60,23 @@ def frame_factory(daily_vol=0.01, seed=1):
     return frame
 
 
-def add_run(
-    store,
-    trade_date,
-    rating="Buy",
-    alpha=0.02,
-    agent_id="research",
-    symbol="AAPL",
-    trader="Buy",
-    plan="Buy",
-    holding_days=5,
-    proposal_id=None,
-):
+RUN_DEFAULTS = {
+    "rating": "Buy",
+    "alpha": 0.02,
+    "agent_id": "research",
+    "symbol": "AAPL",
+    "trader": "Buy",
+    "plan": "Buy",
+    "holding_days": 5,
+    "proposal_id": None,
+}
+
+
+def add_run(store, trade_date, **fields):
+    """A completed research run with a settled outcome; ``fields`` override RUN_DEFAULTS."""
+    f = with_defaults(RUN_DEFAULTS, fields)
+    rating, alpha, symbol, trader, plan = f.rating, f.alpha, f.symbol, f.trader, f.plan
+    agent_id, holding_days, proposal_id = f.agent_id, f.holding_days, f.proposal_id
     run = ResearchRun(
         symbol=symbol,
         trade_date=trade_date,
@@ -106,9 +113,8 @@ def add_run(
 def service(store, **config):
     return CreditService(
         store,
-        frame=frame_factory(),
-        benchmark_for=lambda s: "SPY",
-        config=CreditConfig(**config),
+        MarketFacts(frame=frame_factory(), benchmark_for=lambda s: "SPY"),
+        CreditConfig(**config),
         broker_mode="paper",
     )
 
@@ -207,7 +213,9 @@ def test_sector_and_regime_are_recorded():
     )  # the benchmark rose ~1%
 
 
-def filled_buy(store, run_id, quantity=10, price=100.0, plan=None):
+def filled_buy(store, run_id, **fields):
+    f = with_defaults({"quantity": 10, "price": 100.0, "plan": None}, fields)
+    quantity, price, plan = f.quantity, f.price, f.plan
     proposal = OrderProposal(
         agent_id="research",
         symbol="AAPL",
@@ -308,9 +316,11 @@ def test_sells_close_lots_first_in_first_out():
     assert second.id not in {lot.proposal.id for lot in lots}
 
 
-def entry(
-    run_id, s, resolution, trade_date=None, key="portfolio_manager|a|m|v1", symbol=None
-):
+def entry(run_id, s, resolution, **fields):
+    f = with_defaults(
+        {"trade_date": None, "key": "portfolio_manager|a|m|v1", "symbol": None}, fields
+    )
+    trade_date, key, symbol = f.trade_date, f.key, f.symbol
     return CreditEntry(
         id=f"{run_id}:pm:direction",
         kind="direction",
@@ -394,7 +404,7 @@ def test_credit_routes(tmp_path, monkeypatch):
     main = importlib.reload(main)
     add_run(main.repository, "2026-06-01")
     CreditService(
-        main.repository, frame=frame_factory(), broker_mode="paper"
+        main.repository, MarketFacts(frame=frame_factory()), broker_mode="paper"
     ).post_pending()
     client = TestClient(main.app)
     board = client.get("/agents/credit").json()

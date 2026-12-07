@@ -74,15 +74,10 @@ class IncidentService:
 
     # -- opening -------------------------------------------------------------------
 
-    def open(
-        self,
-        kind: str,
-        fingerprint: str,
-        title: str,
-        details: dict[str, Any] | None = None,
-        source: str | None = None,
-    ) -> tuple[Incident, bool]:
-        """The open incident for ``fingerprint`` (seen again), or a new one. Returns (incident, created)."""
+    def open(self, draft: Incident, source: str | None = None) -> tuple[Incident, bool]:
+        """The open incident with ``draft``'s fingerprint (seen again), or ``draft``
+        saved as a new one. Returns (incident, created)."""
+        fingerprint = draft.fingerprint
         now = utc_now()
         unresolved = (
             self._unresolved
@@ -99,19 +94,13 @@ class IncidentService:
                 self.store.save_incident(incident)
                 return incident, False
         incident = self.store.save_incident(
-            Incident(
-                kind=kind,
-                fingerprint=fingerprint,
-                title=title,
-                details=details or {},
-                sources=[source] if source else [],
-            )
+            draft.model_copy(update={"sources": [source] if source else []})
         )
         self.store.audit(
             "incident_opened",
             incident_id=incident.id,
-            kind=kind,
-            title=title,
+            kind=incident.kind,
+            title=incident.title,
             source=source,
         )
         if self._unresolved is not None:
@@ -188,21 +177,23 @@ class IncidentService:
 
     def _scan(self, seen: set[str]) -> list[Incident]:
         created: list[Incident] = []
-
-        def add(
-            kind: str,
-            fingerprint: str,
-            title: str,
-            details: dict[str, Any],
-            source: str,
-        ) -> None:
+        for draft, source in (
+            *self._failed_tasks(),
+            *self._rejected_orders(),
+            *self._declined_proposals(),
+        ):
             if source in seen:
-                return
+                continue
             seen.add(source)
-            incident, new = self.open(kind, fingerprint, title, details, source)
+            incident, new = self.open(draft, source)
             if new:
                 created.append(incident)
+        if created:
+            self.store.audit("incidents_scanned", opened=[i.id for i in created])
+        return created
 
+    def _failed_tasks(self) -> list[tuple[Incident, str]]:
+        found = []
         failed = self.store.list_tasks(status="failed", limit=100_000)[-SCAN_LIMIT:]
         for task in failed:
             if task.kind.startswith(TRIAGE_TASK_PREFIX):
@@ -211,59 +202,65 @@ class IncidentService:
             first_line = ((task.error or "").strip() or "no error text").splitlines()[
                 0
             ][:160]
-            add(
-                "task_failed",
-                f"task_failed:{task.kind}:{signature}",
-                f"{task.kind} failed: {first_line}",
-                {
+            draft = Incident(
+                kind="task_failed",
+                fingerprint=f"task_failed:{task.kind}:{signature}",
+                title=f"{task.kind} failed: {first_line}",
+                details={
                     "task_kind": task.kind,
                     "task_id": task.id,
                     "error": task.error,
                     "payload": task.payload,
                 },
-                f"task:{task.id}",
             )
+            found.append((draft, f"task:{task.id}"))
+        return found
 
-        for order in self.store.list_broker_orders(limit=SCAN_LIMIT):
-            if order.status in {BrokerOrderStatus.REJECTED, BrokerOrderStatus.FAILED}:
-                add(
-                    "broker_rejection",
-                    f"broker_rejection:order:{order.symbol}:{order.status.value}",
-                    f"Broker {order.status.value} the {order.side.value} order for {order.symbol}",
-                    {
+    def _rejected_orders(self) -> list[tuple[Incident, str]]:
+        return [
+            (
+                Incident(
+                    kind="broker_rejection",
+                    fingerprint=f"broker_rejection:order:{order.symbol}:{order.status.value}",
+                    title=f"Broker {order.status.value} the {order.side.value} order for {order.symbol}",
+                    details={
                         "broker_order_id": order.broker_order_id,
                         "proposal_id": order.proposal_id,
                         "symbol": order.symbol,
                         "status": order.status.value,
                     },
-                    f"broker_order:{order.broker_order_id}",
-                )
+                ),
+                f"broker_order:{order.broker_order_id}",
+            )
+            for order in self.store.list_broker_orders(limit=SCAN_LIMIT)
+            if order.status in {BrokerOrderStatus.REJECTED, BrokerOrderStatus.FAILED}
+        ]
 
+    def _declined_proposals(self) -> list[tuple[Incident, str]]:
+        found = []
         for proposal in self.store.list_proposals(limit=SCAN_LIMIT):
             review = proposal.broker_review
             if review is not None and not review.approved:
-                add(
-                    "broker_rejection",
-                    f"broker_rejection:review:{proposal.symbol}",
-                    f"Broker review declined the {proposal.side.value} order for {proposal.symbol}",
-                    {
+                draft = Incident(
+                    kind="broker_rejection",
+                    fingerprint=f"broker_rejection:review:{proposal.symbol}",
+                    title=f"Broker review declined the {proposal.side.value} order for {proposal.symbol}",
+                    details={
                         "proposal_id": proposal.id,
                         "symbol": proposal.symbol,
                         "warnings": review.warnings,
                     },
-                    f"proposal_review:{proposal.id}",
                 )
+                found.append((draft, f"proposal_review:{proposal.id}"))
             elif proposal.status == ProposalStatus.FAILED:
-                add(
-                    "broker_rejection",
-                    f"broker_rejection:submit:{proposal.symbol}",
-                    f"Submitting the {proposal.side.value} order for {proposal.symbol} failed",
-                    {"proposal_id": proposal.id, "symbol": proposal.symbol},
-                    f"proposal_failed:{proposal.id}",
+                draft = Incident(
+                    kind="broker_rejection",
+                    fingerprint=f"broker_rejection:submit:{proposal.symbol}",
+                    title=f"Submitting the {proposal.side.value} order for {proposal.symbol} failed",
+                    details={"proposal_id": proposal.id, "symbol": proposal.symbol},
                 )
-        if created:
-            self.store.audit("incidents_scanned", opened=[i.id for i in created])
-        return created
+                found.append((draft, f"proposal_failed:{proposal.id}"))
+        return found
 
     def record_safety(self, report: LiveSafetyReport) -> list[Incident]:
         """Open (or refresh) an incident per error-severity safety issue. Returns new ones."""
@@ -273,14 +270,16 @@ class IncidentService:
                 continue
             kind = SAFETY_KINDS.get(issue.code, "safety_error")
             incident, new = self.open(
-                kind,
-                f"{kind}:{issue.code}",
-                f"Live safety: {issue.message}",
-                {
-                    "code": issue.code,
-                    "message": issue.message,
-                    "issue_details": issue.details,
-                },
+                Incident(
+                    kind=kind,
+                    fingerprint=f"{kind}:{issue.code}",
+                    title=f"Live safety: {issue.message}",
+                    details={
+                        "code": issue.code,
+                        "message": issue.message,
+                        "issue_details": issue.details,
+                    },
+                )
             )
             if new:
                 created.append(incident)

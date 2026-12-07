@@ -5,6 +5,7 @@ import pytest
 
 from trading_platform_api.ops.agent_os import AgentOS
 from trading_platform_api.broker.gateway import (
+    ExitBracket,
     MockRobinhoodGateway,
     ProtectiveOrderUpdate,
 )
@@ -43,6 +44,7 @@ from trading_platform_api.trading.protective_orders import (
 )
 from trading_platform_api.trading.risk import RiskEngine
 from trading_platform_api.core.store import InMemoryStore
+from builders import REQUIRED, with_defaults
 
 
 def run(coro):
@@ -128,7 +130,9 @@ def hold(store, qty=3.0):
     )
 
 
-def submit(workflow, agent, side, qty, limit, plan=None):
+def submit(workflow, agent, side, **fields):
+    f = with_defaults({"qty": REQUIRED, "limit": REQUIRED, "plan": None}, fields)
+    qty, limit, plan = f.qty, f.limit, f.plan
     proposal = workflow.create_proposal(
         OrderProposalCreate(
             agent_id=agent.id,
@@ -154,9 +158,9 @@ def test_sync_places_a_broker_exit_after_a_buy_fills_and_a_sell_cancels_it():
         workflow,
         agent,
         OrderSide.BUY,
-        3,
-        100.0,
-        ProtectionPlan(stop_loss_price=95.0, take_profit_price=110.0),
+        qty=3,
+        limit=100.0,
+        plan=ProtectionPlan(stop_loss_price=95.0, take_profit_price=110.0),
     )
     broker.order_snapshots[proposal.execution.broker_order_id] = BrokerOrderSnapshot(
         broker_order_id=proposal.execution.broker_order_id,
@@ -193,7 +197,7 @@ def test_sync_places_a_broker_exit_after_a_buy_fills_and_a_sell_cancels_it():
         == 1
     )
 
-    submit(workflow, agent, OrderSide.SELL, 3, 101.0)
+    submit(workflow, agent, OrderSide.SELL, qty=3, limit=101.0)
     assert (
         store.get_proposal(proposal.id).protective_order.status
         == ProtectiveOrderStatus.CANCELLED
@@ -254,7 +258,7 @@ def test_sell_waits_for_broker_to_confirm_exit_cancellation(
         order.reasons = ["cancelled before a sell of the position"]
 
     with pytest.raises(ValueError, match="protective exit .* sell remains blocked"):
-        submit(workflow, agent, OrderSide.SELL, 3, 101.0)
+        submit(workflow, agent, OrderSide.SELL, qty=3, limit=101.0)
     assert broker.placed == []
     assert order.status == (
         ProtectiveOrderStatus.CANCELLED
@@ -294,7 +298,7 @@ def test_partially_filled_exit_stays_open_until_cancellation_and_invalidates_sel
     assert run(workflow.protective.sync())["changed"][0]["status"] == "partially_filled"
 
     with pytest.raises(ValueError, match="review the sell again"):
-        submit(workflow, agent, OrderSide.SELL, 3, 101.0)
+        submit(workflow, agent, OrderSide.SELL, qty=3, limit=101.0)
     sell = next(p for p in store.list_proposals() if p.side == OrderSide.SELL)
     assert order.status == ProtectiveOrderStatus.CANCELLED
     assert order.fill_price == 95.0
@@ -350,7 +354,7 @@ def test_sell_waits_for_pending_exit_approval_to_be_resolved(approval_id):
     hold(store)
 
     with pytest.raises(ValueError, match="exit approval is unresolved"):
-        submit(workflow, agent, OrderSide.SELL, 3, 101.0)
+        submit(workflow, agent, OrderSide.SELL, qty=3, limit=101.0)
     assert broker.placed == []
     assert proposal.protective_order.status == ProtectiveOrderStatus.PENDING_APPROVAL
     assert broker.declined == approval_id
@@ -378,7 +382,9 @@ def test_disabled_auto_protect_places_nothing():
     }
 
 
-def bar(day, o, h, low, c):
+def bar(day, *ohlc):
+    """A daily AAPL bar from its open, high, low and close."""
+    o, h, low, c = ohlc
     return PriceBar(
         symbol="AAPL",
         timestamp=datetime(2025, 1, day, tzinfo=UTC),
@@ -422,9 +428,11 @@ def test_paper_exit_fills_against_later_bars(tmp_path, next_bar, status, price):
     assert run(paper.get_positions())[0].quantity == 3
 
     assert not run(
-        paper.review_protective_order("AAPL", 4, 110, 95)
+        paper.review_protective_order(ExitBracket("AAPL", 4, 110, 95))
     ).approved  # more than held
-    receipt = run(paper.place_protective_order("AAPL", 3, 110.0, 95.0, ref_id="p1"))
+    receipt = run(
+        paper.place_protective_order(ExitBracket("AAPL", 3, 110.0, 95.0), ref_id="p1")
+    )
     assert (
         run(paper.get_protective_order(receipt.broker_order_id)).status
         == ProtectiveOrderStatus.ACTIVE
@@ -485,7 +493,12 @@ def test_unknown_agent_orders_block_live_safety():
     broker = MockRobinhoodGateway()
     store, workflow, agent = filled_workflow(broker)
     submit(
-        workflow, agent, OrderSide.BUY, 1, 100.0, ProtectionPlan(stop_loss_price=95.0)
+        workflow,
+        agent,
+        OrderSide.BUY,
+        qty=1,
+        limit=100.0,
+        plan=ProtectionPlan(stop_loss_price=95.0),
     )
     oversight = BrokerOversightService(store, broker)
     assert run(oversight.unknown_agent_orders()) == []

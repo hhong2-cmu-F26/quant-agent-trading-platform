@@ -9,9 +9,12 @@ from trading_platform_api.research.evals.backtest import (
 from trading_platform_api.research.evals.evaluation import iter_grid, summarize
 from trading_platform_api.strategies.scoring import StrategyScorer
 from trading_platform_api.core.store import InMemoryStore
+from builders import REQUIRED, with_defaults
 
 
-def outcome(day, rating, raw, alpha, symbol="AAPL"):
+def outcome(day, rating, **fields):
+    f = with_defaults({"raw": REQUIRED, "alpha": REQUIRED, "symbol": "AAPL"}, fields)
+    raw, alpha, symbol = f.raw, f.alpha, f.symbol
     return DecisionOutcome(
         research_run_id=f"r{day}{symbol}",
         symbol=symbol,
@@ -51,11 +54,11 @@ def test_grid_skips_weekends_and_stops_at_today():
 def test_summary_scores_overlapping_ratings_without_simulating_a_portfolio():
     summary = summarize(
         [
-            outcome(2, "Buy", 0.10, 0.08),
-            outcome(2, "Buy", 0.10, 0.08, symbol="MSFT"),
-            outcome(3, "Overweight", -0.10, -0.05),
-            outcome(6, "Sell", -0.04, -0.03),
-            outcome(7, "Hold", 0.02, 0.01),
+            outcome(2, "Buy", raw=0.10, alpha=0.08),
+            outcome(2, "Buy", raw=0.10, alpha=0.08, symbol="MSFT"),
+            outcome(3, "Overweight", raw=-0.10, alpha=-0.05),
+            outcome(6, "Sell", raw=-0.04, alpha=-0.03),
+            outcome(7, "Hold", raw=0.02, alpha=0.01),
         ]
     )
     assert summary["by_rating"]["Buy"] == {

@@ -19,7 +19,11 @@ from trading_platform_api.core.models import (
     ResearchRun,
     ResearchRunStatus,
 )
-from trading_platform_api.assistants.readonly_agent import run_readonly_agent
+from trading_platform_api.assistants.readonly_agent import (
+    AgentBrief,
+    AgentLimits,
+    ReadonlyAgent,
+)
 from trading_platform_api.broker.mcp.reply_check import (
     CHECKS,
     EVENT,
@@ -34,6 +38,7 @@ from trading_platform_api.research.llm.budget import RunGuard
 from trading_platform_api.research.tools.evidence import EvidenceLedger, GateConfig
 from trading_platform_api.research.llm.scripted import ScriptedChatModel
 from trading_platform_api.core.store import InMemoryStore
+from builders import with_defaults
 
 
 # -- reply checks ---------------------------------------------------------------------
@@ -190,7 +195,9 @@ def event(store, event_type, when, **payload):
     )
 
 
-def cycle(store, day, *, safety=True, proposals=(), aborted=False):
+def cycle(store, day, **fields):
+    f = with_defaults({"safety": True, "proposals": (), "aborted": False}, fields)
+    safety, proposals, aborted = f.safety, f.proposals, f.aborted
     trade_date = f"2025-03-{day:02d}"
     event(store, "pipeline_cycle_started", at(day, 13), trade_date=trade_date)
     if aborted:
@@ -214,7 +221,11 @@ def cycle(store, day, *, safety=True, proposals=(), aborted=False):
     )
 
 
-def run(store, day, *, status=ResearchRunStatus.COMPLETED, error=None, audited=True):
+def run(store, day, **fields):
+    f = with_defaults(
+        {"status": ResearchRunStatus.COMPLETED, "error": None, "audited": True}, fields
+    )
+    status, error, audited = f.status, f.error, f.audited
     record = ResearchRun(
         symbol="AAPL",
         trade_date=f"2025-03-{day:02d}",
@@ -366,19 +377,16 @@ def test_round_cap_is_reported_when_the_model_still_wants_tools():
     model = ScriptedChatModel(
         responder=responder, structured_responder=lambda schema, prompt: {"text": "x"}
     )
-    result = run_readonly_agent(
-        model,
-        system_prompt="s",
-        opening="o",
-        tools=[lookup],
-        ledger=EvidenceLedger(),
-        schema=Answer,
-        final_prompt="answer",
-        guard=RunGuard(),
-        gate_config=GateConfig(),
-        max_tool_rounds=2,
-        name="Test",
+
+    class Agent(ReadonlyAgent):
+        brief = AgentBrief("Test", "s", "answer", Answer)
+
+    agent = Agent(
+        InMemoryStore(),
+        lambda: model,
+        AgentLimits(gate_config=GateConfig(), max_tool_rounds=2),
     )
+    result = agent.converse("o", [lookup], EvidenceLedger(), RunGuard())
     assert result["tool_rounds"] == {"used": 2, "cap": 2, "hit_cap": True}
 
 

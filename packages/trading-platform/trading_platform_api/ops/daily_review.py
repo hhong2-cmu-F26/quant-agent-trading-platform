@@ -101,14 +101,11 @@ class DailyReviewService:
                 **self._performance_summary(backtests),
                 "agent_credit": self._credit(report_day),
             },
-            anomalies=self._anomalies(
-                account,
-                pending_tasks,
-                running_tasks,
-                failed_tasks,
-                proposals,
-                broker_orders,
-            ),
+            anomalies=[
+                *(["account state has not been synced"] if account is None else []),
+                *_task_anomalies(pending_tasks, running_tasks, failed_tasks),
+                *_order_anomalies(proposals, broker_orders),
+            ],
             next_observation_focus=[
                 {
                     "id": record.id,
@@ -199,37 +196,35 @@ class DailyReviewService:
             "trade_count": trade_count,
         }
 
-    def _anomalies(
-        self,
-        account: Any,
-        pending_tasks: list[Any],
-        running_tasks: list[Any],
-        failed_tasks: list[Any],
-        proposals: list[Any],
-        broker_orders: list[Any],
-    ) -> list[str]:
-        anomalies: list[str] = []
-        if account is None:
-            anomalies.append("account state has not been synced")
-        if len(pending_tasks) > 50:
-            anomalies.append("pending task backlog exceeds 50")
-        if running_tasks:
-            anomalies.append("worker tasks are still running")
-        if failed_tasks:
-            anomalies.append("failed worker tasks require review")
-        if any(
-            str(
-                proposal.status.value
-                if hasattr(proposal.status, "value")
-                else proposal.status
-            )
-            == "failed"
-            for proposal in proposals
-        ):
-            anomalies.append("failed order proposals require review")
-        if any(
-            order.status in {BrokerOrderStatus.FAILED, BrokerOrderStatus.REJECTED}
-            for order in broker_orders
-        ):
-            anomalies.append("broker rejected or failed orders require reconciliation")
-        return anomalies
+
+def _task_anomalies(
+    pending_tasks: list[Any], running_tasks: list[Any], failed_tasks: list[Any]
+) -> list[str]:
+    anomalies: list[str] = []
+    if len(pending_tasks) > 50:
+        anomalies.append("pending task backlog exceeds 50")
+    if running_tasks:
+        anomalies.append("worker tasks are still running")
+    if failed_tasks:
+        anomalies.append("failed worker tasks require review")
+    return anomalies
+
+
+def _order_anomalies(proposals: list[Any], broker_orders: list[Any]) -> list[str]:
+    anomalies: list[str] = []
+    if any(
+        str(
+            proposal.status.value
+            if hasattr(proposal.status, "value")
+            else proposal.status
+        )
+        == "failed"
+        for proposal in proposals
+    ):
+        anomalies.append("failed order proposals require review")
+    if any(
+        order.status in {BrokerOrderStatus.FAILED, BrokerOrderStatus.REJECTED}
+        for order in broker_orders
+    ):
+        anomalies.append("broker rejected or failed orders require reconciliation")
+    return anomalies

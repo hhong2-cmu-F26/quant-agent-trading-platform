@@ -30,9 +30,9 @@ def _store():
 
 def _service(store):
     from .data.ingestion import BarIngestionService
-    from .research.service import ResearchService
+    from .research.service import ResearchService, ResearchSetup
 
-    return ResearchService(store, ingestion=BarIngestionService(store))
+    return ResearchService(store, ResearchSetup(ingestion=BarIngestionService(store)))
 
 
 def _emit(run, out: str | None) -> None:
@@ -49,7 +49,7 @@ def _analysts(raw: str | None) -> list[str] | None:
     return [a.strip() for a in raw.split(",") if a.strip()] if raw else None
 
 
-def main(argv: list[str] | None = None) -> int:
+def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m trading_platform_api.cli", description=__doc__.split("\n\n")[0]
     )
@@ -85,44 +85,70 @@ def main(argv: list[str] | None = None) -> int:
     runs = sub.add_parser("runs", help="list recent research runs")
     runs.add_argument("--symbol")
     runs.add_argument("--limit", type=int, default=20)
+    return parser
 
-    args = parser.parse_args(argv)
-    store = _store()
 
-    if args.command == "analyze":
-        run = _service(store).analyze(
-            args.symbol,
-            trade_date=args.date,
-            analysts=_analysts(args.analysts),
-            agent_id="cli",
-        )
-        _emit(run, args.out)
-        return 0
-    if args.command == "backtest":
-        from .research.evals.backtest import backtest_summary, run_research_backtest
+def _analyze(store, args) -> int:
+    from .research.service import RunOptions
 
-        record = run_research_backtest(
-            _service(store),
+    run = _service(store).analyze(
+        args.symbol,
+        args.date,
+        RunOptions(analysts=_analysts(args.analysts), agent_id="cli"),
+    )
+    _emit(run, args.out)
+    return 0
+
+
+def _backtest(store, args) -> int:
+    from .research.evals.backtest import (
+        BacktestGrid,
+        backtest_summary,
+        run_research_backtest,
+    )
+
+    record = run_research_backtest(
+        _service(store),
+        BacktestGrid(
             args.symbols,
             args.start,
             args.end,
             every_n_days=args.every,
             analysts=_analysts(args.analysts),
-        )
-        print(json.dumps(backtest_summary(record), indent=2, default=str))
-        return 0
-    if args.command == "report":
-        run = store.get_research_run(args.run_id)
-        if run is None:
-            print(f"no research run {args.run_id}", file=sys.stderr)
-            return 1
-        _emit(run, args.out)
-        return 0
+        ),
+    )
+    print(json.dumps(backtest_summary(record), indent=2, default=str))
+    return 0
+
+
+def _report(store, args) -> int:
+    run = store.get_research_run(args.run_id)
+    if run is None:
+        print(f"no research run {args.run_id}", file=sys.stderr)
+        return 1
+    _emit(run, args.out)
+    return 0
+
+
+def _runs(store, args) -> int:
     for run in store.list_research_runs(symbol=args.symbol, limit=args.limit):
         print(
             f"{run.id}  {run.symbol:6} {run.trade_date}  {run.status.value:9} {run.rating or '-'}"
         )
     return 0
+
+
+_COMMANDS = {
+    "analyze": _analyze,
+    "backtest": _backtest,
+    "report": _report,
+    "runs": _runs,
+}
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    return _COMMANDS[args.command](_store(), args)
 
 
 if __name__ == "__main__":

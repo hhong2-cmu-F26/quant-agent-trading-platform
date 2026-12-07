@@ -27,6 +27,16 @@ from ..core.models import (
 )
 
 
+@dataclass(frozen=True)
+class ExitBracket:
+    """A protective exit for a held position: one take-profit and one stop-loss leg."""
+
+    symbol: str
+    quantity: float
+    take_profit_price: float
+    stop_loss_price: float
+
+
 @dataclass
 class ProtectiveOrderUpdate:
     """What the broker says about a protective order now."""
@@ -107,22 +117,11 @@ class BrokerGateway(ABC):
     #: Whether the broker can hold a one-cancels-the-other exit (take-profit + stop-loss).
     supports_protective_orders = False
 
-    async def review_protective_order(
-        self,
-        symbol: str,
-        quantity: float,
-        take_profit_price: float,
-        stop_loss_price: float,
-    ) -> BrokerReview:
+    async def review_protective_order(self, bracket: ExitBracket) -> BrokerReview:
         raise NotImplementedError("this broker holds no protective orders")
 
     async def place_protective_order(
-        self,
-        symbol: str,
-        quantity: float,
-        take_profit_price: float,
-        stop_loss_price: float,
-        ref_id: str,
+        self, bracket: ExitBracket, ref_id: str
     ) -> ExecutionReceipt:
         raise NotImplementedError("this broker holds no protective orders")
 
@@ -272,13 +271,11 @@ class MockRobinhoodGateway(BrokerGateway):
 
     supports_protective_orders = True
 
-    async def review_protective_order(
-        self, symbol, quantity, take_profit_price, stop_loss_price
-    ) -> BrokerReview:
+    async def review_protective_order(self, bracket: ExitBracket) -> BrokerReview:
         return BrokerReview(approved=True, raw={"adapter": "mock_robinhood"})
 
     async def place_protective_order(
-        self, symbol, quantity, take_profit_price, stop_loss_price, ref_id
+        self, bracket: ExitBracket, ref_id: str
     ) -> ExecutionReceipt:
         broker_order_id = f"mock_oco_{ref_id}"
         self.protective.setdefault(
@@ -342,28 +339,26 @@ class HTTPMCPTransport:
 
     The Robinhood gateway owns tool names and payload normalization; this transport
     manages the session, sends `tools/call` requests and unwraps common MCP result
-    shapes into dictionaries for the gateway parser. Authentication is a static bearer
-    token or a ``token_provider`` (e.g. ``OAuthRefreshTokenProvider``), which is asked
+    shapes into dictionaries for the gateway parser. ``auth`` is a static bearer
+    token or a token provider (e.g. ``OAuthRefreshTokenProvider``), which is asked
     for a fresh token once if the server answers 401.
     """
 
     _ids = count(1)
+    CLIENT_INFO = {"name": "quant-agent-trading-platform", "version": "0.1.0"}
 
     def __init__(
         self,
         endpoint: str,
-        access_token: str | None = None,
+        auth: str | Any | None = None,
         timeout_seconds: float = 30.0,
-        token_provider: Any | None = None,
         http_client: Any | None = None,
-        client_name: str = "quant-agent-trading-platform",
-        client_version: str = "0.1.0",
     ):
         self.endpoint = endpoint
-        self._static_token = access_token
-        self.token_provider = token_provider
+        self._static_token = auth if isinstance(auth, str) else None
+        self.token_provider = None if isinstance(auth, str) else auth
         self.timeout_seconds = timeout_seconds
-        self.client_info = {"name": client_name, "version": client_version}
+        self.client_info = dict(self.CLIENT_INFO)
         self._http = http_client
         self.session_id: str | None = None
         self.protocol_version: str | None = None
@@ -511,9 +506,17 @@ class HTTPMCPTransport:
     def _exchange(
         self, message: dict[str, Any], expect_reply: bool = True
     ) -> dict[str, Any]:
-        from .mcp.client import find_response, parse_sse_messages
+        response = self._post(json.dumps(message))
+        self._check_status(response, message)
+        session_id = response.headers.get("mcp-session-id")
+        if session_id:
+            self.session_id = session_id
+        if not expect_reply:
+            return {}
+        return self._reply(response, message)
 
-        body = json.dumps(message)
+    def _post(self, body: str) -> Any:
+        """POST one message; on a 401 the token provider gets one chance to refresh."""
         response = self._client().post(
             self.endpoint, content=body, headers=self._headers()
         )
@@ -522,6 +525,9 @@ class HTTPMCPTransport:
             response = self._client().post(
                 self.endpoint, content=body, headers=self._headers()
             )
+        return response
+
+    def _check_status(self, response: Any, message: dict[str, Any]) -> None:
         if (
             response.status_code == 404
             and self.session_id
@@ -542,11 +548,12 @@ class HTTPMCPTransport:
             raise MCPTransportError(
                 f"MCP HTTP {response.status_code} for {message.get('method')}"
             )
-        session_id = response.headers.get("mcp-session-id")
-        if session_id:
-            self.session_id = session_id
-        if not expect_reply:
-            return {}
+
+    @staticmethod
+    def _reply(response: Any, message: dict[str, Any]) -> dict[str, Any]:
+        """The JSON-RPC reply to ``message``, from a JSON body or an event stream."""
+        from .mcp.client import find_response, parse_sse_messages
+
         content_type = (
             response.headers.get("content-type", "").split(";")[0].strip().lower()
         )
@@ -577,20 +584,24 @@ class HTTPMCPTransport:
                 return result["structured_content"]
             content = result.get("content")
             if isinstance(content, list) and content:
-                first = content[0]
-                if isinstance(first, dict):
-                    if isinstance(first.get("json"), dict):
-                        return first["json"]
-                    if isinstance(first.get("text"), str):
-                        try:
-                            parsed = json.loads(first["text"])
-                        except json.JSONDecodeError:
-                            return {"text": first["text"]}
-                        if isinstance(parsed, dict):
-                            return parsed
-                return {"content": content}
+                return self._unwrap_content(content)
             return result
         raise MCPTransportError("MCP tool result must be a JSON object")
+
+    @staticmethod
+    def _unwrap_content(content: list[Any]) -> dict[str, Any]:
+        """A result's first content item as a dictionary: its JSON, or its text parsed."""
+        first = content[0]
+        if isinstance(first, dict) and isinstance(first.get("json"), dict):
+            return first["json"]
+        if isinstance(first, dict) and isinstance(first.get("text"), str):
+            try:
+                parsed = json.loads(first["text"])
+            except json.JSONDecodeError:
+                return {"text": first["text"]}
+            if isinstance(parsed, dict):
+                return parsed
+        return {"content": content}
 
 
 class RobinhoodMCPGateway(BrokerGateway):
@@ -936,35 +947,22 @@ class RobinhoodMCPGateway(BrokerGateway):
 
     supports_protective_orders = True
 
-    async def _oco_args(
-        self,
-        symbol: str,
-        quantity: float,
-        take_profit_price: float,
-        stop_loss_price: float,
-    ) -> dict[str, Any]:
+    async def _oco_args(self, bracket: ExitBracket) -> dict[str, Any]:
         return {
             "account_number": await self.account_number(),
-            "symbol": symbol.upper(),
+            "symbol": bracket.symbol.upper(),
             "side": "sell",
-            "quantity": self._decimal(quantity),
+            "quantity": self._decimal(bracket.quantity),
             "time_in_force": "gtc",
             "market_hours": "regular_hours",
-            "take_profit_limit_price": self._decimal(round(take_profit_price, 2)),
-            "stop_loss_stop_price": self._decimal(round(stop_loss_price, 2)),
+            "take_profit_limit_price": self._decimal(
+                round(bracket.take_profit_price, 2)
+            ),
+            "stop_loss_stop_price": self._decimal(round(bracket.stop_loss_price, 2)),
         }
 
-    async def review_protective_order(
-        self,
-        symbol: str,
-        quantity: float,
-        take_profit_price: float,
-        stop_loss_price: float,
-    ) -> BrokerReview:
-        data = await self._call(
-            "review_advanced_order",
-            await self._oco_args(symbol, quantity, take_profit_price, stop_loss_price),
-        )
+    async def review_protective_order(self, bracket: ExitBracket) -> BrokerReview:
+        data = await self._call("review_advanced_order", await self._oco_args(bracket))
         alerts = (
             data.get("order_checks") or data.get("alert") or data.get("alerts") or {}
         )
@@ -976,16 +974,9 @@ class RobinhoodMCPGateway(BrokerGateway):
         return BrokerReview(approved=not warnings, warnings=warnings, raw=data)
 
     async def place_protective_order(
-        self,
-        symbol: str,
-        quantity: float,
-        take_profit_price: float,
-        stop_loss_price: float,
-        ref_id: str,
+        self, bracket: ExitBracket, ref_id: str
     ) -> ExecutionReceipt:
-        args = await self._oco_args(
-            symbol, quantity, take_profit_price, stop_loss_price
-        )
+        args = await self._oco_args(bracket)
         data = await self._call("place_advanced_order", {**args, "ref_id": ref_id})
         order = (
             data.get("advanced_order")

@@ -21,11 +21,12 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from ..core.models import ResearchDocument, utc_now
-from ..core.store import Repository, document_id
+from ..core.store import PublishedWindow, Repository, document_id
 from .symbols import normalize_symbol
 
 
@@ -35,24 +36,34 @@ def end_of_day(day: str) -> datetime:
     )
 
 
+@dataclass(frozen=True)
+class DocumentSources:
+    """Where ingestion reads documents: Yahoo (news, overview, holders), and when
+    given, SEC statements and politician trades."""
+
+    yahoo: Any = None
+    statements: Callable[[str], dict[str, str]] | None = None
+    politician_trades: Callable[[str], list[dict[str, Any]]] | None = None
+
+
 class DocumentIngestionService:
     def __init__(
         self,
         store: Repository,
-        yahoo=None,
-        statements: Callable[[str], dict[str, str]] | None = None,
+        sources: DocumentSources | None = None,
         clock: Callable[[], datetime] = utc_now,
-        politician_trades: Callable[[str], list[dict[str, Any]]] | None = None,
     ):
+        sources = sources or DocumentSources()
+        yahoo = sources.yahoo
         if yahoo is None:
             from .vendors.yahoo_research import YahooResearchVendor
 
             yahoo = YahooResearchVendor()
         self.store = store
         self.yahoo = yahoo
-        self.statements = statements
+        self.statements = sources.statements
         self.clock = clock
-        self.politician_trades = politician_trades
+        self.politician_trades = sources.politician_trades
 
     def ingest_news(self, symbol: str) -> dict:
         symbol = normalize_symbol(symbol)
@@ -213,16 +224,22 @@ def _disclosure_time(value: Any) -> datetime | None:
         return None
 
 
+# The most stored articles ``stored_news`` renders.
+STORED_NEWS_LIMIT = 30
+
+
 def stored_news(
-    store: Repository, symbol: str, start_date: str, end_date: str, limit: int = 30
+    store: Repository, symbol: str, start_date: str, end_date: str
 ) -> str | None:
     """Stored articles published in [start_date, end_date], rendered; None when there are none."""
     documents = store.list_research_documents(
         normalize_symbol(symbol),
         "news",
-        as_of=end_of_day(end_date),
-        since=datetime.strptime(start_date, "%Y-%m-%d").replace(tzinfo=UTC),
-        limit=limit,
+        published=PublishedWindow(
+            since=datetime.strptime(start_date, "%Y-%m-%d").replace(tzinfo=UTC),
+            as_of=end_of_day(end_date),
+        ),
+        limit=STORED_NEWS_LIMIT,
     )
     if not documents:
         return None
@@ -244,7 +261,10 @@ def stored_news(
 def stored_fundamentals(store: Repository, symbol: str, as_of_date: str) -> str | None:
     """The newest stored fundamentals snapshot fetched on or before ``as_of_date``; None if none."""
     documents = store.list_research_documents(
-        normalize_symbol(symbol), "fundamentals", as_of=end_of_day(as_of_date), limit=50
+        normalize_symbol(symbol),
+        "fundamentals",
+        published=PublishedWindow(as_of=end_of_day(as_of_date)),
+        limit=50,
     )
     if not documents:
         return None

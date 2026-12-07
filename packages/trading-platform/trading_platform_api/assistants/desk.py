@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Callable
 from datetime import date
 from typing import Any, Literal
 
@@ -21,21 +20,24 @@ from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
 from ..core.models import DeskQuestion, is_eval_run
-from .readonly_agent import call_tool, run_readonly_agent, scan_note
+from .readonly_agent import (
+    AgentBrief,
+    ReadonlyAgent,
+    call_tool,
+    scan_note,
+)
 from ..research.llm.budget import (
     DESK_USAGE_EVENT,
     BudgetExceeded,
     budget_day,
     RunGuard,
-    tokens_spent_today,
 )
-from ..research.tools.evidence import EvidenceLedger, GateConfig
+from ..research.tools.evidence import EvidenceLedger
 from ..research.graph.schemas import Claim
 from ..core.store import Repository
 
 logger = logging.getLogger(__name__)
 
-MAX_TOOL_ROUNDS = 6
 MAX_ROWS = 50
 MAX_QUESTION_CHARS = 2000
 # The newest research runs the desk searches.
@@ -346,31 +348,8 @@ def build_tools(store: Repository) -> list:
     ]
 
 
-class DeskAgent:
-    def __init__(
-        self,
-        store: Repository,
-        llm: Callable[[], Any],
-        *,
-        max_run_seconds: float | None = None,
-        daily_token_budget: int | None = None,
-        gate_config: GateConfig | None = None,
-        max_tool_rounds: int = MAX_TOOL_ROUNDS,
-    ):
-        self.store = store
-        self._llm = llm
-        self.max_run_seconds = max_run_seconds
-        self.daily_token_budget = daily_token_budget
-        self.gate_config = gate_config or GateConfig.from_env()
-        self.max_tool_rounds = max_tool_rounds
-
-    def guard(self) -> RunGuard:
-        spent = (
-            tokens_spent_today(self.store) if self.daily_token_budget is not None else 0
-        )
-        return RunGuard(
-            self.max_run_seconds, self.daily_token_budget, spent_before=spent
-        )
+class DeskAgent(ReadonlyAgent):
+    brief = AgentBrief("Desk", SYSTEM_PROMPT, FINAL_PROMPT, DeskAnswer)
 
     def ask(self, question: str, asked_by: str | None = None) -> DeskQuestion:
         """Answer one question and store it with its evidence and check."""
@@ -380,48 +359,8 @@ class DeskAgent:
         if len(question) > MAX_QUESTION_CHARS:
             raise ValueError(f"question is over {MAX_QUESTION_CHARS} characters")
         guard = self.guard()
-        budget_date = budget_day()
         record = DeskQuestion(question=question, asked_by=asked_by)
-        ledger = EvidenceLedger()
-        try:
-            result = run_readonly_agent(
-                self._llm(),
-                system_prompt=SYSTEM_PROMPT,
-                opening=(
-                    f"Today (the New York market date) is {budget_date}.\n\nQuestion: {question}"
-                ),
-                tools=build_tools(self.store),
-                ledger=ledger,
-                schema=DeskAnswer,
-                final_prompt=FINAL_PROMPT,
-                guard=guard,
-                gate_config=self.gate_config,
-                max_tool_rounds=self.max_tool_rounds,
-                name="Desk",
-            )
-        except BudgetExceeded as exc:
-            result = {
-                "answer": None,
-                "error": f"BudgetExceeded: {exc}",
-                "evidence": [item.as_dict() for item in ledger.items()],
-                "gate": None,
-            }
-        except Exception as exc:  # noqa: BLE001 - shown with the question instead of lost
-            logger.warning("desk question failed: %s", exc)
-            result = {
-                "answer": None,
-                "error": f"{type(exc).__name__}: {exc}",
-                "evidence": [item.as_dict() for item in ledger.items()],
-                "gate": None,
-            }
-        finally:
-            if guard.calls:
-                self.store.audit(
-                    DESK_USAGE_EVENT,
-                    budget_date=budget_date,
-                    question_id=record.id,
-                    **{k: v for k, v in guard.usage().items() if k != "calls"},
-                )
+        result = self._answer(record, guard)
         record.answer = result["answer"]
         record.error = result["error"]
         record.evidence = result["evidence"]
@@ -438,3 +377,30 @@ class DeskAgent:
             error=record.error,
         )
         return record
+
+    def _answer(self, record: DeskQuestion, guard: RunGuard) -> dict[str, Any]:
+        """Run the agent on the question; a failure becomes the answer's error."""
+        budget_date = budget_day()
+        ledger = EvidenceLedger()
+        opening = f"Today (the New York market date) is {budget_date}.\n\nQuestion: {record.question}"
+        try:
+            return self.converse(opening, build_tools(self.store), ledger, guard)
+        except BudgetExceeded as exc:
+            error = f"BudgetExceeded: {exc}"
+        except Exception as exc:  # noqa: BLE001 - shown with the question instead of lost
+            logger.warning("desk question failed: %s", exc)
+            error = f"{type(exc).__name__}: {exc}"
+        finally:
+            if guard.calls:
+                self.store.audit(
+                    DESK_USAGE_EVENT,
+                    budget_date=budget_date,
+                    question_id=record.id,
+                    **{k: v for k, v in guard.usage().items() if k != "calls"},
+                )
+        return {
+            "answer": None,
+            "error": error,
+            "evidence": [item.as_dict() for item in ledger.items()],
+            "gate": None,
+        }
