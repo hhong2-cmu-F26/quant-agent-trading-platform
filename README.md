@@ -482,6 +482,15 @@ fixed when the image is built (`NEXT_PUBLIC_API_BASE_URL`, default
 `http://localhost:8000`). Paste the API token into the dashboard as
 `localStorage.tradingPlatformApiToken`.
 
+On Linux, create the sign-in folder yourself before the first `docker compose up`
+and give it to the containers' user (uid 10001). If it is missing, Docker creates
+it owned by root, and the containers can't save a rotated refresh token:
+
+```bash
+mkdir -p ~/.quant-agent-trading-platform
+sudo chown 10001 ~/.quant-agent-trading-platform
+```
+
 ## Continuous integration
 
 GitHub Actions runs the `ci` workflow on pull requests and pushes to `main`.

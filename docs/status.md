@@ -189,20 +189,31 @@ paper broker, then the real broker.
 - [ ] **Decide on auto-submit** (`TRADING_PLATFORM_ALLOW_AUTO_SUBMIT`). Only after
   all of the above.
 
-### Verified in this environment (2026-12-07)
+### Verified by hand in this environment (2026-12-07, Windows 11)
 
-- [x] **Docker stack.** `docker compose build` builds the api, worker and web
-  images, and `docker compose up` runs all three. The API turns healthy, the
-  dashboard serves its page, and a state-changing request returns 401 without
-  the API token and 200 with it. A task queued through the API is completed by
-  the worker container, so the shared database volume works.
-- [x] **A real OS keychain.** `test_keyring_integration.py` (run with
-  `-m integration` after `pip install keyring`) writes the refresh token to
-  Windows Credential Manager through the real backend, reads it back, rotates
-  it, deletes it, and checks that a missing entry asks you to sign in again.
-  No entry is left behind.
+These were checked once on this machine. CI runs neither.
+
+- [x] **Docker stack** (Docker Desktop 25.0.3). `docker compose build` builds the
+  api, worker and web images, and `docker compose up` runs all three. The API
+  turns healthy, the dashboard serves its page, and a state-changing request
+  returns 401 without the API token and 200 with it. A task queued through the
+  API is completed by the worker container, so the shared database volume works.
+  Not covered: Linux hosts (create the sign-in folder first, see README.md) and a
+  live broker inside the containers.
+- [x] **A real OS keychain.** `test_keyring_integration.py` writes the refresh
+  token to Windows Credential Manager through the real backend, reads it back,
+  rotates it, deletes it, and checks that a missing entry asks you to sign in
+  again. No entry is left behind. It is an `integration` test, so CI skips it:
+  run `pytest -m integration packages/api/tests/test_keyring_integration.py`
+  after `pip install keyring`. macOS Keychain and Linux Secret Service are untested.
+- [x] **Dashboard dependencies.** `npm audit fix` cleared the critical Next.js
+  advisory and the nanoid, sharp and source-map-js ones.
 
 ### Known limits (accepted for now)
+
+- **Two npm advisories remain in the dashboard** (one high, one moderate). Both
+  are in packages pinned inside Next.js 15, such as its bundled postcss, and
+  clear only with a breaking Next.js major upgrade (`npm audit fix --force`).
 
 - **London (`.L`) symbols and a US share class L can't be told apart.** Both use
   letters, so a ticker ending `.L` is scored against the FTSE. Pass an explicit
