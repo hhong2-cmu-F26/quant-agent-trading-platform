@@ -28,9 +28,6 @@ FRED_API_BASE = "https://api.stlouisfed.org/fred"
 # bundles its own tz database, so this works where system tzdata is absent.
 FRED_TZ = pytz.timezone("America/Chicago")
 
-# Network timeout (seconds) so a stalled request can't hang the agents,
-# mirroring the Alpha Vantage client.
-REQUEST_TIMEOUT = 30
 
 # Default trailing window when the caller does not specify one. A year captures
 # the trend and the year-over-year base for most monthly/quarterly series.
@@ -139,7 +136,6 @@ def _request(path: str, params: dict) -> dict:
     response = get_scrubbed(
         f"{FRED_API_BASE}/{path}",
         params={**params, "api_key": api_key, "file_type": "json"},
-        timeout=REQUEST_TIMEOUT,
         secret=api_key,
         passthrough=(400,),
     )
@@ -247,20 +243,28 @@ def get_macro_data(
             f"then (unpublished as of {pit}, or before ALFRED coverage begins)."
         )
 
+    return header + _change_summary(points) + _observation_table(points)
+
+
+def _change_summary(points: list[tuple[str, str]]) -> str:
+    """The latest value and, when the values are numbers, the change over the window."""
     first_date, first_val = points[0]
     last_date, last_val = points[-1]
     try:
         delta = float(last_val) - float(first_val)
         base = float(first_val)
-        pct = f" ({delta / base * 100:+.2f}%)" if base != 0 else ""
-        summary = (
-            f"\n**Latest:** {last_val} ({last_date}) | "
-            f"**Change from {first_date} to {last_date}:** {delta:+.2f}{pct}, "
-            f"from {first_val}\n"
-        )
     except ValueError:
-        summary = f"\n**Latest:** {last_val} ({last_date})\n"
+        return f"\n**Latest:** {last_val} ({last_date})\n"
+    pct = f" ({delta / base * 100:+.2f}%)" if base != 0 else ""
+    return (
+        f"\n**Latest:** {last_val} ({last_date}) | "
+        f"**Change from {first_date} to {last_date}:** {delta:+.2f}{pct}, "
+        f"from {first_val}\n"
+    )
 
+
+def _observation_table(points: list[tuple[str, str]]) -> str:
+    """The most recent ``MAX_ROWS`` observations as a markdown table."""
     shown = points
     note = ""
     if len(points) > MAX_ROWS:
@@ -268,11 +272,9 @@ def get_macro_data(
         note = (
             f"\n_(showing the most recent {MAX_ROWS} of {len(points)} observations)_\n"
         )
-
     table = (
         "\n| Date | Value |\n| --- | --- |\n"
         + "\n".join(f"| {d} | {v} |" for d, v in shown)
         + "\n"
     )
-
-    return header + summary + note + table
+    return note + table

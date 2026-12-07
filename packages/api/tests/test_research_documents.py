@@ -6,6 +6,7 @@ from trading_platform_api.ops.agent_os import AgentOS
 from trading_platform_api.broker.gateway import MockRobinhoodGateway
 from trading_platform_api.data.documents import (
     DocumentIngestionService,
+    DocumentSources,
     stored_fundamentals,
     stored_news,
 )
@@ -72,7 +73,9 @@ def make_store(kind, tmp_path):
 @pytest.mark.parametrize("kind", ["memory", "sqlite"])
 def test_news_is_stored_once_and_read_point_in_time(kind, tmp_path):
     store = make_store(kind, tmp_path)
-    service = DocumentIngestionService(store, FakeYahoo(), clock=lambda: at(11))
+    service = DocumentIngestionService(
+        store, DocumentSources(FakeYahoo()), clock=lambda: at(11)
+    )
     first = service.ingest_news("aapl")
     assert first == {
         "symbol": "AAPL",
@@ -96,8 +99,9 @@ def test_fundamentals_snapshots_are_readable_from_their_fetch_date(kind, tmp_pat
     clock = iter([at(4), at(12)])
     service = DocumentIngestionService(
         store,
-        FakeYahoo(),
-        statements=lambda s: {"balance_sheet": "assets 10"},
+        DocumentSources(
+            FakeYahoo(), statements=lambda s: {"balance_sheet": "assets 10"}
+        ),
         clock=lambda: next(clock),
     )
     assert service.ingest_fundamentals("AAPL")["sections"] == [
@@ -127,7 +131,7 @@ def test_a_failing_source_is_recorded_and_the_rest_kept():
         raise RuntimeError("SEC down")
 
     result = DocumentIngestionService(
-        store, FakeYahoo(), statements=broken, clock=lambda: at(4)
+        store, DocumentSources(FakeYahoo(), statements=broken), clock=lambda: at(4)
     ).ingest_fundamentals("AAPL")
     assert result["sections"] == ["overview"] and result["errors"] == [
         "statements: RuntimeError: SEC down"
@@ -137,10 +141,12 @@ def test_a_failing_source_is_recorded_and_the_rest_kept():
 def test_agent_tools_read_stored_documents_first():
     store = InMemoryStore()
     yahoo = FakeYahoo()
-    DocumentIngestionService(store, yahoo, clock=lambda: at(4)).ingest_fundamentals(
-        "AAPL"
-    )
-    DocumentIngestionService(store, yahoo, clock=lambda: at(11)).ingest_news("AAPL")
+    DocumentIngestionService(
+        store, DocumentSources(yahoo), clock=lambda: at(4)
+    ).ingest_fundamentals("AAPL")
+    DocumentIngestionService(
+        store, DocumentSources(yahoo), clock=lambda: at(11)
+    ).ingest_news("AAPL")
     yahoo.live_calls = 0
     sources = DataSources(yahoo=yahoo)
     state = {"ticker": "AAPL", "trade_date": "2025-03-10"}
@@ -165,7 +171,9 @@ def test_agent_tools_read_stored_documents_first():
 def test_worker_tasks_ingest_each_symbol():
     store = InMemoryStore()
     workflow = OrderWorkflow(store, RiskEngine(), MockRobinhoodGateway())
-    documents = DocumentIngestionService(store, FakeYahoo(), clock=lambda: at(11))
+    documents = DocumentIngestionService(
+        store, DocumentSources(FakeYahoo()), clock=lambda: at(11)
+    )
     handlers = MarketDataTaskHandlers(store, workflow, documents=documents)
     agent = AgentOS(store).register_agent(
         Agent(name="data", role=AgentRole.DATA_QUALITY)

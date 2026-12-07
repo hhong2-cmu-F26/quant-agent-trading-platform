@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from trading_platform_api.data.date_window import in_window
+from trading_platform_api.data.date_window import DateRange, in_window
 from trading_platform_api.data.vendors import reddit, stocktwits
 
 
@@ -79,7 +79,7 @@ def test_stocktwits_historical_window_excludes_recent(monkeypatch):
         stocktwits, "urlopen", lambda *a, **k: _JsonResp({"messages": recent})
     )
     out = stocktwits.fetch_stocktwits_messages(
-        "AAPL", start_date="2026-05-01", end_date="2026-05-08"
+        "AAPL", window=DateRange("2026-05-01", "2026-05-08")
     )
     assert "2026-05-01..2026-05-08" in out
     assert "Bullish: 1" not in out  # the recent bullish message did not leak
@@ -97,7 +97,7 @@ def test_stocktwits_live_window_keeps_in_range(monkeypatch):
         stocktwits, "urlopen", lambda *a, **k: _JsonResp({"messages": msgs})
     )
     out = stocktwits.fetch_stocktwits_messages(
-        "AAPL", start_date="2026-05-01", end_date="2026-05-08"
+        "AAPL", window=DateRange("2026-05-01", "2026-05-08")
     )
     assert "Total: 2" in out
 
@@ -126,8 +126,7 @@ def test_reddit_historical_window_excludes_recent(monkeypatch):
     out = reddit.fetch_reddit_posts(
         "AAPL",
         subreddits=("stocks",),
-        start_date="2026-05-01",
-        end_date="2026-05-08",
+        window=DateRange("2026-05-01", "2026-05-08"),
     )
     assert "NOW" not in out
     assert "unavailable" in out and "not an absence" in out
@@ -140,8 +139,7 @@ def test_reddit_live_window_keeps_in_range(monkeypatch):
     out = reddit.fetch_reddit_posts(
         "AAPL",
         subreddits=("stocks",),
-        start_date="2026-05-01",
-        end_date="2026-05-08",
+        window=DateRange("2026-05-01", "2026-05-08"),
     )
     assert "INRANGE" in out
 
@@ -161,7 +159,7 @@ def test_stocktwits_covered_but_empty_window_is_a_real_absence(monkeypatch):
         stocktwits, "urlopen", lambda *a, **k: _JsonResp({"messages": msgs})
     )
     out = stocktwits.fetch_stocktwits_messages(
-        "AAPL", start_date="2026-05-01", end_date="2026-05-08"
+        "AAPL", window=DateRange("2026-05-01", "2026-05-08")
     )
     assert "no StockTwits messages" in out
     assert "unavailable" not in out
@@ -177,8 +175,7 @@ def test_reddit_covered_but_empty_window_is_a_real_absence(monkeypatch):
     out = reddit.fetch_reddit_posts(
         "AAPL",
         subreddits=("stocks",),
-        start_date="2026-05-01",
-        end_date="2026-05-08",
+        window=DateRange("2026-05-01", "2026-05-08"),
     )
     assert "no reddit posts" in out.lower()
     assert "unavailable" not in out
@@ -193,8 +190,7 @@ def test_reddit_empty_feed_for_an_old_window_is_unavailable(monkeypatch):
     out = reddit.fetch_reddit_posts(
         "AAPL",
         subreddits=("stocks",),
-        start_date="2024-05-01",
-        end_date="2024-05-08",
+        window=DateRange("2024-05-01", "2024-05-08"),
     )
     assert "unavailable" in out and "not an absence" in out
 
@@ -213,7 +209,7 @@ def test_stocktwits_empty_stream_for_a_past_window_is_unavailable(monkeypatch):
         stocktwits, "urlopen", lambda *a, **k: _JsonResp({"messages": []})
     )
     out = stocktwits.fetch_stocktwits_messages(
-        "AAPL", start_date="2026-05-01", end_date="2026-05-08"
+        "AAPL", window=DateRange("2026-05-01", "2026-05-08")
     )
     assert "unavailable" in out and "not an absence" in out
 
@@ -229,8 +225,9 @@ def test_reddit_window_straddling_the_lookback_is_unavailable(monkeypatch):
     out = reddit.fetch_reddit_posts(
         "AAPL",
         subreddits=("stocks",),
-        start_date=str(today - timedelta(days=10)),
-        end_date=str(today - timedelta(days=5)),
+        window=DateRange(
+            str(today - timedelta(days=10)), str(today - timedelta(days=5))
+        ),
     )
     assert "unavailable" in out
 
@@ -246,8 +243,7 @@ def test_reddit_standard_week_window_empty_is_a_real_absence(monkeypatch):
     out = reddit.fetch_reddit_posts(
         "AAPL",
         subreddits=("stocks",),
-        start_date=str(today - timedelta(days=7)),
-        end_date=str(today),
+        window=DateRange(str(today - timedelta(days=7)), str(today)),
     )
     assert "no reddit posts" in out.lower() and "unavailable" not in out
 
@@ -268,7 +264,8 @@ def test_reddit_full_page_does_not_vouch_for_older_days(monkeypatch):
     out = reddit.fetch_reddit_posts(
         "AAPL",
         subreddits=("stocks",),
-        start_date=str(today - timedelta(days=6)),
-        end_date=str(today - timedelta(days=5)),
+        window=DateRange(
+            str(today - timedelta(days=6)), str(today - timedelta(days=5))
+        ),
     )
     assert "unavailable" in out and "no reddit posts" not in out.lower()

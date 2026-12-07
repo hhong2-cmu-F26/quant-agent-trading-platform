@@ -16,7 +16,7 @@ from typing import Annotated, Any
 from langchain_core.tools import tool
 from langgraph.prebuilt import InjectedState
 
-from ...data.date_window import as_of, as_of_window, is_historical
+from ...data.date_window import DateRange, as_of, as_of_window, is_historical
 from ...data.documents import stored_fundamentals, stored_news
 from ...data.errors import NoMarketDataError, VendorError
 from ...data.fallback import first_available
@@ -449,11 +449,16 @@ def build_robinhood_market_tools(sources: DataSources) -> tuple:
     ) -> str:
         """Compute a daily technical indicator over split-adjusted bars ending on the analysis date
         (server-side, from Robinhood). Use it to cross-check get_indicators, not to replace it."""
+        from ...data.vendors.robinhood import IndicatorQuery
+
         date = as_of(curr_date, trade_date) or trade_date
         return guarded(
             "get_technical_indicator",
             lambda: sources.robinhood.technical_indicator(
-                ticker, indicator, date, min(max(look_back_days, 1), 120), period
+                ticker,
+                IndicatorQuery(
+                    indicator, date, min(max(look_back_days, 1), 120), period
+                ),
             ),
         )
 
@@ -500,7 +505,7 @@ class SentimentFeeds:
             stocktwits = _safe(
                 "StockTwits",
                 lambda: self.sources.stocktwits.fetch_stocktwits_messages(
-                    ticker, limit=30, start_date=start, end_date=end, screen=screen
+                    ticker, limit=30, window=DateRange(start, end), screen=screen
                 ),
             )
         if self.sources.reddit is None:
@@ -509,7 +514,7 @@ class SentimentFeeds:
             reddit = _safe(
                 "Reddit",
                 lambda: self.sources.reddit.fetch_reddit_posts(
-                    ticker, start_date=start, end_date=end, screen=screen
+                    ticker, window=DateRange(start, end), screen=screen
                 ),
             )
         return self.news(ticker, start, end), stocktwits, reddit

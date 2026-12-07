@@ -2,10 +2,12 @@
 
 import requests
 
+# Network timeout (seconds) so a stalled vendor request can't hang the CLI or
+# the agents indefinitely (#990).
+REQUEST_TIMEOUT = 30
 
-def get_scrubbed(
-    url: str, *, params: dict, timeout: float, secret: str, passthrough=()
-):
+
+def get_scrubbed(url: str, *, params: dict, secret: str, passthrough=()):
     """``requests.get`` plus ``raise_for_status``, with ``secret`` kept out of errors.
 
     Vendors that authenticate with a query parameter put the key in the URL, and
@@ -17,7 +19,7 @@ def get_scrubbed(
     Statuses in ``passthrough`` are returned for the caller to handle.
     """
     try:
-        response = requests.get(url, params=params, timeout=timeout)
+        response = requests.get(url, params=params, timeout=REQUEST_TIMEOUT)
         if response.status_code not in passthrough:
             response.raise_for_status()
         return response

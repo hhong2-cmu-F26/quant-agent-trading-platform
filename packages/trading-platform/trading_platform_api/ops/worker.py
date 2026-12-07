@@ -15,7 +15,7 @@ from ..strategies.backtest import (
     backtest_record_from_result,
 )
 from ..trading.order_sync import BrokerOrderSyncService
-from ..data.documents import DocumentIngestionService
+from ..data.documents import DocumentIngestionService, DocumentSources
 from ..data.ingestion import BarIngestionService
 from .daily_review import DailyReviewService
 from ..trading.live_safety import LiveSafetyConfig, LiveSafetyService
@@ -234,8 +234,10 @@ class MarketDataTaskHandlers:
         if self._documents is None:
             self._documents = DocumentIngestionService(
                 self.store,
-                statements=sec_statements(),
-                politician_trades=robinhood_politician_trades(),
+                DocumentSources(
+                    statements=sec_statements(),
+                    politician_trades=robinhood_politician_trades(),
+                ),
             )
         return self._documents
 

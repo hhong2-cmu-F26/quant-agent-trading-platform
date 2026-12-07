@@ -36,7 +36,7 @@ from ...core.models import (
     is_eval_run,
     utc_now,
 )
-from ...core.store import Repository
+from ...core.store import PublishedWindow, Repository
 from ..bridge.plan import STRATEGY_ID
 from ..credit.ledger import CreditConfig
 from ..credit.prompts import costly_runs
@@ -171,10 +171,13 @@ def freeze_inputs(store: Repository, symbol: str, trade_date: str) -> dict[str, 
     ]
     since = cutoff - timedelta(days=NEWS_LOOKBACK_DAYS)
     news = store.list_research_documents(
-        symbol, "news", as_of=cutoff, since=since, limit=MAX_NEWS
+        symbol,
+        "news",
+        published=PublishedWindow(since=since, as_of=cutoff),
+        limit=MAX_NEWS,
     )
     fundamentals = store.list_research_documents(
-        symbol, "fundamentals", as_of=cutoff, limit=50
+        symbol, "fundamentals", published=PublishedWindow(as_of=cutoff), limit=50
     )
     if fundamentals:
         day = fundamentals[0].fetched_at.date()

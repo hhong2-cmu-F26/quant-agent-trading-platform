@@ -23,7 +23,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from ..core.store import Repository
+from ..core.store import PublishedWindow, Repository
 from .graph.build import ResearchGraphConfig
 from .parameters import SELECTION_KEY
 from .graph.structured import bind_structured, invoke_structured
@@ -87,12 +87,11 @@ def brief(store: Repository, symbol: str, trade_date: str) -> dict[str, Any]:
     news = store.list_research_documents(
         symbol,
         "news",
-        as_of=as_of,
-        since=as_of - timedelta(days=NEWS_DAYS),
+        published=PublishedWindow(since=as_of - timedelta(days=NEWS_DAYS), as_of=as_of),
         limit=MAX_NEWS_COUNT + 1,
     )
     fundamentals = store.list_research_documents(
-        symbol, "fundamentals", as_of=as_of, limit=1
+        symbol, "fundamentals", published=PublishedWindow(as_of=as_of), limit=1
     )
     return {
         "symbol": symbol,

@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
 
-from ...core.store import Repository
+from ...core.store import PublishedWindow, Repository
 
 DOCUMENT_KINDS = ("fundamentals", "news", "holders", "politician_trades")
 # Companies the graph reads documents for, at most.
@@ -205,7 +205,7 @@ def _add_overview(
         (
             d
             for d in store.list_research_documents(
-                symbol, "fundamentals", as_of=as_of, limit=20
+                symbol, "fundamentals", published=PublishedWindow(as_of=as_of), limit=20
             )
             if d.title == "overview"
         ),
@@ -229,7 +229,9 @@ def _add_holders(
     graph: EntityGraph, store: Repository, symbol: str, as_of: datetime
 ) -> None:
     """``holds`` edges from the latest holders snapshot."""
-    snapshot = store.list_research_documents(symbol, "holders", as_of=as_of, limit=1)
+    snapshot = store.list_research_documents(
+        symbol, "holders", published=PublishedWindow(as_of=as_of), limit=1
+    )
     if not snapshot:
         return
     doc = snapshot[0]
@@ -253,7 +255,10 @@ def _add_politician_trades(
 ) -> None:
     """``traded`` edges, each known from its disclosure date."""
     for doc in store.list_research_documents(
-        symbol, "politician_trades", as_of=as_of, limit=MAX_POLITICIAN_TRADES
+        symbol,
+        "politician_trades",
+        published=PublishedWindow(as_of=as_of),
+        limit=MAX_POLITICIAN_TRADES,
     ):
         row = _json_dict(doc.body)
         politician = str(row.get("politician") or doc.title).strip()
@@ -296,7 +301,10 @@ def _add_news_links(
     for symbol in symbols:
         seen: set[str] = set()
         for doc in store.list_research_documents(
-            symbol, "news", as_of=as_of, since=since, limit=MAX_NEWS_PER_COMPANY
+            symbol,
+            "news",
+            published=PublishedWindow(since=since, as_of=as_of),
+            limit=MAX_NEWS_PER_COMPANY,
         ):
             if doc.id not in seen:
                 seen.add(doc.id)

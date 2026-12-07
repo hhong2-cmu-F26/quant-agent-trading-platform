@@ -124,101 +124,18 @@ class DataQualityChecker:
         normalized_expected = (
             expected_symbol.strip().upper() if expected_symbol else None
         )
-        issues: list[DataQualityIssue] = []
-
         if not bars:
-            symbol = normalized_expected or ""
-            return DataQualityReport(
-                symbol=symbol,
-                checked_at=checked_at,
-                bar_count=0,
-                issue_count=1,
-                passed=False,
-                issues=[
-                    DataQualityIssue(
-                        code="no_bars",
-                        severity="error",
-                        message="no bars available",
-                    )
-                ],
-            )
+            return self._no_bars(normalized_expected or "", checked_at)
 
         ordered = sorted(bars, key=lambda bar: bar.timestamp)
         symbol = normalized_expected or ordered[-1].symbol.strip().upper()
-        seen_timestamps: set[datetime] = set()
-        intervals: list[float] = []
-
-        for index, bar in enumerate(ordered):
-            bar_symbol = bar.symbol.strip().upper()
-            if normalized_expected and bar_symbol != normalized_expected:
-                issues.append(
-                    DataQualityIssue(
-                        code="symbol_mismatch",
-                        severity="error",
-                        message=f"expected {normalized_expected}, got {bar_symbol}",
-                        timestamp=bar.timestamp,
-                    )
-                )
-
-            if bar.timestamp in seen_timestamps:
-                issues.append(
-                    DataQualityIssue(
-                        code="duplicate_timestamp",
-                        severity="error",
-                        message="duplicate bar timestamp",
-                        timestamp=bar.timestamp,
-                    )
-                )
-            seen_timestamps.add(bar.timestamp)
-
-            self._check_bar_values(bar, issues)
-
-            if index > 0:
-                delta = (bar.timestamp - ordered[index - 1].timestamp).total_seconds()
-                if delta > 0:
-                    intervals.append(delta)
-                else:
-                    issues.append(
-                        DataQualityIssue(
-                            code="non_increasing_timestamp",
-                            severity="error",
-                            message="bar timestamps must increase",
-                            timestamp=bar.timestamp,
-                        )
-                    )
-
-        if intervals:
-            expected_interval = min(intervals)
-            for index in range(1, len(ordered)):
-                delta = (
-                    ordered[index].timestamp - ordered[index - 1].timestamp
-                ).total_seconds()
-                if delta > expected_interval * 1.5:
-                    issues.append(
-                        DataQualityIssue(
-                            code="missing_interval",
-                            severity="warning",
-                            message=f"gap of {int(delta)} seconds exceeds expected interval {int(expected_interval)} seconds",
-                            timestamp=ordered[index].timestamp,
-                        )
-                    )
-
+        issues: list[DataQualityIssue] = []
+        intervals = self._scan(ordered, normalized_expected, issues)
+        self._check_gaps(ordered, intervals, issues)
         if max_staleness is not None:
-            latest = ordered[-1].timestamp
-            if latest.tzinfo is None:
-                latest = latest.replace(tzinfo=timezone.utc)
-            if checked_at.tzinfo is None:
-                checked_at = checked_at.replace(tzinfo=timezone.utc)
-            if checked_at - latest > max_staleness:
-                issues.append(
-                    DataQualityIssue(
-                        code="stale_data",
-                        severity="warning",
-                        message=f"latest bar is older than {max_staleness}",
-                        timestamp=latest,
-                    )
-                )
-
+            checked_at = self._check_staleness(
+                ordered[-1].timestamp, checked_at, max_staleness, issues
+            )
         return DataQualityReport(
             symbol=symbol,
             checked_at=checked_at,
@@ -227,6 +144,125 @@ class DataQualityChecker:
             passed=not any(issue.severity == "error" for issue in issues),
             issues=issues,
         )
+
+    @staticmethod
+    def _no_bars(symbol: str, checked_at: datetime) -> DataQualityReport:
+        return DataQualityReport(
+            symbol=symbol,
+            checked_at=checked_at,
+            bar_count=0,
+            issue_count=1,
+            passed=False,
+            issues=[
+                DataQualityIssue(
+                    code="no_bars",
+                    severity="error",
+                    message="no bars available",
+                )
+            ],
+        )
+
+    def _scan(
+        self,
+        ordered: list[PriceBar],
+        expected: str | None,
+        issues: list[DataQualityIssue],
+    ) -> list[float]:
+        """Check each bar in time order; returns the positive gaps between bars."""
+        seen: set[datetime] = set()
+        intervals: list[float] = []
+        for index, bar in enumerate(ordered):
+            self._check_identity(bar, expected, seen, issues)
+            self._check_bar_values(bar, issues)
+            if index == 0:
+                continue
+            delta = (bar.timestamp - ordered[index - 1].timestamp).total_seconds()
+            if delta > 0:
+                intervals.append(delta)
+            else:
+                issues.append(
+                    DataQualityIssue(
+                        code="non_increasing_timestamp",
+                        severity="error",
+                        message="bar timestamps must increase",
+                        timestamp=bar.timestamp,
+                    )
+                )
+        return intervals
+
+    @staticmethod
+    def _check_identity(
+        bar: PriceBar,
+        expected: str | None,
+        seen: set[datetime],
+        issues: list[DataQualityIssue],
+    ) -> None:
+        """The bar is of the expected symbol and its timestamp is new."""
+        bar_symbol = bar.symbol.strip().upper()
+        if expected and bar_symbol != expected:
+            issues.append(
+                DataQualityIssue(
+                    code="symbol_mismatch",
+                    severity="error",
+                    message=f"expected {expected}, got {bar_symbol}",
+                    timestamp=bar.timestamp,
+                )
+            )
+        if bar.timestamp in seen:
+            issues.append(
+                DataQualityIssue(
+                    code="duplicate_timestamp",
+                    severity="error",
+                    message="duplicate bar timestamp",
+                    timestamp=bar.timestamp,
+                )
+            )
+        seen.add(bar.timestamp)
+
+    @staticmethod
+    def _check_gaps(
+        ordered: list[PriceBar], intervals: list[float], issues: list[DataQualityIssue]
+    ) -> None:
+        """A gap over 1.5 times the shortest interval is a missing bar."""
+        if not intervals:
+            return
+        expected_interval = min(intervals)
+        for index in range(1, len(ordered)):
+            delta = (
+                ordered[index].timestamp - ordered[index - 1].timestamp
+            ).total_seconds()
+            if delta > expected_interval * 1.5:
+                issues.append(
+                    DataQualityIssue(
+                        code="missing_interval",
+                        severity="warning",
+                        message=f"gap of {int(delta)} seconds exceeds expected interval {int(expected_interval)} seconds",
+                        timestamp=ordered[index].timestamp,
+                    )
+                )
+
+    @staticmethod
+    def _check_staleness(
+        latest: datetime,
+        checked_at: datetime,
+        max_staleness: timedelta,
+        issues: list[DataQualityIssue],
+    ) -> datetime:
+        """Flag a latest bar older than ``max_staleness``; returns ``checked_at`` made aware."""
+        if latest.tzinfo is None:
+            latest = latest.replace(tzinfo=timezone.utc)
+        if checked_at.tzinfo is None:
+            checked_at = checked_at.replace(tzinfo=timezone.utc)
+        if checked_at - latest > max_staleness:
+            issues.append(
+                DataQualityIssue(
+                    code="stale_data",
+                    severity="warning",
+                    message=f"latest bar is older than {max_staleness}",
+                    timestamp=latest,
+                )
+            )
+        return checked_at
 
     def _check_bar_values(self, bar: PriceBar, issues: list[DataQualityIssue]) -> None:
         values = {

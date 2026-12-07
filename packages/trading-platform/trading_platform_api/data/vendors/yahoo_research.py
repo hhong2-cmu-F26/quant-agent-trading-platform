@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from ..date_window import (
+    DateRange,
     coverage_gap,
     in_window,
     withhold_live_profile,
@@ -114,8 +115,7 @@ class YahooResearchVendor:
         if not kept:
             gap = coverage_gap(
                 (a["pub_date"] for a in articles),
-                start_date,
-                end_date,
+                DateRange(start_date, end_date),
                 "Yahoo Finance news",
                 f"news for {ticker}",
             )
@@ -151,7 +151,10 @@ class YahooResearchVendor:
                 break
         if not kept:
             gap = coverage_gap(
-                (), start_date, as_of_date, "Yahoo Finance global news", "market news"
+                (),
+                DateRange(start_date, as_of_date),
+                "Yahoo Finance global news",
+                "market news",
             )
             return gap or f"No global news found between {start_date} and {as_of_date}"
         return f"## Global Market News, from {start_date} to {as_of_date}:\n\n{_render(kept[:limit])}"

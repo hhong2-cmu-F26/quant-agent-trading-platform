@@ -291,7 +291,7 @@ def test_older_periods_fall_back_to_the_tag_the_filer_used_then():
         facts,
         ("RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues"),
         "2026-01-01",
-        ((300, 400),),
+        sec_edgar._Periods(((300, 400),)),
     )
     assert values == {
         ("2015-09-26", 0): 233_715_000_000,
@@ -318,7 +318,7 @@ def test_a_period_reported_under_two_tags_takes_the_preferred_one_not_both():
         facts,
         ("RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues"),
         "2026-01-01",
-        ((300, 400),),
+        sec_edgar._Periods(((300, 400),)),
     )
     assert values == {("2024-09-28", 0): 999}
 

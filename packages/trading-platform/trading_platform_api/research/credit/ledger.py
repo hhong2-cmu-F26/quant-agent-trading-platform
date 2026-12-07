@@ -36,7 +36,7 @@ from ...core.models import (
     is_backtest_run,
     is_eval_run,
 )
-from ...core.store import Repository
+from ...core.store import PublishedWindow, Repository
 
 logger = logging.getLogger(__name__)
 
@@ -447,7 +447,7 @@ class CreditService:
             date.fromisoformat(trade_date), datetime.max.time(), tzinfo=UTC
         )
         for document in self.store.list_research_documents(
-            symbol, "fundamentals", as_of=as_of, limit=20
+            symbol, "fundamentals", published=PublishedWindow(as_of=as_of), limit=20
         ):
             if document.title != "overview":
                 continue

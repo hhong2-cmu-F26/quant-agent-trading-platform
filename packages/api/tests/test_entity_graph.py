@@ -9,7 +9,10 @@ from datetime import UTC, datetime
 import pandas as pd
 from fastapi.testclient import TestClient
 
-from trading_platform_api.data.documents import DocumentIngestionService
+from trading_platform_api.data.documents import (
+    DocumentIngestionService,
+    DocumentSources,
+)
 from trading_platform_api.data.vendors.yahoo_research import YahooResearchVendor
 from trading_platform_api.core.models import ResearchDocument
 from trading_platform_api.research.tools.entity_graph import (
@@ -196,7 +199,9 @@ def test_politician_trades_are_known_from_their_disclosure_date():
         {"politician_name": "No Date", "transaction_type": "sell"},
     ]
     service = DocumentIngestionService(
-        store, FakeYahoo(), clock=lambda: at(9), politician_trades=lambda s: trades
+        store,
+        DocumentSources(FakeYahoo(), politician_trades=lambda s: trades),
+        clock=lambda: at(9),
     )
     result = service.ingest_politician_trades("NVDA")
     assert result["trades"] == 1 and result["skipped_undated"] == 1
@@ -209,13 +214,15 @@ def test_politician_trades_are_known_from_their_disclosure_date():
         in text
     )
 
-    no_source = DocumentIngestionService(store, FakeYahoo())
+    no_source = DocumentIngestionService(store, DocumentSources(FakeYahoo()))
     assert "skipped" in no_source.ingest_politician_trades("NVDA")
 
 
 def test_holders_ingested_once_a_day():
     store = InMemoryStore()
-    service = DocumentIngestionService(store, FakeYahoo(), clock=lambda: at(9))
+    service = DocumentIngestionService(
+        store, DocumentSources(FakeYahoo()), clock=lambda: at(9)
+    )
     assert service.ingest_holders("AAPL")["saved"] == 1
     assert service.ingest_holders("AAPL")["saved"] == 0
     (doc,) = store.list_research_documents("AAPL", "holders")
@@ -302,7 +309,9 @@ def test_worker_ingests_relations_for_each_symbol():
 
     store = InMemoryStore()
     workflow = OrderWorkflow(store, RiskEngine(), MockRobinhoodGateway())
-    documents = DocumentIngestionService(store, FakeYahoo(), clock=lambda: at(9))
+    documents = DocumentIngestionService(
+        store, DocumentSources(FakeYahoo()), clock=lambda: at(9)
+    )
     handlers = MarketDataTaskHandlers(store, workflow, documents=documents)
     agent = AgentOS(store).register_agent(
         Agent(name="data", role=AgentRole.DATA_QUALITY)
@@ -395,7 +404,7 @@ def test_one_failing_source_does_not_stop_relation_ingestion():
 
     store = InMemoryStore()
     documents = DocumentIngestionService(
-        store, FakeYahoo(), clock=lambda: at(9), politician_trades=down
+        store, DocumentSources(FakeYahoo(), politician_trades=down), clock=lambda: at(9)
     )
     handlers = MarketDataTaskHandlers(
         store,

@@ -5,7 +5,10 @@ from trading_platform_api.data.date_window import market_today
 import pytest
 
 from trading_platform_api.data.errors import NoMarketDataError, VendorUnavailableError
-from trading_platform_api.data.vendors.robinhood import RobinhoodResearchVendor
+from trading_platform_api.data.vendors.robinhood import (
+    IndicatorQuery,
+    RobinhoodResearchVendor,
+)
 from trading_platform_api.research.tools.research_tools import (
     DataSources,
     build_fundamentals_tools,
@@ -324,7 +327,7 @@ def test_politician_trades_filter_by_disclosure_date(vendor):
 def test_indicator_stops_at_the_as_of_date(vendor):
     rh, replies = vendor
     text = rh.technical_indicator(
-        "AAPL", "RSI", "2026-12-03", look_back_days=5, period=14
+        "AAPL", IndicatorQuery("RSI", "2026-12-03", look_back_days=5, period=14)
     )
     assert "2026-12-03: value=51.2" in text and "2026-12-04" not in text
     args = replies.calls[-1][1]
@@ -334,7 +337,7 @@ def test_indicator_stops_at_the_as_of_date(vendor):
         and args["output"] == "last:5"
     )
     assert "Unknown indicator" in rh.technical_indicator(
-        "AAPL", "stochrsi", "2026-12-03"
+        "AAPL", IndicatorQuery("stochrsi", "2026-12-03")
     )
 
 
