@@ -390,9 +390,11 @@ def test_incident_routes(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
     monkeypatch.setenv("TRADING_PLATFORM_DB_PATH", str(tmp_path / "api.db"))
-    import trading_platform_api.main as main
+    import trading_platform_api.api.wiring as wiring
+    from trading_platform_api.main import app
 
-    client = TestClient(importlib.reload(main).app)
+    importlib.reload(wiring)
+    client = TestClient(app)
     created = client.post(
         "/incidents", json={"title": "AAPL proposal stuck", "diagnose": False}
     ).json()

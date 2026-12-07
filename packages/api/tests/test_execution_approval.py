@@ -169,9 +169,11 @@ def test_submit_refuses_an_approval_made_without_protection():
 def test_api_approve_is_a_manual_approval(tmp_path, monkeypatch):
     monkeypatch.setenv("TRADING_PLATFORM_DB_PATH", str(tmp_path / "api.db"))
     monkeypatch.setenv("TRADING_PLATFORM_ALLOW_AUTO_SUBMIT", "false")
-    import trading_platform_api.main as main
+    import trading_platform_api.api.wiring as wiring
+    from trading_platform_api.main import app
 
-    client = TestClient(importlib.reload(main).app)
+    importlib.reload(wiring)
+    client = TestClient(app)
     agent = client.post("/agents", json={"name": "exec", "role": "execution"}).json()
 
     def proposal(**extra):

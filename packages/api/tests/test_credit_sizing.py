@@ -216,13 +216,14 @@ def test_sizing_waits_for_forty_trading_days_of_history():
 
 def test_tier_routes(tmp_path, monkeypatch):
     monkeypatch.setenv("TRADING_PLATFORM_DB_PATH", str(tmp_path / "api.db"))
-    import trading_platform_api.main as main
+    import trading_platform_api.api.wiring as wiring
+    from trading_platform_api.main import app
 
-    main = importlib.reload(main)
-    main.repository.save_credit_tier(
+    wiring = importlib.reload(wiring)
+    wiring.repository.save_credit_tier(
         CreditTierState(key=KEY, tier="watch", pending_tier="standard")
     )
-    client = TestClient(main.app)
+    client = TestClient(app)
     assert (
         client.get("/agents/credit/tiers").json()["tiers"][0]["pending_tier"]
         == "standard"

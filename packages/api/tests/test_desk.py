@@ -220,16 +220,17 @@ def test_desk_routes(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
     monkeypatch.setenv("TRADING_PLATFORM_DB_PATH", str(tmp_path / "api.db"))
-    import trading_platform_api.main as main
+    import trading_platform_api.api.wiring as wiring
+    from trading_platform_api.main import app
 
-    main = importlib.reload(main)
-    seed(main.repository)
+    wiring = importlib.reload(wiring)
+    seed(wiring.repository)
     monkeypatch.setattr(
-        main,
-        "_desk_agent",
-        lambda: DeskAgent(main.repository, desk_model),
+        wiring,
+        "desk_agent",
+        lambda: DeskAgent(wiring.repository, desk_model),
     )
-    client = TestClient(main.app)
+    client = TestClient(app)
     answered = client.post(
         "/desk/questions", json={"question": "Why did we buy NVDA?"}
     ).json()

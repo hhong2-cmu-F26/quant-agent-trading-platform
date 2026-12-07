@@ -269,10 +269,11 @@ def test_runs_list_leaves_out_evidence_text(tmp_path, monkeypatch):
     from trading_platform_api.core.models import ResearchRun
 
     monkeypatch.setenv("TRADING_PLATFORM_DB_PATH", str(tmp_path / "api.db"))
-    import trading_platform_api.main as main
+    import trading_platform_api.api.wiring as wiring
+    from trading_platform_api.main import app
 
-    main = importlib.reload(main)
-    run = main.repository.save_research_run(
+    wiring = importlib.reload(wiring)
+    run = wiring.repository.save_research_run(
         ResearchRun(
             symbol="AAPL",
             trade_date="2025-01-02",
@@ -286,7 +287,7 @@ def test_runs_list_leaves_out_evidence_text(tmp_path, monkeypatch):
             ],
         )
     )
-    client = TestClient(main.app)
+    client = TestClient(app)
     listed = client.get("/research/runs").json()["runs"][0]
     assert listed["evidence"] == [
         {"id": "E1", "tool": "get_news", "args": {"ticker": "AAPL"}}
