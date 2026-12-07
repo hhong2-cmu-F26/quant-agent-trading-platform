@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/dataflows/vendors/stocktwits.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 """StockTwits public symbol-stream fetcher.
 
 StockTwits exposes a per-symbol message stream at

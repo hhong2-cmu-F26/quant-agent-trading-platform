@@ -1,4 +1,3 @@
-# Adapted from TradingAgents tests/test_ollama_base_url.py (Apache-2.0, upstream 8b22d43).
 """Tests for OLLAMA_BASE_URL env-var override across CLI and client paths."""
 
 from __future__ import annotations

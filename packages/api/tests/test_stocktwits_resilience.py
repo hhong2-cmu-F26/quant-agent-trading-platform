@@ -1,4 +1,3 @@
-# Adapted from TradingAgents tests/test_stocktwits_resilience.py (Apache-2.0, upstream 8b22d43).
 """StockTwits fetch: transport-error resilience (#1024) and crypto symbol
 mapping (#1113).
 

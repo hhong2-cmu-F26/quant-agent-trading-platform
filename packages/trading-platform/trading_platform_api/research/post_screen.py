@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/agents/post_screen.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 """Social-post screening with TypeSafe's Jev, when ``TYPESAFE_API_KEY`` is set.
 
 Jev answers typed questions with calibrated probabilities. Each StockTwits or

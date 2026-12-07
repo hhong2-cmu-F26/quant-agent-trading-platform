@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/dataflows/errors.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 """Vendor data-error taxonomy.
 
 A single hierarchy so the routing layer reacts by *behavior*, not by vendor:

@@ -1,4 +1,3 @@
-# Adapted from TradingAgents tests/test_sec_edgar.py (Apache-2.0, upstream 8b22d43).
 """SEC EDGAR fundamentals: statements as they were filed, not as they read today.
 
 Every other fundamentals vendor serves the current value of a past period and

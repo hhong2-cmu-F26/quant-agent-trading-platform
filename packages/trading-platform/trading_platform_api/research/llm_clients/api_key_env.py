@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/llm_clients/api_key_env.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 """Canonical provider -> API-key env-var mapping.
 
 A single source of truth for which environment variable holds the API

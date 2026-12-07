@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/dataflows/vendors/alpha_vantage/__init__.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 """Alpha Vantage, a keyed fallback vendor (``ALPHA_VANTAGE_API_KEY``).
 
 Indicators are not ported: this platform computes them locally from stored bars

@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/dataflows/files.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 """Files written whole, and held by one writer at a time, under concurrent writers."""
 
 import errno

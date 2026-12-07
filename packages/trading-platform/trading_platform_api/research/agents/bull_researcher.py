@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/agents/researchers/bull_researcher.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 from ..context import (
     get_instrument_context_from_state,
     get_language_instruction,

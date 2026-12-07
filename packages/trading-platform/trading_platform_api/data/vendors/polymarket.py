@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/dataflows/vendors/polymarket.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 """Polymarket prediction-market vendor.
 
 Surfaces live, market-implied probabilities for forward-looking events (Fed

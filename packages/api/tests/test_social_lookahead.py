@@ -1,4 +1,3 @@
-# Adapted from TradingAgents tests/test_social_lookahead.py (Apache-2.0, upstream 8b22d43).
 """Historical social sentiment must not leak current data into a backtest (#1220).
 
 StockTwits and Reddit fetchers pull only recent items, so for a historical run

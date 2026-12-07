@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/agents/schemas.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 """Pydantic schemas used by agents that produce structured output.
 
 The framework's primary artifact is still prose: each agent's natural-language

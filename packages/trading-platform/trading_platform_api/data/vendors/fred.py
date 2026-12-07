@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/dataflows/vendors/fred.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 """FRED (Federal Reserve Economic Data) macro vendor.
 
 Fetches macroeconomic time series — policy rates, Treasury yields, inflation,

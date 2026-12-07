@@ -1,4 +1,3 @@
-# Adapted from TradingAgents tests/test_fred.py (Apache-2.0, upstream 8b22d43).
 """FRED macro vendor: alias resolution, configuration errors, output formatting,
 missing-value handling, lookahead-safe windowing, and router integration.
 

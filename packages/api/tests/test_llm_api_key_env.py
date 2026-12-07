@@ -1,4 +1,3 @@
-# Adapted from TradingAgents tests/test_api_key_env.py (Apache-2.0, upstream 8b22d43).
 """Tests for the canonical provider->env-var mapping and the CLI key-prompt helper."""
 
 from __future__ import annotations

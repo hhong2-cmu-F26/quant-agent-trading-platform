@@ -1,7 +1,3 @@
-# Adapted from TradingAgents tradingagents/dataflows/vendors/yahoo/{news,fundamentals}.py
-# (Apache-2.0, upstream 8b22d43). Modified for quant-agent-trading-platform:
-# config passed explicitly and the yfinance Ticker/Search injectable for tests.
-# See third_party/README.md.
 """Yahoo Finance news and fundamentals, point-in-time."""
 
 from __future__ import annotations

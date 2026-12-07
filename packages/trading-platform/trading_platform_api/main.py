@@ -860,7 +860,7 @@ async def list_decision_outcomes(symbol: str | None = None, limit: int = 100):
 
 @app.get("/research/runs/{run_id}/report", response_class=PlainTextResponse)
 async def research_run_report(run_id: str) -> str:
-    """The run as one markdown report (TradingAgents' complete_report.md)."""
+    """The run as one markdown report (complete_report.md)."""
     from .research.reporting import render_report
 
     run = repository.get_research_run(run_id)

@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/agents/trader/trader.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 """Trader: turns the Research Manager's investment plan into a concrete transaction proposal."""
 
 from __future__ import annotations

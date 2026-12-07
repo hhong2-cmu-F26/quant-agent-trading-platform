@@ -1,4 +1,4 @@
-"""Command line for research runs, adapted from TradingAgents' CLI to this platform.
+"""Command line for research runs.
 
     python -m trading_platform_api.cli analyze AAPL [--date 2025-01-02] [--analysts market,news] [--out DIR]
     python -m trading_platform_api.cli backtest AAPL MSFT --start 2025-01-01 --end 2025-03-31 [--every 5]

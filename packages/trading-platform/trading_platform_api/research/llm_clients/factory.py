@@ -1,6 +1,3 @@
-# Adapted from TradingAgents tradingagents/llm_clients/factory.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
-
 from typing import Any
 
 from .base_client import BaseLLMClient
@@ -90,7 +87,7 @@ def _coerce_max_tokens(value):
 
 
 def build_llm_kwargs(config: dict) -> dict[str, Any]:
-    """Keyword arguments for ``create_llm_client`` from a TradingAgents config."""
+    """Keyword arguments for ``create_llm_client`` from a provider config."""
     kwargs = {}
     provider = config.get("llm_provider", "").lower()
 

@@ -1,6 +1,3 @@
-# Adapted from TradingAgents tradingagents/backtest.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform: scores DecisionOutcome records.
-# See third_party/README.md.
 """Score settled research decisions by directional hit rate and alpha."""
 
 from __future__ import annotations

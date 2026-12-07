@@ -1,4 +1,3 @@
-# Adapted from TradingAgents tests/test_post_screen.py (Apache-2.0, upstream 8b22d43).
 """Jev post screening, against TypeSafe's documented request and response shapes."""
 
 import pytest

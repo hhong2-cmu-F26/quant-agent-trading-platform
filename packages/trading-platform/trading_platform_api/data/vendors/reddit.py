@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/dataflows/vendors/reddit.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 """Reddit search fetcher for ticker-specific discussion posts.
 
 Reads Reddit's public Atom/RSS search feed, searching all subreddits in one

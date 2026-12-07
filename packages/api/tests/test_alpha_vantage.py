@@ -1,4 +1,3 @@
-# Adapted from TradingAgents tests/test_alpha_vantage_hardening.py (Apache-2.0, upstream 8b22d43).
 """Alpha Vantage request hardening.
 
 Regressions for #990 (no request timeout -> can hang), #991 (invalid-key

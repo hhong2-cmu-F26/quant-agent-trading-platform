@@ -1,4 +1,3 @@
-# Adapted from TradingAgents tests/test_minimax.py (Apache-2.0, upstream 8b22d43).
 """Tests for MinimaxChatOpenAI quirks.
 
 Verifies the subclass injects ``reasoning_split=True`` into outgoing

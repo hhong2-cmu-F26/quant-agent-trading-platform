@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/agents/rating.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 """Shared 5-tier rating vocabulary and a deterministic heuristic parser.
 
 The same five-tier scale (Buy, Overweight, Hold, Underweight, Sell) is used by:

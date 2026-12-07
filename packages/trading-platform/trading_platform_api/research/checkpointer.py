@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/graph/checkpointer.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 """LangGraph checkpoint support for resumable analysis runs.
 
 Per-ticker SQLite databases so concurrent tickers don't contend.

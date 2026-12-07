@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/llm_clients/validators.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 """Model name validators for each provider."""
 
 from .model_catalog import get_known_models

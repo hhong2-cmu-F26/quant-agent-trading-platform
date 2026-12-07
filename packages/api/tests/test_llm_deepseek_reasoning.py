@@ -1,4 +1,3 @@
-# Adapted from TradingAgents tests/test_deepseek_reasoning.py (Apache-2.0, upstream 8b22d43).
 """Tests for DeepSeekChatOpenAI thinking-mode behaviour.
 
 Two pieces verified:

@@ -1,7 +1,3 @@
-# Adapted from TradingAgents tradingagents/graph/{setup,conditional_logic,propagation,
-# analyst_execution}.py (Apache-2.0, upstream 8b22d43). Modified for
-# quant-agent-trading-platform: tools and feeds come from platform toolkits, and no memory or report files here (the caller persists the run).
-# See third_party/README.md.
 """The multi-agent research graph: analysts -> bull/bear debate -> research
 manager -> trader -> risk debate -> portfolio manager."""
 

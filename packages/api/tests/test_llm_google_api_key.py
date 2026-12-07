@@ -1,4 +1,3 @@
-# Adapted from TradingAgents tests/test_google_api_key.py (Apache-2.0, upstream 8b22d43).
 import unittest
 from unittest.mock import patch
 

@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/agents/analysts/news_analyst.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 
 from .turn import take_turn

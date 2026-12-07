@@ -1,6 +1,3 @@
-# Adapted from TradingAgents tradingagents/agents/state.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform: typed trader/PM outputs kept in state.
-# See third_party/README.md.
 from typing import Annotated
 
 from langgraph.graph import MessagesState

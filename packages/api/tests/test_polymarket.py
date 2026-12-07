@@ -1,4 +1,3 @@
-# Adapted from TradingAgents tests/test_polymarket.py (Apache-2.0, upstream 8b22d43).
 """Polymarket prediction-market vendor: forward-looking filtering, volume
 ranking, formatting, graceful degradation, and router integration.
 

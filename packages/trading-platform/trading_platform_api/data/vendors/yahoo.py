@@ -1,7 +1,3 @@
-# Adapted from TradingAgents tradingagents/dataflows/vendors/yahoo/{common,ohlcv}.py
-# (Apache-2.0, upstream 8b22d43). Modified for quant-agent-trading-platform:
-# returns PriceBar records for the store instead of a cached CSV/DataFrame.
-# See third_party/README.md.
 """Daily OHLCV bars from Yahoo Finance."""
 
 from __future__ import annotations

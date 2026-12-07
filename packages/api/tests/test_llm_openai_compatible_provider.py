@@ -1,4 +1,3 @@
-# Adapted from TradingAgents tests/test_openai_compatible_provider.py (Apache-2.0, upstream 8b22d43).
 """Generic OpenAI-compatible provider (vLLM / LM Studio / llama.cpp / relays).
 
 Verifies the user-supplied base_url is required and honored, the key is optional

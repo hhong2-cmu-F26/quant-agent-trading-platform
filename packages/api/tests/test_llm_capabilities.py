@@ -1,4 +1,3 @@
-# Adapted from TradingAgents tests/test_capabilities.py (Apache-2.0, upstream 8b22d43).
 """Unit tests for the LLM capability table."""
 
 from dataclasses import FrozenInstanceError

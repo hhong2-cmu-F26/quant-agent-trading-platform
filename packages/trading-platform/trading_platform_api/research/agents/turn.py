@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/agents/analysts/turn.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 """One turn of a tool-using analyst, and its last turn once its tool rounds are spent."""
 
 import json

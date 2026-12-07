@@ -1,6 +1,3 @@
-# Adapted from TradingAgents tradingagents/reporting.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform: renders a stored ResearchRun rather than
-# a live graph state. See third_party/README.md.
 """A research run as markdown: one file per section plus ``complete_report.md``."""
 
 from __future__ import annotations

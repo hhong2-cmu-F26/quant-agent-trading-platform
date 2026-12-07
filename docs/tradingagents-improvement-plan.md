@@ -1,7 +1,6 @@
 # Improvement Plan: Borrowing From TradingAgents
 
 Baseline: this repo at `fdded0a` (deterministic trading core, 71 passing tests).
-Source: `D:/TradingAgents` at `8b22d43` (TradingAgents v0.5.2, Apache-2.0).
 
 ## 1. Where we start
 
@@ -76,10 +75,6 @@ Vendor a slimmed copy. Don't `pip install tradingagents`. Reasons:
   `InjectedState`. We need them to read our store first, so the code changes.
 - The package pulls in its CLI dependencies.
 - We need our own state fields (`proposal_id`, `account_snapshot_id`).
-
-Keep `third_party/TRADINGAGENTS_LICENSE` and an upstream note (commit `8b22d43`),
-and mark each copied file with a header naming its source path. That satisfies
-Apache-2.0 §4 and makes later upstream diffs easy.
 
 ## 4. Prerequisites
 

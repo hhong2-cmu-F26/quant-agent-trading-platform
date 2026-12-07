@@ -1,4 +1,3 @@
-# Adapted from TradingAgents tests/test_openai_reasoning_effort.py (Apache-2.0, upstream 8b22d43).
 """OpenAI ``reasoning_effort`` is gated to reasoning models.
 
 Non-reasoning OpenAI models (gpt-4.1, gpt-4o, ...) 400 with "Unsupported

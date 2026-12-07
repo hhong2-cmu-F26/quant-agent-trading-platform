@@ -1,4 +1,3 @@
-# Adapted from TradingAgents tests/test_model_validation.py (Apache-2.0, upstream 8b22d43).
 import unittest
 import warnings
 

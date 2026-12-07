@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/dataflows/router.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform: a typed OHLCV vendor chain. See third_party/README.md.
 """Route a data request through an ordered vendor chain, reacting to errors by type."""
 
 from __future__ import annotations

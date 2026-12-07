@@ -1,6 +1,3 @@
-# Adapted from TradingAgents tradingagents/llm_clients/{factory,base_client,anthropic_client}.py
-# (Apache-2.0, upstream 8b22d43). Modified for quant-agent-trading-platform:
-# Anthropic first, settings from TRADING_PLATFORM_* env vars. See third_party/README.md.
 """Chat model construction for the research agents."""
 
 from __future__ import annotations

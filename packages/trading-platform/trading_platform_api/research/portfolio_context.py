@@ -1,6 +1,3 @@
-# Adapted from TradingAgents tradingagents/portfolio.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform: built from the broker-synced account
-# and positions in the store instead of a JSON file. See third_party/README.md.
 """The book as the decision agents see it.
 
 Three states stay distinct: a position, a flat book, and no context at all.

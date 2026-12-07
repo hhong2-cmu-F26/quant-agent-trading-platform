@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/llm_clients/capabilities.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 """Declarative per-model capability table for OpenAI-compatible providers.
 
 This is the single place that knows which model IDs reject which API

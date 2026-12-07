@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/dataflows/net.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 """HTTP helpers shared by the vendors."""
 
 import requests

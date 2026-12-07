@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/llm_clients/anthropic_client.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 import re
 from typing import Any
 

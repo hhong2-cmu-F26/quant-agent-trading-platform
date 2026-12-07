@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/agents/managers/research_manager.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 """Research Manager: turns the bull/bear debate into a structured investment plan for the trader."""
 
 from __future__ import annotations

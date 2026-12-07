@@ -1,4 +1,3 @@
-# Adapted from TradingAgents tests/test_bedrock_provider.py (Apache-2.0, upstream 8b22d43).
 """Amazon Bedrock — first-class native client via the optional langchain-aws extra.
 
 Auth uses the AWS credential chain (no single key env); the model is a Bedrock

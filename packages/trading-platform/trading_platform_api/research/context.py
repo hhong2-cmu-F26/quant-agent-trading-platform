@@ -1,6 +1,3 @@
-# Adapted from TradingAgents tradingagents/agents/context.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform: English only; the company profile lookup
-# is injected. See third_party/README.md.
 """Prompt context shared by the agents: instrument identity, output language and portfolio."""
 
 import logging
@@ -138,7 +135,7 @@ def get_instrument_context_from_state(state: Mapping[str, Any]) -> str:
     """Return the instrument context for the current run.
 
     Prefers the identity-resolved context computed once at run start and
-    stored on the state (see ``TradingAgentsGraph.resolve_instrument_context``).
+    stored on the state.
     Falls back to a ticker-only context — with no network lookup — when the
     state was constructed without it (bare programmatic states, tests), so a
     consumer is never forced to make a yfinance call mid-graph.

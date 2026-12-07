@@ -1,4 +1,3 @@
-# Adapted from TradingAgents tests/test_reddit_fallback.py (Apache-2.0, upstream 8b22d43).
 """Tests for the Reddit RSS fetcher: one combined request, its 429 backoff, and
 chunked-transfer error handling (#1024)."""
 

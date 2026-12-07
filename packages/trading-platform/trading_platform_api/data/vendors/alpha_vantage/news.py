@@ -1,6 +1,3 @@
-# Adapted from TradingAgents tradingagents/dataflows/vendors/alpha_vantage/news.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
-
 from ...date_window import withhold_undisclosed_trades
 from .common import (
     _make_api_request,

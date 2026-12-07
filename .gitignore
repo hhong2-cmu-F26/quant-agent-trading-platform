@@ -6,7 +6,6 @@ __pycache__/
 .venv/
 venv/
 .env
-.external/
 node_modules/
 .next/
 out/

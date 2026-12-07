@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/llm_clients/model_catalog.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 """Shared model catalog for CLI selections and validation."""
 
 from __future__ import annotations

@@ -1,7 +1,3 @@
-# Adapted from TradingAgents tradingagents/memory/{settlement,reflection,log}.py
-# (Apache-2.0, upstream 8b22d43). Modified for quant-agent-trading-platform:
-# outcomes live in the repository and prices come from stored bars.
-# See third_party/README.md.
 """Decision memory: settle past research decisions against a benchmark, reflect on
 them, and feed the lessons known by a run's date back into that run."""
 
@@ -70,7 +66,6 @@ class Reflector:
         return str(self.llm.invoke(messages, config=config).content).strip()
 
 
-# Adapted from TradingAgents default_config benchmark_map / memory.settlement.resolve_benchmark:
 # a ticker's exchange suffix picks its regional index; no suffix means US (SPY).
 BENCHMARK_MAP = {
     ".NS": "^NSEI",

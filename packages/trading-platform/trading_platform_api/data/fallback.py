@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/dataflows/router.py route_to_vendor (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 """Try a data kind's vendors in their configured order; the first that serves wins.
 
 Failures are raised as the typed vendor errors, which the research tools turn into

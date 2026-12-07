@@ -1,6 +1,3 @@
-# Adapted from TradingAgents tradingagents/agents/analysts/sentiment_analyst.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform: sources come from an injected SentimentFeeds.
-# See third_party/README.md.
 """Sentiment analyst: one sentiment report from three sources.
 
 The node fetches its sources before calling the model and puts them in the

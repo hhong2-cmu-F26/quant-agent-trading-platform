@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/dataflows/vendors/sec_edgar.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 """Company statements as they were filed, from SEC EDGAR.
 
 Every other fundamentals vendor serves a period's current value and cuts the

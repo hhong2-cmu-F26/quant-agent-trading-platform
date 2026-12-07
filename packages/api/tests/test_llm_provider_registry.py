@@ -1,4 +1,3 @@
-# Adapted from TradingAgents tests/test_provider_registry.py (Apache-2.0, upstream 8b22d43).
 """The OpenAI-compatible provider registry is the single source of truth for the
 family; this guards each provider's resolved config (base URL, subclass, auth,
 Responses API) so a future edit can't silently break one.
