@@ -9,6 +9,7 @@ _EXTRA_GUIDE = {
     "get_earnings_history": " Use `get_earnings_history` for reported EPS against estimates and the surprise trend.",
     "get_reported_financials": " Use `get_reported_financials` for revenue, gross profit, net income and net margin "
     "trends by period.",
+    "get_entity_links": " Use `get_entity_links` for how the company is linked to the other followed companies (shared sector, industry and top holders, politicians' trades, news naming both); a link is context, not a signal on its own.",
     "get_analyst_ratings": " Use `get_analyst_ratings` for the sell-side consensus and price-target range; treat it "
     "as other people's opinion, not evidence.",
 }

@@ -2,11 +2,11 @@
 
 Tracks [implementation-plan.md](implementation-plan.md), phase by phase. As of
 `main` at `3a6df66` (2026-12-06), after PRs #1–#23, plus the review fixes in
-PR #25 (open).
+PR #25 and the entity graph in PR #26 (both open).
 
 CI runs on every PR: format, lint, pylint, the offline API tests, the
-dashboard type-check and build, and the compose check. On the PR #25 branch
-686 tests pass locally (one test is skipped on Windows, and one Bedrock test is
+dashboard type-check and build, and the compose check. On the PR #26 branch
+706 tests pass locally (one test is skipped on Windows, and one Bedrock test is
 skipped without `langchain_aws`).
 
 ## Summary
@@ -30,9 +30,9 @@ skipped without `langchain_aws`).
 | K.3 Triage agent | Done; scripted model only | #19 |
 | K.4 Ask the desk | Done; scripted model only | #20 |
 | K.4 Dynamic specialists | Done; off until an eval beats the fixed graph | #21 (via #23) |
-| K.4 Entity graph | **Not done** | none |
+| K.4 Entity graph | Done; not run on a live model | #26 (open) |
 | L Live rollout | **Not done** | none |
-| Review of PRs #1–#21 | Fixes in review; six findings left | #25 (open) |
+| Review of PRs #1–#21 | Done, in review | #25 (open) |
 
 ## Done
 
@@ -136,6 +136,7 @@ skipped without `langchain_aws`).
 - [x] K.3 Triage agent (#19): incidents from failures, cited diagnosis, operator confirmation, replayable cases, Triage tab
 - [x] K.4 Ask the desk (#20): read-only chat with checked citations, Ask tab
 - [x] K.4 Dynamic specialists (#21): planner narrows analysts and tool rounds; approval needs an eval that beats the fixed graph
+- [x] K.4 Entity graph (#26, open): built in code from stored documents, point-in-time. It links followed companies through sector and industry, shared top holders, politicians' disclosed trades and news naming another followed company. Holders and politician trades are ingested by a new post-close `market_data.ingest_relations` job. The fundamentals analyst gets `get_entity_links`, and `GET /research/entity-graph` returns the graph
 
 ### Review of PRs #1–#21 (#25, open)
 
@@ -147,24 +148,19 @@ skipped without `langchain_aws`).
 - [x] Dynamic selection must match the fixed graph's directional calls on fully scored evals
 - [x] Runs sharing a checkpoint thread take turns
 - [x] MCP credentials written owner-only
+- [x] Letters-only bases on Tokyo's `.T` are US share classes, scored against SPY
+- [x] Evidence records positional tool arguments by name
+- [x] The eval's per-rating figure is renamed `mean_outcome_return` (alpha when settled, realized return for closed trades)
+- [x] CI also runs the API tests on Python 3.11
+- [x] Desk and triage tools say when a search stopped at its scan cap
+- [x] Desk and triage tool results are fenced as data; their prompts say not to follow text inside them
+- [x] Live Safety table rows have unique React keys
 
 ## Not done
 
 ### Planned work
 
-- [ ] **K.4 Entity graph**: links between companies, sectors, suppliers, fund
-  holdings and politicians from stored documents, as an analyst tool.
-- [ ] **Findings left from the review of PRs #1–#21:**
-  - [ ] Dotted US share-class tickers can match a foreign benchmark suffix.
-  - [ ] Evidence doesn't record the arguments of a tool called positionally.
-  - [ ] The eval's per-rating `mean_alpha` is the raw outcome return, not alpha.
-  - [ ] CI tests on Python 3.13 only, though the code targets 3.11.
-  - [ ] The desk and triage tools don't tell the model when a scan limit cut
-    off the records they searched.
-  - [ ] Text from outside the platform (vendor and broker errors) reaches the
-    triage model unlabelled.
-- [ ] **Duplicate key in the Live Safety table.** Two issues with the same code
-  and message share a React key, so React may drop or repeat a row.
+Nothing planned beyond Phase L. Every phase up to K is built.
 
 ### Phase L: Live rollout
 
@@ -195,6 +191,15 @@ skipped without `langchain_aws`).
   in the project environment.
 
 ### Known limits (accepted for now)
+
+- **London (`.L`) symbols and a US share class L can't be told apart.** Both use
+  letters, so a ticker ending `.L` is scored against the FTSE. Pass an explicit
+  benchmark for a US class L.
+- **Entity graph links from news are keyword matches.** A news link's tag
+  (supply, customer, partner, competitor) comes from words near the mention, not
+  from reading the article. The graph covers only companies with stored
+  documents. A golden-case replay sees only that case's own documents, so its
+  entity links are thinner than a live run's.
 
 - **The gate checks figures, not reasoning.** A claim with correct numbers and a
   wrong conclusion passes; the golden evals measure conclusions.
