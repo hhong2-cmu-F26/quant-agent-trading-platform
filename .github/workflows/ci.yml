@@ -61,7 +61,8 @@ jobs:
       - name: Lint the backend and tests
         run: >-
           python -m ruff check --output-format=github --target-version py311
-          --select E9,F63,F7,F82,PLE,W291,W292,W293
+          --select E9,F63,F7,F82,PLE,W291,W292,W293,C90
+          --config "lint.mccabe.max-complexity=15"
           packages/trading-platform/trading_platform_api packages/api/tests packages/worker
 
   pylint:

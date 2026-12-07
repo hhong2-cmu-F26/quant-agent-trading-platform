@@ -161,10 +161,29 @@ def build_entity_graph(
 ) -> EntityGraph:
     """The graph of what the store knew by ``as_of`` (a datetime, or a YYYY-MM-DD day's end).
 
-    ``focus`` is always kept when the company count is capped.
+    ``focus`` is always kept when the company count is capped. Each kind of edge is
+    added by its own step, in a fixed order, so the edge list is stable.
     """
     as_of = _end_of_day(as_of) if isinstance(as_of, str) else as_of
     graph = EntityGraph(as_of=as_of)
+    symbols = _companies(graph, store, symbols, focus)
+    names: dict[str, str] = {}
+    for symbol in symbols:
+        graph.add_node(company(symbol), "company", symbol)
+        name = _add_overview(graph, store, symbol, as_of)
+        if name is not None:
+            names[symbol] = name
+    for symbol in symbols:
+        _add_holders(graph, store, symbol, as_of)
+        _add_politician_trades(graph, store, symbol, as_of)
+    _add_news_links(graph, store, symbols, names, as_of)
+    return graph
+
+
+def _companies(
+    graph: EntityGraph, store: Repository, symbols: list[str] | None, focus: str | None
+) -> list[str]:
+    """The companies to graph: every stored symbol unless given, capped with ``focus`` kept."""
     if symbols is None:
         found: set[str] = set()
         for kind in DOCUMENT_KINDS:
@@ -175,117 +194,140 @@ def build_entity_graph(
         kept = [focus] if focus in symbols else []
         others = [s for s in symbols if s != focus]
         symbols = kept + others[: MAX_COMPANIES - len(kept)]
+    return symbols
 
-    names: dict[str, str] = {}
-    for symbol in symbols:
-        graph.add_node(company(symbol), "company", symbol)
-        overview = next(
-            (
-                d
-                for d in store.list_research_documents(
-                    symbol, "fundamentals", as_of=as_of, limit=20
-                )
-                if d.title == "overview"
-            ),
-            None,
-        )
-        if overview is None:
+
+def _add_overview(
+    graph: EntityGraph, store: Repository, symbol: str, as_of: datetime
+) -> str | None:
+    """Sector and industry edges from the latest overview; returns the company's name."""
+    overview = next(
+        (
+            d
+            for d in store.list_research_documents(
+                symbol, "fundamentals", as_of=as_of, limit=20
+            )
+            if d.title == "overview"
+        ),
+        None,
+    )
+    if overview is None:
+        return None
+    fields = _overview_fields(overview.body)
+    day = overview.published_at.date().isoformat()
+    if "Name" in fields:
+        graph.nodes[company(symbol)]["name"] = fields["Name"]
+    for key, relation in (("Sector", "in_sector"), ("Industry", "in_industry")):
+        if key in fields:
+            node = f"{key.lower()}:{fields[key]}"
+            graph.add_node(node, key.lower(), fields[key])
+            graph.edges.append(Edge(company(symbol), node, relation, overview.id, day))
+    return fields.get("Name")
+
+
+def _add_holders(
+    graph: EntityGraph, store: Repository, symbol: str, as_of: datetime
+) -> None:
+    """``holds`` edges from the latest holders snapshot."""
+    snapshot = store.list_research_documents(symbol, "holders", as_of=as_of, limit=1)
+    if not snapshot:
+        return
+    doc = snapshot[0]
+    day = doc.published_at.date().isoformat()
+    for row in _json_list(doc.body):
+        holder = str(row.get("holder") or "").strip()
+        if not holder:
             continue
-        fields = _overview_fields(overview.body)
-        day = overview.published_at.date().isoformat()
-        if "Name" in fields:
-            names[symbol] = fields["Name"]
-            graph.nodes[company(symbol)]["name"] = fields["Name"]
-        for key, relation in (("Sector", "in_sector"), ("Industry", "in_industry")):
-            if key in fields:
-                node = f"{key.lower()}:{fields[key]}"
-                graph.add_node(node, key.lower(), fields[key])
-                graph.edges.append(
-                    Edge(company(symbol), node, relation, overview.id, day)
-                )
-
-    for symbol in symbols:
-        snapshot = store.list_research_documents(
-            symbol, "holders", as_of=as_of, limit=1
+        node = f"holder:{holder}"
+        graph.add_node(node, "holder", holder)
+        pct = row.get("pct_held")
+        pct = float(pct) if isinstance(pct, int | float) else None
+        detail = f"{pct * 100:.2f}% held" if pct is not None else ""
+        graph.edges.append(
+            Edge(node, company(symbol), "holds", doc.id, day, detail, pct)
         )
-        if snapshot:
-            doc = snapshot[0]
-            day = doc.published_at.date().isoformat()
-            for row in _json_list(doc.body):
-                holder = str(row.get("holder") or "").strip()
-                if not holder:
-                    continue
-                node = f"holder:{holder}"
-                graph.add_node(node, "holder", holder)
-                pct = row.get("pct_held")
-                pct = float(pct) if isinstance(pct, int | float) else None
-                detail = f"{pct * 100:.2f}% held" if pct is not None else ""
-                graph.edges.append(
-                    Edge(node, company(symbol), "holds", doc.id, day, detail, pct)
-                )
-        for doc in store.list_research_documents(
-            symbol, "politician_trades", as_of=as_of, limit=MAX_POLITICIAN_TRADES
-        ):
-            row = _json_dict(doc.body)
-            politician = str(row.get("politician") or doc.title).strip()
-            node = f"politician:{politician}"
-            graph.add_node(node, "politician", politician)
-            if row.get("party") and "party" not in graph.nodes[node]:
-                graph.nodes[node]["party"] = row["party"]
-                graph.nodes[node]["label"] = f"{politician} ({row['party']})"
-            detail = " ".join(
-                str(x)
-                for x in (
-                    row.get("type"),
-                    f"traded {row['traded']}" if row.get("traded") else None,
-                    _amount(row),
-                )
-                if x
-            )
-            graph.edges.append(
-                Edge(
-                    node,
-                    company(symbol),
-                    "traded",
-                    doc.id,
-                    doc.published_at.date().isoformat(),
-                    detail,
-                )
-            )
 
+
+def _add_politician_trades(
+    graph: EntityGraph, store: Repository, symbol: str, as_of: datetime
+) -> None:
+    """``traded`` edges, each known from its disclosure date."""
+    for doc in store.list_research_documents(
+        symbol, "politician_trades", as_of=as_of, limit=MAX_POLITICIAN_TRADES
+    ):
+        row = _json_dict(doc.body)
+        politician = str(row.get("politician") or doc.title).strip()
+        node = f"politician:{politician}"
+        graph.add_node(node, "politician", politician)
+        if row.get("party") and "party" not in graph.nodes[node]:
+            graph.nodes[node]["party"] = row["party"]
+            graph.nodes[node]["label"] = f"{politician} ({row['party']})"
+        detail = " ".join(
+            str(x)
+            for x in (
+                row.get("type"),
+                f"traded {row['traded']}" if row.get("traded") else None,
+                _amount(row),
+            )
+            if x
+        )
+        graph.edges.append(
+            Edge(
+                node,
+                company(symbol),
+                "traded",
+                doc.id,
+                doc.published_at.date().isoformat(),
+                detail,
+            )
+        )
+
+
+def _add_news_links(
+    graph: EntityGraph,
+    store: Repository,
+    symbols: list[str],
+    names: dict[str, str],
+    as_of: datetime,
+) -> None:
+    """``news`` edges: an article about one company that names another, once per pair."""
     patterns = {s: _mention_patterns(s, names.get(s)) for s in symbols}
     since = as_of - timedelta(days=NEWS_DAYS)
     for symbol in symbols:
-        seen: set[tuple[str, str]] = set()
+        seen: set[str] = set()
         for doc in store.list_research_documents(
             symbol, "news", as_of=as_of, since=since, limit=MAX_NEWS_PER_COMPANY
         ):
-            text = f"{doc.title}. {doc.body}"
-            for other, compiled in patterns.items():
-                if other == symbol or (doc.id, other) in seen:
-                    continue
-                sentence = next(
-                    (
-                        s
-                        for s in _SENTENCE.split(text)
-                        if any(p.search(s) for p in compiled)
-                    ),
-                    None,
-                )
-                if sentence is None:
-                    continue
-                seen.add((doc.id, other))
-                graph.edges.append(
-                    Edge(
-                        company(symbol),
-                        company(other),
-                        "news",
-                        doc.id,
-                        doc.published_at.date().isoformat(),
-                        f"{_relation(sentence)}: {doc.title}",
-                    )
-                )
-    return graph
+            if doc.id not in seen:
+                seen.add(doc.id)
+                _link_mentions(graph, symbol, doc, patterns)
+
+
+def _link_mentions(
+    graph: EntityGraph,
+    symbol: str,
+    doc: Any,
+    patterns: dict[str, list[re.Pattern]],
+) -> None:
+    sentences = _SENTENCE.split(f"{doc.title}. {doc.body}")
+    for other, compiled in patterns.items():
+        if other == symbol:
+            continue
+        sentence = next(
+            (s for s in sentences if any(p.search(s) for p in compiled)), None
+        )
+        if sentence is None:
+            continue
+        graph.edges.append(
+            Edge(
+                company(symbol),
+                company(other),
+                "news",
+                doc.id,
+                doc.published_at.date().isoformat(),
+                f"{_relation(sentence)}: {doc.title}",
+            )
+        )
 
 
 def _json_list(text: str) -> list[dict[str, Any]]:

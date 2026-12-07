@@ -32,7 +32,12 @@ from ...core.models import (
     utc_now,
 )
 from ...core.store import Repository
-from ..readonly_agent import opening_with_evidence, run_readonly_agent, scan_note
+from ..readonly_agent import (
+    call_tool,
+    opening_with_evidence,
+    run_readonly_agent,
+    scan_note,
+)
 from ...research.llm.budget import (
     TRIAGE_USAGE_EVENT,
     BudgetExceeded,
@@ -165,21 +170,149 @@ class RecordedResults:
         return f"<{name}: unavailable in this replay; the original diagnosis didn't call it>"
 
 
+class TriageRecords:
+    """What each triage tool reads, one method per tool; ``build_tools`` exposes them."""
+
+    def __init__(
+        self,
+        store: Repository,
+        safety_report: Callable[[], LiveSafetyReport] | None = None,
+        log_path: str | Path | None = None,
+    ):
+        self.store = store
+        self.safety_report = safety_report
+        self.log_path = log_path
+
+    def get_audit_events(self, event_type: str, contains: str, limit: int) -> str:
+        events = list(reversed(self.store.list_audit_events()))
+        if event_type:
+            events = [e for e in events if e.get("event_type") == event_type]
+        if contains:
+            events = [e for e in events if contains in json.dumps(e, default=str)]
+        return _json(events[: _clip(limit)]) if events else "<no matching audit events>"
+
+    def get_tasks(self, status: str, kind: str, limit: int) -> str:
+        tasks = self.store.list_tasks(status=status or None, limit=MAX_TASK_SCAN)
+        note = scan_note(len(tasks), MAX_TASK_SCAN, "tasks")
+        if kind:
+            tasks = [t for t in tasks if t.kind == kind]
+        rows = [t.model_dump(mode="json", exclude={"result"}) for t in reversed(tasks)][
+            : _clip(limit)
+        ]
+        text = (
+            _json(rows)
+            if rows
+            else f"<no {status or ''} tasks{f' of kind {kind}' if kind else ''}>"
+        )
+        return text + note
+
+    def get_task(self, task_id: str) -> str:
+        task = self.store.get_task(task_id.strip())
+        return _json(task.model_dump(mode="json")) if task else f"<no task {task_id}>"
+
+    def get_proposals(self, symbol: str, proposal_id: str, limit: int) -> str:
+        if proposal_id:
+            found = self.store.get_proposal(proposal_id.strip())
+            return (
+                _json(found.model_dump(mode="json"))
+                if found
+                else f"<no proposal {proposal_id}>"
+            )
+        rows = self.store.list_proposals(limit=MAX_RECORD_SCAN)
+        note = scan_note(len(rows), MAX_RECORD_SCAN, "proposals")
+        if symbol:
+            rows = [p for p in rows if p.symbol == symbol.strip().upper()]
+        rows = sorted(rows, key=lambda p: p.updated_at, reverse=True)[: _clip(limit)]
+        text = (
+            _json([p.model_dump(mode="json") for p in rows])
+            if rows
+            else "<no proposals>"
+        )
+        return text + note
+
+    def get_broker_orders(self, symbol: str, limit: int) -> str:
+        rows = self.store.list_broker_orders(limit=MAX_RECORD_SCAN)
+        note = scan_note(len(rows), MAX_RECORD_SCAN, "broker orders")
+        if symbol:
+            rows = [o for o in rows if o.symbol == symbol.strip().upper()]
+        rows = rows[: _clip(limit)]
+        text = (
+            _json([o.model_dump(mode="json") for o in rows])
+            if rows
+            else "<no broker orders>"
+        )
+        return text + note
+
+    def get_price_bars(self, symbol: str, limit: int) -> str:
+        bars = self.store.list_price_bars(symbol.strip().upper(), limit=MAX_BAR_SCAN)
+        if not bars:
+            return f"<no stored bars for {symbol.upper()}>"
+        rows = [
+            {
+                "date": b.timestamp.date().isoformat(),
+                "close": b.close,
+                "volume": b.volume,
+            }
+            for b in bars[-_clip(limit) :]
+        ]
+        today = datetime.now(UTC).date().isoformat()
+        note = scan_note(len(bars), MAX_BAR_SCAN, "bars")
+        return f"stored bars: {len(bars)}; latest: {rows[-1]['date']}; today (UTC): {today}\n{_json(rows)}{note}"
+
+    def get_documents(self, symbol: str, kind: str, limit: int) -> str:
+        docs = self.store.list_research_documents(
+            symbol.strip().upper(), kind, limit=_clip(limit)
+        )
+        rows = [
+            {
+                "title": d.title,
+                "source": d.source,
+                "published_at": d.published_at,
+                "fetched_at": d.fetched_at,
+            }
+            for d in docs
+        ]
+        return (
+            _json(rows)
+            if rows
+            else f"<no stored {kind} documents for {symbol.upper()}>"
+        )
+
+    def get_safety_report(self) -> str:
+        if self.safety_report is None:
+            return "<get_safety_report: unavailable here>"
+        return _json(self.safety_report().model_dump(mode="json"))
+
+    def get_worker_log(self, contains: str, lines: int) -> str:
+        path = Path(self.log_path) if self.log_path else None
+        if path is None or not path.exists():
+            return (
+                "<worker log: no log file is configured (TRADING_PLATFORM_WORKER_LOG)>"
+            )
+        text = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        if contains:
+            text = [line for line in text if contains in line]
+        count = max(1, min(int(lines or 1), MAX_LOG_LINES))
+        return "\n".join(text[-count:]) or "<no matching log lines>"
+
+
 def build_tools(
     store: Repository,
     safety_report: Callable[[], LiveSafetyReport] | None = None,
     log_path: str | Path | None = None,
     recorded: RecordedResults | None = None,
 ) -> list:
-    """The triage agent's read-only tools; with ``recorded`` they serve a past diagnosis's results."""
+    """The triage agent's read-only tools; with ``recorded`` they serve a past diagnosis's results.
 
-    def serve(name: str, args: dict[str, Any], live: Callable[[], str]) -> str:
+    Each tool hands its arguments to the same-named ``TriageRecords`` method; an
+    error becomes the tool's result.
+    """
+    records = TriageRecords(store, safety_report, log_path)
+
+    def serve(name: str, **args: Any) -> str:
         if recorded is not None:
             return recorded.serve(name, args)
-        try:
-            return live()
-        except Exception as exc:  # noqa: BLE001 - a tool error is evidence, not a crash
-            return f"<{name} failed: {type(exc).__name__}: {exc}>"
+        return call_tool(name, lambda: getattr(records, name)(**args))
 
     @tool
     def get_audit_events(
@@ -187,186 +320,51 @@ def build_tools(
     ) -> str:
         """Recent audit log events, newest first. Filter by exact event_type and/or text the event contains
         (for example a task, proposal or order id)."""
-
-        def live() -> str:
-            events = list(reversed(store.list_audit_events()))
-            if event_type:
-                events = [e for e in events if e.get("event_type") == event_type]
-            if contains:
-                events = [e for e in events if contains in json.dumps(e, default=str)]
-            return (
-                _json(events[: _clip(limit)])
-                if events
-                else "<no matching audit events>"
-            )
-
         return serve(
-            "get_audit_events",
-            {"event_type": event_type, "contains": contains, "limit": limit},
-            live,
+            "get_audit_events", event_type=event_type, contains=contains, limit=limit
         )
 
     @tool
     def get_tasks(status: str = "failed", kind: str = "", limit: int = 20) -> str:
         """Worker tasks with a status (pending, running, completed, failed), newest first, with errors."""
-
-        def live() -> str:
-            tasks = store.list_tasks(status=status or None, limit=MAX_TASK_SCAN)
-            note = scan_note(len(tasks), MAX_TASK_SCAN, "tasks")
-            if kind:
-                tasks = [t for t in tasks if t.kind == kind]
-            rows = [
-                t.model_dump(mode="json", exclude={"result"}) for t in reversed(tasks)
-            ][: _clip(limit)]
-            text = (
-                _json(rows)
-                if rows
-                else f"<no {status or ''} tasks{f' of kind {kind}' if kind else ''}>"
-            )
-            return text + note
-
-        return serve(
-            "get_tasks", {"status": status, "kind": kind, "limit": limit}, live
-        )
+        return serve("get_tasks", status=status, kind=kind, limit=limit)
 
     @tool
     def get_task(task_id: str) -> str:
         """One worker task in full: payload, status, result and error."""
-
-        def live() -> str:
-            task = store.get_task(task_id.strip())
-            return (
-                _json(task.model_dump(mode="json")) if task else f"<no task {task_id}>"
-            )
-
-        return serve("get_task", {"task_id": task_id}, live)
+        return serve("get_task", task_id=task_id)
 
     @tool
     def get_proposals(symbol: str = "", proposal_id: str = "", limit: int = 20) -> str:
         """Order proposals (newest first) with their risk, broker review, policy and execution results."""
-
-        def live() -> str:
-            if proposal_id:
-                found = store.get_proposal(proposal_id.strip())
-                return (
-                    _json(found.model_dump(mode="json"))
-                    if found
-                    else f"<no proposal {proposal_id}>"
-                )
-            rows = store.list_proposals(limit=MAX_RECORD_SCAN)
-            note = scan_note(len(rows), MAX_RECORD_SCAN, "proposals")
-            if symbol:
-                rows = [p for p in rows if p.symbol == symbol.strip().upper()]
-            rows = sorted(rows, key=lambda p: p.updated_at, reverse=True)[
-                : _clip(limit)
-            ]
-            text = (
-                _json([p.model_dump(mode="json") for p in rows])
-                if rows
-                else "<no proposals>"
-            )
-            return text + note
-
         return serve(
-            "get_proposals",
-            {"symbol": symbol, "proposal_id": proposal_id, "limit": limit},
-            live,
+            "get_proposals", symbol=symbol, proposal_id=proposal_id, limit=limit
         )
 
     @tool
     def get_broker_orders(symbol: str = "", limit: int = 20) -> str:
         """Broker order snapshots as last synced: status, quantities, fill price and the broker's raw reply."""
-
-        def live() -> str:
-            rows = store.list_broker_orders(limit=MAX_RECORD_SCAN)
-            note = scan_note(len(rows), MAX_RECORD_SCAN, "broker orders")
-            if symbol:
-                rows = [o for o in rows if o.symbol == symbol.strip().upper()]
-            rows = rows[: _clip(limit)]
-            text = (
-                _json([o.model_dump(mode="json") for o in rows])
-                if rows
-                else "<no broker orders>"
-            )
-            return text + note
-
-        return serve("get_broker_orders", {"symbol": symbol, "limit": limit}, live)
+        return serve("get_broker_orders", symbol=symbol, limit=limit)
 
     @tool
     def get_price_bars(symbol: str, limit: int = 10) -> str:
         """The latest stored daily bars of a symbol and how many are stored, to judge missing or stale data."""
-
-        def live() -> str:
-            bars = store.list_price_bars(symbol.strip().upper(), limit=MAX_BAR_SCAN)
-            if not bars:
-                return f"<no stored bars for {symbol.upper()}>"
-            rows = [
-                {
-                    "date": b.timestamp.date().isoformat(),
-                    "close": b.close,
-                    "volume": b.volume,
-                }
-                for b in bars[-_clip(limit) :]
-            ]
-            today = datetime.now(UTC).date().isoformat()
-            note = scan_note(len(bars), MAX_BAR_SCAN, "bars")
-            return f"stored bars: {len(bars)}; latest: {rows[-1]['date']}; today (UTC): {today}\n{_json(rows)}{note}"
-
-        return serve("get_price_bars", {"symbol": symbol, "limit": limit}, live)
+        return serve("get_price_bars", symbol=symbol, limit=limit)
 
     @tool
     def get_documents(symbol: str, kind: str = "news", limit: int = 10) -> str:
         """Stored news or fundamentals documents of a symbol, newest first (titles and dates)."""
-
-        def live() -> str:
-            docs = store.list_research_documents(
-                symbol.strip().upper(), kind, limit=_clip(limit)
-            )
-            rows = [
-                {
-                    "title": d.title,
-                    "source": d.source,
-                    "published_at": d.published_at,
-                    "fetched_at": d.fetched_at,
-                }
-                for d in docs
-            ]
-            return (
-                _json(rows)
-                if rows
-                else f"<no stored {kind} documents for {symbol.upper()}>"
-            )
-
-        return serve(
-            "get_documents", {"symbol": symbol, "kind": kind, "limit": limit}, live
-        )
+        return serve("get_documents", symbol=symbol, kind=kind, limit=limit)
 
     @tool
     def get_safety_report() -> str:
         """Run the live safety check now and return its issues and checks."""
-
-        def live() -> str:
-            if safety_report is None:
-                return "<get_safety_report: unavailable here>"
-            return _json(safety_report().model_dump(mode="json"))
-
-        return serve("get_safety_report", {}, live)
+        return serve("get_safety_report")
 
     @tool
     def get_worker_log(contains: str = "", lines: int = 100) -> str:
         """The last lines of the worker's log file, optionally only lines containing some text."""
-
-        def live() -> str:
-            path = Path(log_path) if log_path else None
-            if path is None or not path.exists():
-                return "<worker log: no log file is configured (TRADING_PLATFORM_WORKER_LOG)>"
-            text = path.read_text(encoding="utf-8", errors="replace").splitlines()
-            if contains:
-                text = [line for line in text if contains in line]
-            count = max(1, min(int(lines or 1), MAX_LOG_LINES))
-            return "\n".join(text[-count:]) or "<no matching log lines>"
-
-        return serve("get_worker_log", {"contains": contains, "lines": lines}, live)
+        return serve("get_worker_log", contains=contains, lines=lines)
 
     return [
         get_audit_events,

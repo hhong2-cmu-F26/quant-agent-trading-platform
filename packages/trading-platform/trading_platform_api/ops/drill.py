@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -79,6 +80,70 @@ def _events(store: Repository) -> list[dict[str, Any]]:
     return sorted(out, key=lambda e: e["_at"])
 
 
+@dataclass(frozen=True)
+class _Records:
+    """What each drill day is judged against, read once for the whole report."""
+
+    starts: dict[str, datetime]  # trade date -> when its first cycle started
+    by_type: dict[str, list[dict[str, Any]]]
+    runs: list[Any]
+    proposals: dict[str, Any]
+    started_ids: set[str]
+    finished_ids: set[str]
+    planned_ids: set[str]
+    closed: dict[str, tuple[datetime, str]]  # proposal id -> (when, status) it closed
+
+    def between(
+        self, kind: str, start: datetime, end: datetime
+    ) -> list[dict[str, Any]]:
+        return [e for e in self.by_type.get(kind, []) if start <= e["_at"] < end]
+
+
+def _ids(by_type: dict[str, list[dict[str, Any]]], kind: str, key: str) -> set[str]:
+    return {str(e.get(key)) for e in by_type.get(kind, []) if e.get(key)}
+
+
+def _closed_orders(
+    by_type: dict[str, list[dict[str, Any]]],
+) -> dict[str, tuple[datetime, str]]:
+    """When each order closed, from the audit log: updated_at moves on later saves."""
+    closed: dict[str, tuple[datetime, str]] = {}
+    for e in by_type.get("order_reconciled", []) + by_type.get("order_cancelled", []):
+        raw_status = e.get("broker_status") or ""
+        status = str(getattr(raw_status, "value", raw_status)).lower()
+        if e["_type"] == "order_cancelled":
+            status = "cancelled"
+        pid = str(e.get("proposal_id"))
+        if status in TERMINAL and (pid not in closed or e["_at"] < closed[pid][0]):
+            closed[pid] = (e["_at"], status)
+    return closed
+
+
+def _read_records(
+    store: Repository,
+    events: list[dict[str, Any]],
+    starts: dict[str, datetime],
+) -> _Records:
+    by_type: dict[str, list[dict[str, Any]]] = {}
+    for e in events:
+        by_type.setdefault(e["_type"], []).append(e)
+    return _Records(
+        starts=starts,
+        by_type=by_type,
+        runs=[
+            r
+            for r in store.list_research_runs(limit=MAX_RUN_SCAN)
+            if not is_eval_run(r) and not is_backtest_run(r)
+        ],
+        proposals={p.id: p for p in store.list_proposals(limit=None)},
+        started_ids=_ids(by_type, "research_run_started", "research_run_id"),
+        finished_ids=_ids(by_type, "research_run_completed", "research_run_id")
+        | _ids(by_type, "research_run_failed", "research_run_id"),
+        planned_ids=_ids(by_type, "research_bridge_planned", "proposal_id"),
+        closed=_closed_orders(by_type),
+    )
+
+
 def judge_days(
     store: Repository, since: date | None = None, now: datetime | None = None
 ) -> dict[str, Any]:
@@ -99,75 +164,21 @@ def judge_days(
     if first is None:
         return _summary([], since, restarts, today)
 
-    runs = [
-        r
-        for r in store.list_research_runs(limit=MAX_RUN_SCAN)
-        if not is_eval_run(r) and not is_backtest_run(r)
-    ]
-    proposals = {p.id: p for p in store.list_proposals(limit=None)}
-    by_type: dict[str, list[dict[str, Any]]] = {}
-    for e in events:
-        by_type.setdefault(e["_type"], []).append(e)
-
-    def ids(kind: str, key: str) -> set[str]:
-        return {str(e.get(key)) for e in by_type.get(kind, []) if e.get(key)}
-
-    started_ids = ids("research_run_started", "research_run_id")
-    finished_ids = ids("research_run_completed", "research_run_id") | ids(
-        "research_run_failed", "research_run_id"
-    )
-    planned_ids = ids("research_bridge_planned", "proposal_id")
-    # when each order closed, from the audit log: updated_at moves on later saves
-    closed: dict[str, tuple[datetime, str]] = {}
-    for e in by_type.get("order_reconciled", []) + by_type.get("order_cancelled", []):
-        raw_status = e.get("broker_status") or ""
-        status = str(getattr(raw_status, "value", raw_status)).lower()
-        if e["_type"] == "order_cancelled":
-            status = "cancelled"
-        pid = str(e.get("proposal_id"))
-        if status in TERMINAL and (pid not in closed or e["_at"] < closed[pid][0]):
-            closed[pid] = (e["_at"], status)
-
-    cycle_days = sorted(starts)
+    records = _read_records(store, events, starts)
     days = []
     day = first
     while day <= today:
         if is_trading_day(day):
-            days.append(
-                _judge(
-                    day,
-                    starts,
-                    cycle_days,
-                    by_type,
-                    runs,
-                    proposals,
-                    started_ids,
-                    finished_ids,
-                    planned_ids,
-                    closed,
-                    today,
-                )
-            )
+            days.append(_judge(day, records, today))
         day += timedelta(days=1)
     return _summary(days, since, restarts, today)
 
 
-def _judge(
-    day,
-    starts,
-    cycle_days,
-    by_type,
-    runs,
-    proposals,
-    started_ids,
-    finished_ids,
-    planned_ids,
-    closed,
-    today,
-) -> dict[str, Any]:
+def _judge(day: date, records: _Records, today: date) -> dict[str, Any]:
+    """One trading day's row: each criterion adds its failures and review notes."""
     key = day.isoformat()
     row: dict[str, Any] = {"date": key, "verdict": "pass", "failures": [], "review": []}
-    start = starts.get(key)
+    start = records.starts.get(key)
     if start is None:
         if day == today:
             row["verdict"] = "pending"
@@ -176,17 +187,37 @@ def _judge(
             row["verdict"] = "fail"
             row["failures"].append("no pipeline cycle ran")
         return row
-    later = [starts[d] for d in cycle_days if d > key]
+    later = [records.starts[d] for d in sorted(records.starts) if d > key]
     next_start = min(later) if later else None
     window_end = next_start or datetime.max.replace(tzinfo=UTC)
 
+    outcome = _cycle_outcome(records, key, start, window_end)
+    _check_cycle(row, outcome)
+    mine = _check_runs(row, records, key, start, window_end)
+    _check_unresearched(row, outcome, mine)
+    _check_proposals(row, records, outcome)
+    submitted = _check_orders(row, records, start, window_end, next_start)
+    if row["failures"]:
+        row["verdict"] = "fail"
+    elif submitted and next_start is None:
+        row["verdict"] = "pending"  # its orders are judged when the next cycle starts
+    return row
+
+
+def _cycle_outcome(
+    records: _Records, key: str, start: datetime, window_end: datetime
+) -> dict[str, Any] | None:
+    """The first completed or aborted event of the day's cycle, or None."""
     ended = [
         e
         for t in ("pipeline_cycle_completed", "pipeline_cycle_aborted")
-        for e in by_type.get(t, [])
-        if str(e.get("trade_date")) == key and start <= e["_at"] < window_end
+        for e in records.between(t, start, window_end)
+        if str(e.get("trade_date")) == key
     ]
-    outcome = min(ended, key=lambda e: e["_at"]) if ended else None
+    return min(ended, key=lambda e: e["_at"]) if ended else None
+
+
+def _check_cycle(row: dict[str, Any], outcome: dict[str, Any] | None) -> None:
     row["cycle"] = (
         None if outcome is None else outcome["_type"].removeprefix("pipeline_cycle_")
     )
@@ -204,9 +235,18 @@ def _judge(
         issues = ", ".join(outcome.get("safety_issues") or [])
         row["failures"].append(f"the live safety check reported errors: {issues}")
 
+
+def _check_runs(
+    row: dict[str, Any],
+    records: _Records,
+    key: str,
+    start: datetime,
+    window_end: datetime,
+) -> list[Any]:
+    """The day's research runs: limit failures fail, other failures are reviewed."""
     mine = [
         r
-        for r in runs
+        for r in records.runs
         if r.trade_date == key and start <= _time(r.created_at) < window_end
     ]
     row["runs"] = len(mine)
@@ -218,13 +258,19 @@ def _judge(
                 row["failures"].append(f"run failed on a budget or time limit: {note}")
             else:
                 row["review"].append(f"run failed: {note}")
-        if run.id not in started_ids or (
-            run.status != ResearchRunStatus.RUNNING and run.id not in finished_ids
+        if run.id not in records.started_ids or (
+            run.status != ResearchRunStatus.RUNNING
+            and run.id not in records.finished_ids
         ):
             row["failures"].append(
                 f"run {run.id} is missing its started/finished audit events"
             )
+    return mine
 
+
+def _check_unresearched(
+    row: dict[str, Any], outcome: dict[str, Any] | None, mine: list[Any]
+) -> None:
     researched = {r.symbol for r in mine}
     missing = sorted(
         s for s in ((outcome or {}).get("ratings") or {}) if s not in researched
@@ -236,14 +282,18 @@ def _judge(
             + " (it failed before the run started; see the cycle's task result)"
         )
 
+
+def _check_proposals(
+    row: dict[str, Any], records: _Records, outcome: dict[str, Any] | None
+) -> None:
     made = [str(p) for p in (outcome or {}).get("proposals") or []]
     row["proposals"] = len(made)
     for proposal_id in made:
-        if proposal_id not in planned_ids:
+        if proposal_id not in records.planned_ids:
             row["failures"].append(
                 f"proposal {proposal_id} has no research_bridge_planned event"
             )
-        proposal = proposals.get(proposal_id)
+        proposal = records.proposals.get(proposal_id)
         if (
             proposal is not None
             and proposal.status == ProposalStatus.APPROVED_FOR_EXECUTION
@@ -253,23 +303,35 @@ def _judge(
                 "for execution: would you have rejected it on sizing, stop or notional?"
             )
 
-    submitted = [
-        e for e in by_type.get("order_submitted", []) if start <= e["_at"] < window_end
-    ]
+
+def _closed_at(records: _Records, proposal: Any) -> tuple[datetime | None, str | None]:
+    when, status = records.closed.get(proposal.id, (None, None))
+    if when is None and proposal.status in (
+        ProposalStatus.FILLED,
+        ProposalStatus.CANCELLED,
+        ProposalStatus.FAILED,
+    ):
+        # closed without an audit event saying when (older records)
+        return _time(proposal.updated_at), proposal.status.value
+    return when, status
+
+
+def _check_orders(
+    row: dict[str, Any],
+    records: _Records,
+    start: datetime,
+    window_end: datetime,
+    next_start: datetime | None,
+) -> list[dict[str, Any]]:
+    """Orders submitted after the cycle must close before the next cycle starts."""
+    submitted = records.between("order_submitted", start, window_end)
     row["submitted"] = len(submitted)
     open_orders = []
     for e in submitted:
-        proposal = proposals.get(str(e.get("proposal_id")))
+        proposal = records.proposals.get(str(e.get("proposal_id")))
         if proposal is None:
             continue
-        when, status = closed.get(proposal.id, (None, None))
-        if when is None and proposal.status in (
-            ProposalStatus.FILLED,
-            ProposalStatus.CANCELLED,
-            ProposalStatus.FAILED,
-        ):
-            # closed without an audit event saying when (older records)
-            when, status = _time(proposal.updated_at), proposal.status.value
+        when, status = _closed_at(records, proposal)
         if when is None or (next_start is not None and when > next_start):
             open_orders.append(
                 f"{proposal.symbol} ({proposal.id}, {proposal.status.value})"
@@ -286,11 +348,7 @@ def _judge(
                 "orders not filled or cancelled before the next cycle: "
                 + ", ".join(open_orders)
             )
-    if row["failures"]:
-        row["verdict"] = "fail"
-    elif submitted and next_start is None:
-        row["verdict"] = "pending"  # its orders are judged when the next cycle starts
-    return row
+    return submitted
 
 
 def _summary(days, since, restarts, today) -> dict[str, Any]:

@@ -21,7 +21,7 @@ from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
 from ..core.models import DeskQuestion, is_eval_run
-from .readonly_agent import run_readonly_agent, scan_note
+from .readonly_agent import call_tool, run_readonly_agent, scan_note
 from ..research.llm.budget import (
     DESK_USAGE_EVENT,
     BudgetExceeded,
@@ -123,26 +123,153 @@ def _run_summary(run: Any) -> dict[str, Any]:
     }
 
 
-def build_tools(store: Repository) -> list:
-    """The desk's read-only tools over stored runs, proposals, orders, outcomes and the audit log."""
+class DeskRecords:
+    """What each desk tool reads, one method per tool; ``build_tools`` exposes them."""
 
-    # Live research runs, loaded once per question: the store parses every run
-    # (evidence included), so each tool round shouldn't do it again.
-    loaded: list[Any] = []
-    run_note: list[str] = []
+    def __init__(self, store: Repository):
+        self.store = store
+        # Live research runs, loaded once per question: the store parses every run
+        # (evidence included), so each tool round shouldn't do it again.
+        self._runs: list[Any] | None = None
+        self._run_note = ""
 
-    def live_runs() -> list[Any]:
-        if not loaded:
-            runs = store.list_research_runs(limit=MAX_RUN_SCAN)
-            run_note.append(scan_note(len(runs), MAX_RUN_SCAN, "research runs"))
-            loaded.append([r for r in runs if not is_eval_run(r)])
-        return loaded[0]
+    def live_runs(self) -> list[Any]:
+        if self._runs is None:
+            runs = self.store.list_research_runs(limit=MAX_RUN_SCAN)
+            self._run_note = scan_note(len(runs), MAX_RUN_SCAN, "research runs")
+            self._runs = [r for r in runs if not is_eval_run(r)]
+        return self._runs
 
-    def safe(name: str, live: Callable[[], str]) -> str:
+    def list_research_runs(
+        self, symbol: str, date_from: str, date_to: str, limit: int
+    ) -> str:
         try:
-            return live()
-        except Exception as exc:  # noqa: BLE001 - a tool error is evidence, not a crash
-            return f"<{name} failed: {type(exc).__name__}: {exc}>"
+            start = _day(date_from)
+            end = _day(date_to)
+        except ValueError:
+            return "<dates must be YYYY-MM-DD>"
+        runs = self.live_runs()
+        if symbol:
+            runs = [r for r in runs if r.symbol == _symbol(symbol)]
+        if start:
+            runs = [r for r in runs if _day(r.trade_date) >= start]
+        if end:
+            runs = [r for r in runs if _day(r.trade_date) <= end]
+        runs = sorted(runs, key=lambda r: (r.trade_date, r.created_at), reverse=True)
+        rows = [_run_summary(r) for r in runs[: _clip(limit)]]
+        text = _json(rows) if rows else "<no matching research runs>"
+        return text + self._run_note
+
+    def get_research_run(self, run_id: str, section: str) -> str:
+        run = self.store.get_research_run(run_id.strip())
+        if run is None:
+            return f"<no research run {run_id}>"
+        if is_eval_run(run):
+            return f"<{run.id} is an eval replay, not a decision the platform made>"
+        return _json(_run_summary(run) | _run_section(run, section))
+
+    def get_proposals(
+        self, symbol: str, proposal_id: str, status: str, limit: int
+    ) -> str:
+        if proposal_id:
+            found = self.store.get_proposal(proposal_id.strip())
+            return (
+                _json(found.model_dump(mode="json"))
+                if found
+                else f"<no proposal {proposal_id}>"
+            )
+        rows = self.store.list_proposals(status=status or None, limit=MAX_RECORD_SCAN)
+        note = scan_note(len(rows), MAX_RECORD_SCAN, "proposals")
+        if symbol:
+            rows = [p for p in rows if p.symbol == _symbol(symbol)]
+        rows = sorted(rows, key=lambda p: p.created_at, reverse=True)[: _clip(limit)]
+        text = (
+            _json([p.model_dump(mode="json") for p in rows])
+            if rows
+            else "<no matching proposals>"
+        )
+        return text + note
+
+    def get_broker_orders(self, symbol: str, limit: int) -> str:
+        rows = self.store.list_broker_orders(limit=MAX_RECORD_SCAN)
+        note = scan_note(len(rows), MAX_RECORD_SCAN, "broker orders")
+        if symbol:
+            rows = [o for o in rows if o.symbol == _symbol(symbol)]
+        rows = rows[: _clip(limit)]
+        text = (
+            _json([o.model_dump(mode="json", exclude={"raw"}) for o in rows])
+            if rows
+            else "<no matching broker orders>"
+        )
+        return text + note
+
+    def get_positions(self) -> str:
+        account = self.store.get_account_state()
+        return _json(
+            {
+                "positions": [
+                    p.model_dump(mode="json") for p in self.store.list_positions()
+                ],
+                "account": account.model_dump(mode="json") if account else None,
+            }
+        )
+
+    def get_outcomes(self, symbol: str, research_run_id: str, limit: int) -> str:
+        if research_run_id:
+            found = self.store.get_decision_outcome(research_run_id.strip())
+            return (
+                _json(found.model_dump(mode="json"))
+                if found
+                else f"<no outcome yet for research run {research_run_id}>"
+            )
+        rows = self.store.list_decision_outcomes(
+            symbol=_symbol(symbol) or None, limit=_clip(limit)
+        )
+        return (
+            _json([o.model_dump(mode="json") for o in rows])
+            if rows
+            else "<no scored outcomes>"
+        )
+
+    def get_audit_events(self, event_type: str, contains: str, limit: int) -> str:
+        events = list(reversed(self.store.list_audit_events()))
+        if event_type:
+            events = [e for e in events if e.get("event_type") == event_type]
+        if contains:
+            needle = contains.strip().lower()
+            events = [e for e in events if needle in json.dumps(e, default=str).lower()]
+        return _json(events[: _clip(limit)]) if events else "<no matching audit events>"
+
+
+def _run_section(run: Any, section: str) -> dict[str, Any]:
+    """The part of a research run that ``get_research_run`` shows for ``section``."""
+    if section == "debate":
+        return {
+            "investment_debate": _cut(run.investment_debate),
+            "investment_plan": _cut(run.investment_plan),
+            "trader_plan": _cut(run.trader_plan),
+            "risk_debate": _cut(run.risk_debate),
+        }
+    if section == "reports":
+        return {"reports": {k: _cut(v) for k, v in run.reports.items()}}
+    return {
+        "final_decision": _cut(run.final_decision),
+        "portfolio_decision": run.portfolio_decision,
+        "trader_proposal": run.trader_proposal,
+        "error": run.error,
+    }
+
+
+def build_tools(store: Repository) -> list:
+    """The desk's read-only tools over stored runs, proposals, orders, outcomes and the audit log.
+
+    Each tool hands its arguments to the same-named ``DeskRecords`` method; an error
+    becomes the tool's result.
+    """
+    records = DeskRecords(store)
+
+    def read(name: str, **args: Any) -> str:
+        return call_tool(name, lambda: getattr(records, name)(**args))
 
     @tool
     def list_research_runs(
@@ -150,60 +277,19 @@ def build_tools(store: Repository) -> list:
     ) -> str:
         """Research runs, newest first: id, symbol, trade_date, rating, action and the proposal it led to.
         Dates are YYYY-MM-DD and filter on trade_date (inclusive)."""
-
-        def live() -> str:
-            try:
-                start = _day(date_from)
-                end = _day(date_to)
-            except ValueError:
-                return "<dates must be YYYY-MM-DD>"
-            runs = live_runs()
-            if symbol:
-                runs = [r for r in runs if r.symbol == _symbol(symbol)]
-            if start:
-                runs = [r for r in runs if _day(r.trade_date) >= start]
-            if end:
-                runs = [r for r in runs if _day(r.trade_date) <= end]
-            runs = sorted(
-                runs, key=lambda r: (r.trade_date, r.created_at), reverse=True
-            )
-            rows = [_run_summary(r) for r in runs[: _clip(limit)]]
-            text = _json(rows) if rows else "<no matching research runs>"
-            return text + run_note[0]
-
-        return safe("list_research_runs", live)
+        return read(
+            "list_research_runs",
+            symbol=symbol,
+            date_from=date_from,
+            date_to=date_to,
+            limit=limit,
+        )
 
     @tool
     def get_research_run(run_id: str, section: str = "decision") -> str:
         """One research run. section: decision (final decision, portfolio decision, trader proposal,
         rating), debate (investment and risk debates, plans), or reports (the analysts' reports)."""
-
-        def live() -> str:
-            run = store.get_research_run(run_id.strip())
-            if run is None:
-                return f"<no research run {run_id}>"
-            if is_eval_run(run):
-                return f"<{run.id} is an eval replay, not a decision the platform made>"
-            data: dict[str, Any] = _run_summary(run)
-            if section == "debate":
-                data |= {
-                    "investment_debate": _cut(run.investment_debate),
-                    "investment_plan": _cut(run.investment_plan),
-                    "trader_plan": _cut(run.trader_plan),
-                    "risk_debate": _cut(run.risk_debate),
-                }
-            elif section == "reports":
-                data["reports"] = {k: _cut(v) for k, v in run.reports.items()}
-            else:
-                data |= {
-                    "final_decision": _cut(run.final_decision),
-                    "portfolio_decision": run.portfolio_decision,
-                    "trader_proposal": run.trader_proposal,
-                    "error": run.error,
-                }
-            return _json(data)
-
-        return safe("get_research_run", live)
+        return read("get_research_run", run_id=run_id, section=section)
 
     @tool
     def get_proposals(
@@ -211,66 +297,23 @@ def build_tools(store: Repository) -> list:
     ) -> str:
         """Order proposals, newest first, with side, quantity, price, rationale, risk decision,
         broker review, execution policy and status. Give proposal_id for one in full."""
-
-        def live() -> str:
-            if proposal_id:
-                found = store.get_proposal(proposal_id.strip())
-                return (
-                    _json(found.model_dump(mode="json"))
-                    if found
-                    else f"<no proposal {proposal_id}>"
-                )
-            rows = store.list_proposals(status=status or None, limit=MAX_RECORD_SCAN)
-            note = scan_note(len(rows), MAX_RECORD_SCAN, "proposals")
-            if symbol:
-                rows = [p for p in rows if p.symbol == _symbol(symbol)]
-            rows = sorted(rows, key=lambda p: p.created_at, reverse=True)[
-                : _clip(limit)
-            ]
-            text = (
-                _json([p.model_dump(mode="json") for p in rows])
-                if rows
-                else "<no matching proposals>"
-            )
-            return text + note
-
-        return safe("get_proposals", live)
+        return read(
+            "get_proposals",
+            symbol=symbol,
+            proposal_id=proposal_id,
+            status=status,
+            limit=limit,
+        )
 
     @tool
     def get_broker_orders(symbol: str = "", limit: int = 20) -> str:
         """Broker orders as last synced: side, status, quantities, fill price and times."""
-
-        def live() -> str:
-            rows = store.list_broker_orders(limit=MAX_RECORD_SCAN)
-            note = scan_note(len(rows), MAX_RECORD_SCAN, "broker orders")
-            if symbol:
-                rows = [o for o in rows if o.symbol == _symbol(symbol)]
-            rows = rows[: _clip(limit)]
-            text = (
-                _json([o.model_dump(mode="json", exclude={"raw"}) for o in rows])
-                if rows
-                else "<no matching broker orders>"
-            )
-            return text + note
-
-        return safe("get_broker_orders", live)
+        return read("get_broker_orders", symbol=symbol, limit=limit)
 
     @tool
     def get_positions() -> str:
         """Current positions and the account state as last synced."""
-
-        def live() -> str:
-            account = store.get_account_state()
-            return _json(
-                {
-                    "positions": [
-                        p.model_dump(mode="json") for p in store.list_positions()
-                    ],
-                    "account": account.model_dump(mode="json") if account else None,
-                }
-            )
-
-        return safe("get_positions", live)
+        return read("get_positions")
 
     @tool
     def get_outcomes(
@@ -278,25 +321,9 @@ def build_tools(store: Repository) -> list:
     ) -> str:
         """Scored outcomes of past research decisions: raw, benchmark and alpha return over the
         holding window, and the reflection written on it."""
-
-        def live() -> str:
-            if research_run_id:
-                found = store.get_decision_outcome(research_run_id.strip())
-                return (
-                    _json(found.model_dump(mode="json"))
-                    if found
-                    else f"<no outcome yet for research run {research_run_id}>"
-                )
-            rows = store.list_decision_outcomes(
-                symbol=_symbol(symbol) or None, limit=_clip(limit)
-            )
-            return (
-                _json([o.model_dump(mode="json") for o in rows])
-                if rows
-                else "<no scored outcomes>"
-            )
-
-        return safe("get_outcomes", live)
+        return read(
+            "get_outcomes", symbol=symbol, research_run_id=research_run_id, limit=limit
+        )
 
     @tool
     def get_audit_events(
@@ -304,23 +331,9 @@ def build_tools(store: Repository) -> list:
     ) -> str:
         """Audit log events, newest first. Filter by exact event_type and/or text the event contains
         (a symbol, or a proposal, order or run id)."""
-
-        def live() -> str:
-            events = list(reversed(store.list_audit_events()))
-            if event_type:
-                events = [e for e in events if e.get("event_type") == event_type]
-            if contains:
-                needle = contains.strip().lower()
-                events = [
-                    e for e in events if needle in json.dumps(e, default=str).lower()
-                ]
-            return (
-                _json(events[: _clip(limit)])
-                if events
-                else "<no matching audit events>"
-            )
-
-        return safe("get_audit_events", live)
+        return read(
+            "get_audit_events", event_type=event_type, contains=contains, limit=limit
+        )
 
     return [
         list_research_runs,
