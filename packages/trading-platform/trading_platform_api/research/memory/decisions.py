@@ -3,11 +3,10 @@ them, and feed the lessons known by a run's date back into that run."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 import logging
 import os
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 

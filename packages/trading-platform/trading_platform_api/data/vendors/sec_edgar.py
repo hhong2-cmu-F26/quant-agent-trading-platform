@@ -17,12 +17,11 @@ EDGAR's ticker map falls through to the next configured vendor.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 import json
 import logging
 import os
 import time
+from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 
