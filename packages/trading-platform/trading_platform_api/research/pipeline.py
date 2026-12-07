@@ -6,7 +6,10 @@
     -> reconcile submitted orders
 
 The cycle never submits an order. A proposal the policy approves is marked
-approved for execution; submission stays a separate, explicit step.
+approved for execution; submission stays a separate, explicit step. With
+TRADING_PLATFORM_ALLOW_AUTO_SUBMIT off (the default for a live broker) the cycle
+stops at the policy with "manual execution approval required", and a person
+approves the proposal through ``POST /orders/proposals/{id}/approve``.
 """
 
 from __future__ import annotations

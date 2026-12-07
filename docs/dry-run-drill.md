@@ -75,7 +75,11 @@ The drill passes when the streak reaches ten.
   It must report every tool `ok`.
 - Set the live gateway with auto-submit still off. Run one more week with
   manual submission of small orders (notional under
-  `TRADING_PLATFORM_MAX_REVIEWED_NOTIONAL`).
+  `TRADING_PLATFORM_MAX_REVIEWED_NOTIONAL`). The cycle stops each proposal at
+  the policy; approve the ones you want with
+  `POST /orders/proposals/{id}/approve` and `{"approved_by": "<you>"}`, then
+  `POST /orders/proposals/{id}/submit`. The approval still needs passing risk,
+  protection and broker reviews.
 - During that week the gateway records the live server's replies to orders,
   exits, cancels, approvals and trade history. Then run
   `python -m trading_platform_api.reply_check` (or `GET /live/replies`). It
