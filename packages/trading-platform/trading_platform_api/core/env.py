@@ -6,13 +6,19 @@ _TRUE = {"1", "true", "yes", "on"}
 _FALSE = {"0", "false", "no", "off"}
 
 
-def env_flag(name: str, default: bool) -> bool:
-    """A yes/no setting: 1/true/yes/on or 0/false/no/off; unset or anything else is ``default``."""
+def env_flag(name: str, default: bool, invalid: bool | None = None) -> bool:
+    """A yes/no setting: 1/true/yes/on or 0/false/no/off.
+
+    Unset or empty is ``default``. Any other value is ``invalid`` when given, else
+    ``default``; a safety switch passes ``invalid=False`` so a typo never turns it on.
+    """
     raw = os.getenv(name, "").strip().lower()
     if raw in _TRUE:
         return True
     if raw in _FALSE:
         return False
+    if raw and invalid is not None:
+        return invalid
     return default
 
 

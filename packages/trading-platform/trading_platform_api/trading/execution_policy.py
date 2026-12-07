@@ -31,7 +31,7 @@ class ExecutionPolicyConfig:
         """
         broker = os.getenv("TRADING_PLATFORM_BROKER_GATEWAY", "mock").strip().lower()
         simulated = broker in {"", "mock", "mock_robinhood", "paper"}
-        allow = env_flag("TRADING_PLATFORM_ALLOW_AUTO_SUBMIT", simulated)
+        allow = env_flag("TRADING_PLATFORM_ALLOW_AUTO_SUBMIT", simulated, invalid=False)
         return cls(
             allow_auto_submit=allow,
             block_broker_warnings=env_flag(
