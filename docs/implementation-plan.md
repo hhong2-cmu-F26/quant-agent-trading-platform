@@ -72,7 +72,7 @@ Six layers from the prompt document, plus the research layer:
 | 3. Position | Sizing from equity and buying power, portfolio limits, same-symbol duplicate controls | `trading/risk.py`, `research/bridge/plan.py` |
 | 4. Execution | Broker review, placement, cancellation, status confirmation, local write-back | `trading/orders.py`, `broker/gateway.py`, `trading/execution_policy.py` |
 | 5. Risk | Stops and protection, duplicate-instance and orphan-position checks, reconciliation, staleness and expiry filters | `trading/protection.py`, `trading/protective_orders.py`, `trading/reconciliation.py`, `trading/live_safety.py` |
-| 6. Monitoring and review | Audit log, daily review, closed-trade follow-up, grouped performance, safety checks, observations | `ops/daily_review.py`, `strategies/scoring.py`, `ops/observations.py`, `triage/` |
+| 6. Monitoring and review | Audit log, daily review, closed-trade follow-up, grouped performance, safety checks, observations | `ops/daily_review.py`, `strategies/scoring.py`, `ops/observations.py`, `assistants/triage/` |
 | Research (advisory) | LLM graph, decision memory, evidence gate, evals, desk | `research/`, `assistants/desk.py` |
 
 Mapping from the prompt document to modules:
@@ -357,7 +357,7 @@ listens to them. The full design is in [agent-credit.md](agent-credit.md).
   - **M.1** Ledger and score, observe only.
   - **M.2** Analyst leans.
   - **M.3** Records in prompts, approved with a golden-set eval.
-  - **M.4** Sizing and probation, after Phase L passes and 40 trading days of M.1.
+  - **M.4** Sizing and probation, turned on only after Phase L passes and 40 trading days of M.1.
   - **M.5** Later: the risk debaters and the planner.
 
 **Done when:**

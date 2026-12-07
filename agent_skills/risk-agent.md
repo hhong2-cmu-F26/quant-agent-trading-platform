@@ -2,15 +2,18 @@
 
 The Risk Agent evaluates whether an order proposal is allowed under deterministic portfolio rules.
 
-Checks:
+Checks in the risk review (`trading/risk.py`):
 
-- valid symbol and side
-- max notional per order
-- max position concentration
-- max daily order count
-- buying power availability
-- market tradability
-- duplicate proposal detection
+- a symbol is given and the quantity is positive
+- quantity within the max quantity
+- a limit order with a limit price above the minimum
+- buy notional within the max order notional
+- buy notional within buying power
+- the symbol's projected position within the concentration limit, in dollars and as a share of equity
+
+Other gates cover the rest: the protection review checks the stop plan, the
+broker review checks the order with the broker (`market_data.tradability_check`
+checks tradability), and the live safety check catches duplicate strategy tasks
+and positions the broker and the platform disagree on.
 
 The Risk Agent may explain a result, but the actual allow/block decision must come from deterministic policy code.
-
