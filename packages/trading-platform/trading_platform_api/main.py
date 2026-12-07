@@ -478,10 +478,20 @@ async def broker_review(proposal_id: str):
         raise bad_request(exc) from exc
 
 
+class ExecutionApprovalRequest(BaseModel):
+    approved_by: str | None = Field(default=None, max_length=100)
+
+
 @app.post("/orders/proposals/{proposal_id}/approve")
-async def approve(proposal_id: str):
+async def approve(proposal_id: str, request: ExecutionApprovalRequest | None = None):
+    """A person's approval, so it doesn't need TRADING_PLATFORM_ALLOW_AUTO_SUBMIT."""
+    approved_by = (
+        (request.approved_by if request else None) or ""
+    ).strip() or "operator"
     try:
-        return order_workflow.approve_for_execution(proposal_id)
+        return order_workflow.approve_for_execution(
+            proposal_id, approved_by=approved_by
+        )
     except ValueError as exc:
         raise bad_request(exc) from exc
 

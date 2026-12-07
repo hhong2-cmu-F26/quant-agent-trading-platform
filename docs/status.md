@@ -177,6 +177,16 @@ paper broker, then the real broker.
 - [x] **Live-model figures:** `GET /live/model-checks` gives the evidence gate's
   pass rate and cited share, and how often the desk and triage hit the
   tool-round cap. Every desk answer and diagnosis now records its tool rounds.
+- [x] **Manual approval with auto-submit off:** `POST /orders/proposals/{id}/approve`
+  is a person's approval (`approved_by`, recorded in the audit log), so it works
+  with `TRADING_PLATFORM_ALLOW_AUTO_SUBMIT` off. Before, the flag blocked it too,
+  so no live order could be placed. The flag now covers only approvals the
+  platform makes by itself. An approval needs reviews from the last hour
+  (`TRADING_PLATFORM_MAX_REVIEW_AGE_MINUTES`), since a person may approve long
+  after the cycle ran.
+- [x] **Protection review on every path:** the execution policy, and so every
+  approval, needs an approved protection review, and `submit` checks it again.
+  Before, only the scheduled cycle stopped on it; the direct API path could skip it.
 - [ ] **Run the dry-run drill**: ten passing trading days on the paper broker
   ([dry-run-drill.md](dry-run-drill.md)).
 - [ ] **A week of small manual live orders**, including a cancel, an exit order
