@@ -1,0 +1,31 @@
+# Ruff settings for the Python packages.
+#
+# The size and complexity limits below are the target, after the unit guidelines
+# in SIG's maintainability model ("Building Maintainable Software"): simple units,
+# short units and small interfaces. Today's code doesn't meet them all yet, so CI
+# (.github/workflows/ci.yml) blocks at today's worst values instead and only stops
+# things getting worse. Lower those CI values as functions are cleaned up.
+target-version = "py311"
+
+[lint]
+select = [
+    # correctness
+    "E9", "F63", "F7", "F82", "PLE",
+    # whitespace
+    "W291", "W292", "W293",
+    # unit complexity
+    "C90", "PLR0911", "PLR0912",
+    # unit interfacing
+    "PLR0913",
+    # unit size
+    "PLR0915",
+]
+
+[lint.mccabe]
+max-complexity = 10
+
+[lint.pylint]
+max-args = 4
+max-statements = 30
+max-branches = 10
+max-returns = 6
