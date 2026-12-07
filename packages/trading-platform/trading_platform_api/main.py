@@ -28,6 +28,7 @@ from .trading.live_safety import LiveSafetyConfig, LiveSafetyService
 from .assistants.triage.incidents import IncidentService
 from .core.market_data import DataQualityChecker, FeatureEngine, PriceBar
 from .core.models import (
+    CaseReview,
     is_eval_run,
     AccountState,
     Agent,
@@ -1025,14 +1026,15 @@ class EvalRequest(BaseModel):
 
 @app.post("/research/golden/mine")
 async def mine_golden(request: GoldenMineRequest | None = None):
-    from .research.evals.golden import mine_golden_cases
+    from .research.evals.golden import MiningPlan, mine_golden_cases
 
     request = request or GoldenMineRequest()
     try:
         return mine_golden_cases(
             repository,
-            threshold=request.threshold,
-            per_selection=request.per_selection,
+            MiningPlan(
+                threshold=request.threshold, per_selection=request.per_selection
+            ),
         )
     except ValueError as exc:
         raise bad_request(exc) from exc
@@ -1072,9 +1074,7 @@ def _review_golden(case_id: str, approve: bool, request: GoldenReviewRequest | N
         case = review_case(
             repository,
             case_id,
-            approve,
-            reviewed_by=request.reviewed_by,
-            note=request.note,
+            CaseReview(approve=approve, **request.model_dump()),
         )
     except ValueError as exc:
         raise bad_request(exc) from exc
@@ -1139,8 +1139,17 @@ async def parameter_change_eval(change_id: str):
     return approval_view(repository, change)
 
 
+def _agent_limits():
+    from .assistants.readonly_agent import AgentLimits
+
+    return AgentLimits(
+        max_run_seconds=research_service.settings.max_run_seconds,
+        daily_token_budget=research_service.settings.daily_token_budget,
+    )
+
+
 def _triage_agent():
-    from .assistants.triage.agent import TriageAgent
+    from .assistants.triage.agent import TriageAgent, TriageSources
 
     async def _report():
         return await LiveSafetyService(repository, order_workflow.broker).check()
@@ -1148,9 +1157,8 @@ def _triage_agent():
     return TriageAgent(
         repository,
         lambda: research_service.llms.deep,
-        max_run_seconds=research_service.settings.max_run_seconds,
-        daily_token_budget=research_service.settings.daily_token_budget,
-        safety_report=lambda: asyncio.run(_report()),
+        _agent_limits(),
+        TriageSources(safety_report=lambda: asyncio.run(_report())),
     )
 
 
@@ -1251,9 +1259,7 @@ def _review_triage(case_id: str, approve: bool, request: GoldenReviewRequest | N
         case = review_triage_case(
             repository,
             case_id,
-            approve,
-            reviewed_by=request.reviewed_by,
-            note=request.note,
+            CaseReview(approve=approve, **request.model_dump()),
         )
     except ValueError as exc:
         raise bad_request(exc) from exc
@@ -1280,12 +1286,7 @@ async def run_triage_eval_route(request: TriageEvalRequest | None = None):
 def _desk_agent():
     from .assistants.desk import DeskAgent
 
-    return DeskAgent(
-        repository,
-        lambda: research_service.llms.deep,
-        max_run_seconds=research_service.settings.max_run_seconds,
-        daily_token_budget=research_service.settings.daily_token_budget,
-    )
+    return DeskAgent(repository, lambda: research_service.llms.deep, _agent_limits())
 
 
 class DeskQuestionRequest(BaseModel):

@@ -22,7 +22,7 @@ from trading_platform_api.research.credit.prompts import (
     credit_records,
     records_shown,
 )
-from trading_platform_api.research.evals.golden import mine_golden_cases
+from trading_platform_api.research.evals.golden import MiningPlan, mine_golden_cases
 from trading_platform_api.research.evals.golden_eval import (
     no_worse_with_records,
     run_golden_eval,
@@ -252,12 +252,12 @@ def test_costly_losses_become_golden_candidates_first():
     )
     assert costly_runs(store, CreditConfig()) == {run.id: -200}
     assert costly_runs(store, CreditConfig(pin_points=-300)) == {}
-    result = mine_golden_cases(store, selections=("costly_loss",))
+    result = mine_golden_cases(store, MiningPlan(selections=("costly_loss",)))
     # Picked as a costly loss despite the small move; it has no stored bars to freeze.
     assert result["skipped"]["noise"] == 0
     assert result["skipped"]["no_stored_bars"] == 1
     with pytest.raises(ValueError, match="unknown selections"):
-        mine_golden_cases(store, selections=("nope",))
+        mine_golden_cases(store, MiningPlan(selections=("nope",)))
 
 
 def test_vendor_text_in_a_sector_name_cannot_close_the_fence():

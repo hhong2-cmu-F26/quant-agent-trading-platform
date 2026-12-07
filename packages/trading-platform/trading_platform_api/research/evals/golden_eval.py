@@ -13,6 +13,7 @@ needs such a result before it can be approved (``require_eval``).
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from ...data.errors import VendorNotConfiguredError
@@ -126,16 +127,7 @@ def run_golden_eval(
     if parameters is not None and change_id:
         raise ValueError("give parameters or change_id, not both")
     params, snapshot_id, change = _resolve_parameters(store, parameters, change_id)
-    cases = store.list_golden_cases(
-        status=GoldenCaseStatus.APPROVED.value, limit=MAX_CASES + 1
-    )
-    if not cases:
-        raise ValueError("no approved golden cases; mine and approve some first")
-    if len(cases) > MAX_CASES:
-        raise ValueError(
-            f"the golden set holds over {MAX_CASES} approved cases; reject some first"
-        )
-
+    cases = _approved_cases(store)
     if not label:
         label = (
             f"change {change.id}"
@@ -162,38 +154,15 @@ def run_golden_eval(
         change_id=record.change_id,
         parameter_snapshot_id=snapshot_id,
     )
+    replay = _Replay(replayer, record.id, params, snapshot_id)
     rows: list[dict[str, Any]] = []
     stopped: str | None = None
     for case in cases:
         if stopped:
             rows.append(_row(case, error=f"not run: {stopped}"))
             continue
-        data = case_store(case)
-        try:
-            original = store.get_research_run(case.research_run_id)
-            run = replayer.analyze(
-                case.symbol,
-                trade_date=case.trade_date,
-                agent_id=f"{EVAL_AGENT_PREFIX}{record.id}",
-                portfolio_context="",
-                past_context="",
-                parameters=params,
-                parameter_snapshot_id=snapshot_id,
-                instrument_context=case.instrument_context,
-                tools=replay_tools(case, data),
-                data_store=data,
-                # Credit records (credit_mode prompt) are the original agent's as of
-                # the case date; "-" is the key part of a run with no agent.
-                credit_agent_id=(original.agent_id if original else None) or "-",
-            )
-        except BudgetExceeded as exc:
-            stopped = str(exc)
-            rows.append(_row(case, error=f"BudgetExceeded: {exc}"))
-            continue
-        except Exception as exc:  # noqa: BLE001 - one failed case shouldn't void the rest
-            rows.append(_row(case, error=f"{type(exc).__name__}: {exc}"))
-            continue
-        rows.append(_row(case, run=run))
+        row, stopped = replay.case(case)
+        rows.append(row)
 
     record.cases = rows
     record.metrics = summarize_eval(rows)
@@ -214,6 +183,55 @@ def run_golden_eval(
         failed=record.metrics["failed_count"],
     )
     return record
+
+
+def _approved_cases(store: Repository) -> list[GoldenCase]:
+    cases = store.list_golden_cases(
+        status=GoldenCaseStatus.APPROVED.value, limit=MAX_CASES + 1
+    )
+    if not cases:
+        raise ValueError("no approved golden cases; mine and approve some first")
+    if len(cases) > MAX_CASES:
+        raise ValueError(
+            f"the golden set holds over {MAX_CASES} approved cases; reject some first"
+        )
+    return cases
+
+
+@dataclass(frozen=True)
+class _Replay:
+    """Replays golden cases on one service with one eval's parameters."""
+
+    replayer: "ResearchService"
+    eval_id: str
+    params: dict[str, Any]
+    snapshot_id: str | None
+
+    def case(self, case: GoldenCase) -> tuple[dict[str, Any], str | None]:
+        """(the case's row, the budget error that stops the rest of the eval, or None)."""
+        data = case_store(case)
+        try:
+            original = self.replayer.store.get_research_run(case.research_run_id)
+            run = self.replayer.analyze(
+                case.symbol,
+                trade_date=case.trade_date,
+                agent_id=f"{EVAL_AGENT_PREFIX}{self.eval_id}",
+                portfolio_context="",
+                past_context="",
+                parameters=self.params,
+                parameter_snapshot_id=self.snapshot_id,
+                instrument_context=case.instrument_context,
+                tools=replay_tools(case, data),
+                data_store=data,
+                # Credit records (credit_mode prompt) are the original agent's as of
+                # the case date; "-" is the key part of a run with no agent.
+                credit_agent_id=(original.agent_id if original else None) or "-",
+            )
+        except BudgetExceeded as exc:
+            return _row(case, error=f"BudgetExceeded: {exc}"), str(exc)
+        except Exception as exc:  # noqa: BLE001 - one failed case shouldn't void the rest
+            return _row(case, error=f"{type(exc).__name__}: {exc}"), None
+        return _row(case, run=run), None
 
 
 def _row(case: GoldenCase, run=None, error: str | None = None) -> dict[str, Any]:
@@ -342,6 +360,28 @@ def require_eval(store: Repository, change: StrategyParameterChange) -> EvalRun:
             "a research parameter change needs a golden-set eval before approval; "
             "run research.eval with this change_id"
         )
+    _require_complete(record, change)
+    proposed = change.proposed_parameters
+    active, _ = active_research_parameters(store)
+    if is_dynamic(proposed) and not is_dynamic(active):
+        _require_no_worse(store, record, _FIXED)
+    if records_shown(proposed) and not records_shown(active):
+        _require_no_worse(store, record, _RECORDS)
+    if (
+        CreditConfig.from_params(proposed).mode == SIZE_MODE
+        and CreditConfig.from_params(active).mode != SIZE_MODE
+    ):
+        days = history_days(store)
+        if days < MIN_HISTORY_DAYS:
+            raise ValueError(
+                f"sizing by credit needs {MIN_HISTORY_DAYS} trading days of credit "
+                f"history; there are {days}"
+            )
+    return record
+
+
+def _require_complete(record: EvalRun, change: StrategyParameterChange) -> None:
+    """The eval scored every case with the change's own parameters."""
     if record.status != EvalRunStatus.COMPLETED or not record.case_ids:
         raise ValueError(f"eval {record.id} did not complete on the golden set")
     failed = int(record.metrics.get("failed_count") or 0)
@@ -355,41 +395,16 @@ def require_eval(store: Repository, change: StrategyParameterChange) -> EvalRun:
         raise ValueError(
             f"eval {record.id} ran with different parameters than this change"
         )
-    active, _ = active_research_parameters(store)
-    if is_dynamic(change.proposed_parameters) and not is_dynamic(active):
-        base = active_eval(store)
-        if base is None:
-            raise ValueError(
-                "turning on dynamic analyst selection needs an eval of the active "
-                "(fixed) parameters to compare with; run research.eval without a change_id"
-            )
-        beats, reason = beats_fixed(base, record)
-        if not beats:
-            raise ValueError(
-                f"dynamic analyst selection didn't beat the fixed graph: {reason}"
-            )
-    if records_shown(change.proposed_parameters) and not records_shown(active):
-        base = active_eval(store)
-        if base is None:
-            raise ValueError(
-                "showing agents their credit records needs an eval of the active "
-                "parameters (without records) to compare with; run research.eval "
-                "without a change_id"
-            )
-        fine, reason = no_worse_with_records(base, record)
-        if not fine:
-            raise ValueError(f"the eval with credit records is worse: {reason}")
-    if (
-        CreditConfig.from_params(change.proposed_parameters).mode == SIZE_MODE
-        and CreditConfig.from_params(active).mode != SIZE_MODE
-    ):
-        days = history_days(store)
-        if days < MIN_HISTORY_DAYS:
-            raise ValueError(
-                f"sizing by credit needs {MIN_HISTORY_DAYS} trading days of credit "
-                f"history; there are {days}"
-            )
-    return record
+
+
+def _require_no_worse(store: Repository, record: EvalRun, how: _Comparison) -> None:
+    """The eval holds up against an eval of the active parameters, as ``how`` judges it."""
+    base = active_eval(store)
+    if base is None:
+        raise ValueError(how.missing_base)
+    passed, reason = _against(base, record, how)
+    if not passed:
+        raise ValueError(f"{how.failure}: {reason}")
 
 
 def comparison_evidence(
@@ -414,6 +429,38 @@ def comparison_evidence(
     }
 
 
+@dataclass(frozen=True)
+class _Comparison:
+    """How a candidate eval is judged against a base eval of the active parameters:
+    each eval's name, what the base is called, whether the candidate must beat its
+    mean directional alpha (or only match it), and the messages approval raises."""
+
+    names: tuple[str, str]
+    base_label: str
+    strictly: bool
+    missing_base: str
+    failure: str
+
+
+_FIXED = _Comparison(
+    ("fixed", "dynamic"),
+    "the fixed graph",
+    True,
+    "turning on dynamic analyst selection needs an eval of the active "
+    "(fixed) parameters to compare with; run research.eval without a change_id",
+    "dynamic analyst selection didn't beat the fixed graph",
+)
+_RECORDS = _Comparison(
+    ("without records", "with records"),
+    "the run without records",
+    False,
+    "showing agents their credit records needs an eval of the active "
+    "parameters (without records) to compare with; run research.eval "
+    "without a change_id",
+    "the eval with credit records is worse",
+)
+
+
 def beats_fixed(base: EvalRun, candidate: EvalRun) -> tuple[bool, str]:
     """Whether ``candidate`` (dynamic selection) beats ``base`` (the fixed graph) on the same cases.
 
@@ -421,7 +468,7 @@ def beats_fixed(base: EvalRun, candidate: EvalRun) -> tuple[bool, str]:
     pass rate and a number of directional calls no lower than the fixed graph's. Both
     evals must have scored every case, so the means cover the same cases.
     """
-    return _against(base, candidate, ("fixed", "dynamic"), "the fixed graph", True)
+    return _against(base, candidate, _FIXED)
 
 
 def no_worse_with_records(base: EvalRun, candidate: EvalRun) -> tuple[bool, str]:
@@ -430,58 +477,72 @@ def no_worse_with_records(base: EvalRun, candidate: EvalRun) -> tuple[bool, str]
     The same measures as ``beats_fixed``, but an equal mean directional alpha passes:
     the records must not make the decisions worse (docs/agent-credit.md, M.3).
     """
-    return _against(
-        base,
-        candidate,
-        ("without records", "with records"),
-        "the run without records",
-        False,
+    return _against(base, candidate, _RECORDS)
+
+
+def _against(base: EvalRun, candidate: EvalRun, how: _Comparison) -> tuple[bool, str]:
+    reason = (
+        _not_comparable(base, candidate, how.names)
+        or _fewer_calls(base.metrics, candidate.metrics, how)
+        or _worse_alpha(base.metrics, candidate.metrics, how)
+        or _lower_rates(base.metrics, candidate.metrics, how.base_label)
     )
+    if reason:
+        return False, reason
+    return True, f"{'beats' if how.strictly else 'is no worse than'} {how.base_label}"
 
 
-def _against(
-    base: EvalRun,
-    candidate: EvalRun,
-    names: tuple[str, str],
-    base_label: str,
-    strictly: bool,
-) -> tuple[bool, str]:
+def _not_comparable(
+    base: EvalRun, candidate: EvalRun, names: tuple[str, str]
+) -> str | None:
+    """Both evals must have scored every case of the same golden set."""
     if set(base.case_ids) != set(candidate.case_ids):
-        return False, (
+        return (
             f"evals {base.id} and {candidate.id} ran on different golden sets; "
             "rerun both on the current set"
         )
-    a, b = base.metrics, candidate.metrics
     for record, name in ((base, names[0]), (candidate, names[1])):
         failed = int(record.metrics.get("failed_count") or 0)
         if failed:
-            return False, (
+            return (
                 f"the {name} eval {record.id} has {failed} failed case(s); "
                 "rerun it so both evals score every case"
             )
+    return None
+
+
+def _fewer_calls(a: dict, b: dict, how: _Comparison) -> str | None:
     # Holding on the hard cases would raise the mean over fewer calls.
     if int(b.get("directional_count") or 0) < int(a.get("directional_count") or 0):
-        return False, (
-            f"the {names[1]} eval made {b.get('directional_count') or 0} directional "
-            f"calls, fewer than {base_label}'s {a.get('directional_count') or 0}"
+        return (
+            f"the {how.names[1]} eval made {b.get('directional_count') or 0} directional "
+            f"calls, fewer than {how.base_label}'s {a.get('directional_count') or 0}"
         )
+    return None
+
+
+def _worse_alpha(a: dict, b: dict, how: _Comparison) -> str | None:
     if b.get("mean_directional_alpha") is None:
-        return False, f"the {names[1]} eval has no directional alpha to compare"
+        return f"the {how.names[1]} eval has no directional alpha to compare"
     if a.get("mean_directional_alpha") is None:
-        return False, f"the {names[0]} eval has no directional alpha to compare"
+        return f"the {how.names[0]} eval has no directional alpha to compare"
     better = b["mean_directional_alpha"] > a["mean_directional_alpha"]
     if not better and (
-        strictly or b["mean_directional_alpha"] < a["mean_directional_alpha"]
+        how.strictly or b["mean_directional_alpha"] < a["mean_directional_alpha"]
     ):
-        return False, (
+        return (
             f"mean directional alpha {b['mean_directional_alpha']:.4f} is "
-            f"{'not above' if strictly else 'below'} {base_label}'s "
+            f"{'not above' if how.strictly else 'below'} {how.base_label}'s "
             f"{a['mean_directional_alpha']:.4f}"
         )
+    return None
+
+
+def _lower_rates(a: dict, b: dict, base_label: str) -> str | None:
     for key, name in (("hit_rate", "hit rate"), ("gate_pass_rate", "gate pass rate")):
         if a.get(key) is not None and (b.get(key) is None or b[key] < a[key]):
-            return False, f"{name} {b.get(key)} is below {base_label}'s {a[key]}"
-    return True, f"{'beats' if strictly else 'is no worse than'} {base_label}"
+            return f"{name} {b.get(key)} is below {base_label}'s {a[key]}"
+    return None
 
 
 def active_eval(store: Repository) -> EvalRun | None:

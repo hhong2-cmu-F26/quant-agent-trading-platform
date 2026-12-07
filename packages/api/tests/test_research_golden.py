@@ -5,7 +5,7 @@ import pytest
 from test_research_backtest import add_spy
 from test_research_graph import scripted_pair
 from test_research_service import _Ticker, make_service
-from trading_platform_api.core.models import StrategyParameterChange
+from trading_platform_api.core.models import CaseReview, StrategyParameterChange
 from trading_platform_api.ops.agent_os import AgentOS
 from trading_platform_api.broker.gateway import MockRobinhoodGateway
 from trading_platform_api.data.vendors.yahoo_research import YahooResearchVendor
@@ -31,6 +31,7 @@ from trading_platform_api.strategies.parameter_governance import (
 from trading_platform_api.research.evals.backtest import run_research_backtest
 from trading_platform_api.research.bridge.plan import STRATEGY_ID
 from trading_platform_api.research.evals.golden import (
+    MiningPlan,
     classify,
     mine_golden_cases,
     review_case,
@@ -213,12 +214,12 @@ def test_review_moves_cases_in_and_out_of_the_set():
     seeded(store)
     mine_golden_cases(store)
     first, second, _ = store.list_golden_cases()
-    review_case(store, first.id, True, reviewed_by="op")
-    review_case(store, second.id, False, note="earnings gap")
+    review_case(store, first.id, CaseReview(approve=True, reviewed_by="op"))
+    review_case(store, second.id, CaseReview(approve=False, note="earnings gap"))
     assert [c.id for c in store.list_golden_cases(status="approved")] == [first.id]
     assert store.get_golden_case(second.id).review_note == "earnings gap"
     with pytest.raises(ValueError, match="not found"):
-        review_case(store, "golden_missing", True)
+        review_case(store, "golden_missing", CaseReview(approve=True))
 
 
 def offline_service(store):
@@ -256,7 +257,7 @@ def approved_set():
     target = InMemoryStore()
     for case in source.list_golden_cases():
         target.save_golden_case(case)
-        review_case(target, case.id, True)
+        review_case(target, case.id, CaseReview(approve=True))
     return target
 
 
@@ -416,7 +417,12 @@ def test_backtest_decisions_become_candidates():
     service = make_service(store)
     add_spy(store)
     run_research_backtest(service, ["AAPL"], "2024-12-02", "2024-12-13", every_n_days=7)
-    assert mine_golden_cases(store, threshold=0.001)["by_selection"]["clear_win"] == 2
+    assert (
+        mine_golden_cases(store, MiningPlan(threshold=0.001))["by_selection"][
+            "clear_win"
+        ]
+        == 2
+    )
 
 
 def test_an_eval_with_failed_cases_does_not_count_for_a_change():

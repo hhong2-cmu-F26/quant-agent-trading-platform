@@ -455,6 +455,27 @@ class GoldenCaseStatus(str, Enum):
     REJECTED = "rejected"
 
 
+class CaseReview(BaseModel):
+    """An operator's verdict on an evaluation case: approve or reject, by whom, and why."""
+
+    approve: bool
+    reviewed_by: str | None = None
+    note: str = ""
+
+    @property
+    def status(self) -> GoldenCaseStatus:
+        return GoldenCaseStatus.APPROVED if self.approve else GoldenCaseStatus.REJECTED
+
+    def changes(self) -> dict[str, Any]:
+        """The fields a reviewed case takes."""
+        return {
+            "status": self.status,
+            "reviewed_by": self.reviewed_by,
+            "review_note": self.note,
+            "updated_at": utc_now(),
+        }
+
+
 class GoldenCase(BaseModel):
     """A past decision whose outcome is known, frozen as an evaluation case.
 

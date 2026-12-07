@@ -19,7 +19,11 @@ from trading_platform_api.core.models import (
     ResearchRun,
     ResearchRunStatus,
 )
-from trading_platform_api.assistants.readonly_agent import run_readonly_agent
+from trading_platform_api.assistants.readonly_agent import (
+    AgentBrief,
+    AgentLimits,
+    ReadonlyAgent,
+)
 from trading_platform_api.broker.mcp.reply_check import (
     CHECKS,
     EVENT,
@@ -373,19 +377,16 @@ def test_round_cap_is_reported_when_the_model_still_wants_tools():
     model = ScriptedChatModel(
         responder=responder, structured_responder=lambda schema, prompt: {"text": "x"}
     )
-    result = run_readonly_agent(
-        model,
-        system_prompt="s",
-        opening="o",
-        tools=[lookup],
-        ledger=EvidenceLedger(),
-        schema=Answer,
-        final_prompt="answer",
-        guard=RunGuard(),
-        gate_config=GateConfig(),
-        max_tool_rounds=2,
-        name="Test",
+
+    class Agent(ReadonlyAgent):
+        brief = AgentBrief("Test", "s", "answer", Answer)
+
+    agent = Agent(
+        InMemoryStore(),
+        lambda: model,
+        AgentLimits(gate_config=GateConfig(), max_tool_rounds=2),
     )
+    result = agent.converse("o", [lookup], EvidenceLedger(), RunGuard())
     assert result["tool_rounds"] == {"used": 2, "cap": 2, "hit_cap": True}
 
 

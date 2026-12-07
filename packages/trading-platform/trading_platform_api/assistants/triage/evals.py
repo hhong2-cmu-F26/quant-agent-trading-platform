@@ -13,6 +13,7 @@ from __future__ import annotations
 from typing import Any
 
 from ...core.models import (
+    CaseReview,
     EvalRun,
     EvalRunStatus,
     GoldenCaseStatus,
@@ -22,7 +23,7 @@ from ...core.models import (
 )
 from ...research.llm.budget import TRIAGE_USAGE_EVENT, BudgetExceeded, budget_day
 from ...core.store import Repository
-from .agent import RecordedResults, TriageAgent
+from .agent import RecordedResults, TriageAgent, incident_text
 
 SUITE = "triage"
 MAX_CASES = 200
@@ -58,31 +59,18 @@ def case_from_incident(store: Repository, incident: Incident) -> TriageCase | No
 
 
 def review_triage_case(
-    store: Repository,
-    case_id: str,
-    approve: bool,
-    *,
-    reviewed_by: str | None = None,
-    note: str = "",
+    store: Repository, case_id: str, review: CaseReview
 ) -> TriageCase:
     case = store.get_triage_case(case_id)
     if case is None:
         raise ValueError("triage case not found")
-    status = GoldenCaseStatus.APPROVED if approve else GoldenCaseStatus.REJECTED
-    case = case.model_copy(
-        update={
-            "status": status,
-            "reviewed_by": reviewed_by,
-            "review_note": note,
-            "updated_at": utc_now(),
-        }
-    )
+    case = case.model_copy(update=review.changes())
     store.save_triage_case(case)
     store.audit(
         "triage_case_reviewed",
         case_id=case.id,
-        status=status.value,
-        reviewed_by=reviewed_by,
+        status=review.status.value,
+        reviewed_by=review.reviewed_by,
     )
     return case
 
@@ -108,32 +96,8 @@ def run_triage_eval(agent: TriageAgent, label: str = "") -> EvalRun:
         if stopped:
             rows.append(_row(case, error=f"not run: {stopped}"))
             continue
-        guard = agent.guard()
-        budget_date = budget_day()
-        try:
-            result = agent.run(
-                case.kind,
-                case.title,
-                case.details,
-                guard=guard,
-                recorded=RecordedResults(case.evidence),
-            )
-        except BudgetExceeded as exc:
-            stopped = str(exc)
-            rows.append(_row(case, error=f"BudgetExceeded: {exc}"))
-            continue
-        except Exception as exc:  # noqa: BLE001 - one failed case shouldn't void the rest
-            rows.append(_row(case, error=f"{type(exc).__name__}: {exc}"))
-            continue
-        finally:
-            if guard.calls:
-                store.audit(
-                    TRIAGE_USAGE_EVENT,
-                    budget_date=budget_date,
-                    eval_id=record.id,
-                    **{k: v for k, v in guard.usage().items() if k != "calls"},
-                )
-        rows.append(_row(case, result=result, tokens=guard.total_tokens))
+        row, stopped = _replay(agent, case, record.id)
+        rows.append(row)
     record.cases = rows
     record.metrics = summarize(rows)
     record.status = EvalRunStatus.FAILED if stopped else EvalRunStatus.COMPLETED
@@ -148,6 +112,34 @@ def run_triage_eval(agent: TriageAgent, label: str = "") -> EvalRun:
         failed=record.metrics["failed_count"],
     )
     return record
+
+
+def _replay(
+    agent: TriageAgent, case: TriageCase, eval_id: str
+) -> tuple[dict[str, Any], str | None]:
+    """Diagnose one case on its recorded results: (its row, the budget error that
+    stops the rest of the eval, or None)."""
+    guard = agent.guard()
+    budget_date = budget_day()
+    try:
+        result = agent.run(
+            incident_text(case.kind, case.title, case.details),
+            guard=guard,
+            recorded=RecordedResults(case.evidence),
+        )
+    except BudgetExceeded as exc:
+        return _row(case, error=f"BudgetExceeded: {exc}"), str(exc)
+    except Exception as exc:  # noqa: BLE001 - one failed case shouldn't void the rest
+        return _row(case, error=f"{type(exc).__name__}: {exc}"), None
+    finally:
+        if guard.calls:
+            agent.store.audit(
+                TRIAGE_USAGE_EVENT,
+                budget_date=budget_date,
+                eval_id=eval_id,
+                **{k: v for k, v in guard.usage().items() if k != "calls"},
+            )
+    return _row(case, result=result, tokens=guard.total_tokens), None
 
 
 def _row(

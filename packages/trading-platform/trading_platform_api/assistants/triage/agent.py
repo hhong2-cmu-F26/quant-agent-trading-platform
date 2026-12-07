@@ -17,6 +17,7 @@ import json
 import logging
 import os
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -33,9 +34,11 @@ from ...core.models import (
 )
 from ...core.store import Repository
 from ..readonly_agent import (
+    AgentBrief,
+    AgentLimits,
+    ReadonlyAgent,
     call_tool,
     opening_with_evidence,
-    run_readonly_agent,
     scan_note,
 )
 from ...research.llm.budget import (
@@ -43,9 +46,8 @@ from ...research.llm.budget import (
     BudgetExceeded,
     budget_day,
     RunGuard,
-    tokens_spent_today,
 )
-from ...research.tools.evidence import EvidenceLedger, GateConfig
+from ...research.tools.evidence import EvidenceLedger
 from ...research.graph.schemas import Claim
 
 logger = logging.getLogger(__name__)
@@ -75,7 +77,6 @@ NEXT_STEP_ACTIONS = (
     "investigate",
     "none",
 )
-MAX_TOOL_ROUNDS = 6
 MAX_ROWS = 50
 MAX_LOG_LINES = 400
 # How many stored records a tool searches before it stops.
@@ -314,6 +315,12 @@ def build_tools(
             return recorded.serve(name, args)
         return call_tool(name, lambda: getattr(records, name)(**args))
 
+    return [*_record_tools(serve), *_market_and_ops_tools(serve)]
+
+
+def _record_tools(serve: Callable[..., str]) -> list:
+    """Tools over the audit log, worker tasks, proposals and broker orders."""
+
     @tool
     def get_audit_events(
         event_type: str = "", contains: str = "", limit: int = 30
@@ -346,6 +353,12 @@ def build_tools(
         """Broker order snapshots as last synced: status, quantities, fill price and the broker's raw reply."""
         return serve("get_broker_orders", symbol=symbol, limit=limit)
 
+    return [get_audit_events, get_tasks, get_task, get_proposals, get_broker_orders]
+
+
+def _market_and_ops_tools(serve: Callable[..., str]) -> list:
+    """Tools over stored market data, the live safety check and the worker log."""
+
     @tool
     def get_price_bars(symbol: str, limit: int = 10) -> str:
         """The latest stored daily bars of a symbol and how many are stored, to judge missing or stale data."""
@@ -366,17 +379,7 @@ def build_tools(
         """The last lines of the worker's log file, optionally only lines containing some text."""
         return serve("get_worker_log", contains=contains, lines=lines)
 
-    return [
-        get_audit_events,
-        get_tasks,
-        get_task,
-        get_proposals,
-        get_broker_orders,
-        get_price_bars,
-        get_documents,
-        get_safety_report,
-        get_worker_log,
-    ]
+    return [get_price_bars, get_documents, get_safety_report, get_worker_log]
 
 
 def incident_text(
@@ -387,38 +390,32 @@ def incident_text(
     )
 
 
-class TriageAgent:
+@dataclass(frozen=True)
+class TriageSources:
+    """Where the triage tools read outside the store: the live safety check and the
+    worker log (None reads TRADING_PLATFORM_WORKER_LOG)."""
+
+    safety_report: Callable[[], LiveSafetyReport] | None = None
+    log_path: str | Path | None = None
+
+
+class TriageAgent(ReadonlyAgent):
+    brief = AgentBrief("Triage", SYSTEM_PROMPT, FINAL_PROMPT, TriageDiagnosis)
+
     def __init__(
         self,
         store: Repository,
         llm: Callable[[], Any],
-        *,
-        max_run_seconds: float | None = None,
-        daily_token_budget: int | None = None,
-        safety_report: Callable[[], LiveSafetyReport] | None = None,
-        log_path: str | Path | None = None,
-        gate_config: GateConfig | None = None,
-        max_tool_rounds: int = MAX_TOOL_ROUNDS,
+        limits: AgentLimits | None = None,
+        sources: TriageSources | None = None,
     ):
-        self.store = store
-        self._llm = llm
-        self.max_run_seconds = max_run_seconds
-        self.daily_token_budget = daily_token_budget
-        self.safety_report = safety_report
+        super().__init__(store, llm, limits)
+        sources = sources or TriageSources()
+        self.safety_report = sources.safety_report
         self.log_path = (
-            log_path
-            if log_path is not None
+            sources.log_path
+            if sources.log_path is not None
             else os.getenv("TRADING_PLATFORM_WORKER_LOG")
-        )
-        self.gate_config = gate_config or GateConfig.from_env()
-        self.max_tool_rounds = max_tool_rounds
-
-    def guard(self) -> RunGuard:
-        spent = (
-            tokens_spent_today(self.store) if self.daily_token_budget is not None else 0
-        )
-        return RunGuard(
-            self.max_run_seconds, self.daily_token_budget, spent_before=spent
         )
 
     def diagnose(self, incident_id: str) -> Incident:
@@ -430,10 +427,9 @@ class TriageAgent:
         budget_date = budget_day()
         try:
             result = self.run(
-                incident.kind,
-                incident.title,
-                incident.details,
-                incident.created_at,
+                incident_text(
+                    incident.kind, incident.title, incident.details, incident.created_at
+                ),
                 guard=guard,
             )
         except BudgetExceeded as exc:
@@ -492,32 +488,21 @@ class TriageAgent:
 
     def run(
         self,
-        kind: str,
-        title: str,
-        details: dict[str, Any],
-        created_at: Any = None,
+        incident: str,
         *,
         guard: RunGuard | None = None,
         recorded: RecordedResults | None = None,
     ) -> dict[str, Any]:
-        """One diagnosis: {diagnosis, error, evidence, gate}. ``recorded`` replays past tool results."""
+        """One diagnosis of an incident (as ``incident_text`` renders it):
+        {diagnosis, error, evidence, gate}. ``recorded`` replays past tool results."""
         guard = guard or self.guard()
         ledger = EvidenceLedger()
-        incident_id = ledger.add(
-            "get_incident", {}, incident_text(kind, title, details, created_at)
-        )
-        result = run_readonly_agent(
-            self._llm(),
-            system_prompt=SYSTEM_PROMPT,
-            opening=opening_with_evidence(ledger, incident_id, "get_incident"),
-            tools=build_tools(self.store, self.safety_report, self.log_path, recorded),
-            ledger=ledger,
-            schema=TriageDiagnosis,
-            final_prompt=FINAL_PROMPT,
-            guard=guard,
-            gate_config=self.gate_config,
-            max_tool_rounds=self.max_tool_rounds,
-            name="Triage",
+        incident_id = ledger.add("get_incident", {}, incident)
+        result = self.converse(
+            opening_with_evidence(ledger, incident_id, "get_incident"),
+            build_tools(self.store, self.safety_report, self.log_path, recorded),
+            ledger,
+            guard,
         )
         if result["answer"] is None:
             result["error"] = "the model returned no structured diagnosis"

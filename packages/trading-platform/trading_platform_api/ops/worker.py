@@ -632,13 +632,12 @@ class ResearchTaskHandlers:
             from ..research.credit.prompts import records_shown
 
             if records_shown(params):
-                from ..research.evals.golden import mine_golden_cases
+                from ..research.evals.golden import MiningPlan, mine_golden_cases
 
                 # Costly losses become golden candidates for an operator to review.
                 golden = mine_golden_cases(
                     self.research.store,
-                    selections=("costly_loss",),
-                    audit_empty=False,
+                    MiningPlan(selections=("costly_loss",), audit_empty=False),
                 )["added"]
         except Exception as exc:  # noqa: BLE001 - mining retries next time
             golden = {"error": f"{type(exc).__name__}: {exc}"}
@@ -678,14 +677,17 @@ class ResearchTaskHandlers:
         from ..research.evals.golden import (
             DEFAULT_PER_SELECTION,
             DEFAULT_THRESHOLD,
+            MiningPlan,
             mine_golden_cases,
         )
 
         payload = task.payload
         return mine_golden_cases(
             self.research.store,
-            threshold=float(payload.get("threshold", DEFAULT_THRESHOLD)),
-            per_selection=int(payload.get("per_selection", DEFAULT_PER_SELECTION)),
+            MiningPlan(
+                threshold=float(payload.get("threshold", DEFAULT_THRESHOLD)),
+                per_selection=int(payload.get("per_selection", DEFAULT_PER_SELECTION)),
+            ),
         )
 
     def eval(self, task: AgentTask) -> dict[str, Any]:
@@ -915,7 +917,8 @@ def build_triage_agent(
     store: Repository, workflow: OrderWorkflow, research: "ResearchService"
 ) -> "TriageAgent":
     """The triage agent on the research service's deep model and its budget."""
-    from ..assistants.triage.agent import TriageAgent
+    from ..assistants.readonly_agent import AgentLimits
+    from ..assistants.triage.agent import TriageAgent, TriageSources
 
     def safety_report():
         return asyncio.run(LiveSafetyService(store, workflow.broker).check())
@@ -923,7 +926,9 @@ def build_triage_agent(
     return TriageAgent(
         store,
         lambda: research.llms.deep,
-        max_run_seconds=research.settings.max_run_seconds,
-        daily_token_budget=research.settings.daily_token_budget,
-        safety_report=safety_report,
+        AgentLimits(
+            max_run_seconds=research.settings.max_run_seconds,
+            daily_token_budget=research.settings.daily_token_budget,
+        ),
+        TriageSources(safety_report=safety_report),
     )
