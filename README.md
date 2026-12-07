@@ -4,7 +4,6 @@ LLM-assisted quant trading platform with a deterministic trading core and a Robi
 
 The platform coordinates trading agents through:
 
-- agent skill definitions
 - registration and identity
 - heartbeat/task polling
 - immutable signal/order records
@@ -14,32 +13,29 @@ The platform coordinates trading agents through:
 
 The platform reconciles live positions against Robinhood orders and fills.
 
-## First Slice
+## How it works
 
-This repo currently scaffolds the backend safety path:
-
-```text
-agent task
--> order proposal
--> deterministic risk review
--> Robinhood order review abstraction
--> approval state
--> execution abstraction
--> broker cancellation boundary
--> audit trail
-```
-
-It also includes the first quant evaluation slice:
+Each trading day the worker runs one cycle per watchlist (`pipeline.run_cycle`):
 
 ```text
-price bars
--> deterministic feature snapshot
--> long-only momentum proposal
--> paper replay
--> risk-adjusted metrics
+portfolio sync
+-> data ingest
+-> live safety check (stops the cycle on errors)
+-> research graph per symbol (LLM agents, evidence-checked)
+-> bridge: rating -> bounded order proposal, sized in code
+-> risk review -> protection review -> broker review -> execution policy
+-> stop: at the policy for a person's approval when auto-submit is off (live
+   brokers), or at approved_for_execution; only an explicit submit places it
+-> reconcile against the broker
 ```
 
-LLM agents may research, propose, and explain. They do not get final direct authority to place live orders.
+A deterministic long-only momentum strategy runs beside the LLM research, with
+paper replay, backtests and score cards.
+
+LLM agents may research, propose and explain. They never size an order or call
+the broker: code sizes every order, every gate is code, and the cycle never
+submits. The phases built so far, and what is still open, are in
+[docs/status.md](docs/status.md).
 
 ## Layout
 
@@ -50,7 +46,7 @@ each with its own README:
 - [Worker](packages/worker/README.md) runs durable tasks and the scheduler.
 - [Dashboard](packages/web/README.md) is the Next.js operator interface.
 - [Trading platform package](packages/trading-platform/README.md) contains the shared Python implementation.
-- [Design and operations docs](docs/) and [agent instructions](agent_skills/) cover the platform as a whole.
+- [Design and operations docs](docs/) cover the platform as a whole.
 
 The plan is [docs/implementation-plan.md](docs/implementation-plan.md), and
 [docs/status.md](docs/status.md) tracks what is done and what is not.
@@ -248,7 +244,9 @@ strategy `llm_multi_agent_v1` accepts `deep_model`, `quick_model`, `analysts`,
 `max_debate_rounds`, `max_risk_rounds`, `max_tool_rounds` and the bridge's
 `target_notional`, `overweight_fraction`, `underweight_fraction`,
 `limit_price_buffer_pct`, `max_entry_deviation_pct`, `default_max_loss_pct` and
-`max_stop_distance_pct`. Propose a change (`POST /strategy-parameters/changes` or
+`max_stop_distance_pct`, the gate's `evidence_min_cited_share`, and the agent
+credit settings (`credit_mode` and the `credit_*` numbers, see
+[Agent credit](#agent-credit)). Propose a change (`POST /strategy-parameters/changes` or
 the `parameters.propose_change` task); it applies only once approved. Unknown
 keys and out-of-range values are rejected, and an active snapshot can't be
 created directly. Each research run and bridge plan records the
@@ -323,6 +321,31 @@ the Portfolio Manager's, and the tab shows the check next to the answer. It only
 reads. Answers use the deep model and count against the daily token budget;
 questions and answers are kept (`GET /desk/questions`).
 
+## Agent credit
+
+Agents earn credit for calls that prove right and lose it for wrong ones. The
+post-close `research.settle_decisions` task scores each settled decision and
+closed trade in code and posts it to an append-only ledger per role, agent and
+model. From that record the platform keeps a reliability score and a tier
+(Trusted, Standard, Watch, Probation). `GET /agents/credit` is the leaderboard,
+`GET /agents/credit/ledger?key=...` a key's entries, and the dashboard's Credit
+tab shows both.
+
+The research parameter `credit_mode` sets how far credit reaches, and each step
+is an approved change:
+
+- `off`: nothing is posted.
+- `observe` (the default): the ledger and score only.
+- `prompt`: each scored agent sees its own record in its prompt, and the
+  Portfolio Manager sees the analysts'. Approval needs a golden-set eval no worse
+  than one without the records.
+- `size`: the tier multiplies a buy's target notional. Watch proposals need a
+  person's approval, and on Probation the bridge makes no buys. A lower tier
+  applies at once; a higher one waits for `POST /agents/credit/tiers/approve`.
+  Approval needs 40 trading days of credit history.
+
+The design is in [docs/agent-credit.md](docs/agent-credit.md).
+
 ## Research from the command line
 
 ```bash
@@ -364,9 +387,10 @@ python -m trading_platform_api.ops.worker_service
 ```
 
 To also queue the trading day's jobs (a pre-open `pipeline.run_cycle` for the
-watchlist at 09:00 New York time, then news and fundamentals ingestion,
-`research.settle_decisions` and `daily_review.generate` at 16:30, on NYSE
-trading days):
+watchlist at 09:00 New York time, then news, fundamentals and relations
+ingestion, `research.settle_decisions` and `daily_review.generate` at 16:30, on
+NYSE trading days; move them with `TRADING_PLATFORM_PRE_OPEN_TIME` and
+`TRADING_PLATFORM_POST_CLOSE_TIME`):
 
 ```bash
 set TRADING_PLATFORM_WATCHLIST=AAPL,MSFT
@@ -423,16 +447,22 @@ The durable worker understands these task kinds:
 ```text
 portfolio.sync
 broker.reconcile_submitted
+broker.realized_results
+broker.audit_agent_orders
+broker.decline_stale_approvals
 observation.record
 observation.update
 live.safety_check
 protection.review
+protection.place_exits
+protection.sync_exits
 daily_review.generate
 parameters.propose_change
 parameters.approve_change
 market_data.ingest_bars
 market_data.ingest_news
 market_data.ingest_fundamentals
+market_data.ingest_relations
 research.analyze
 research.propose
 research.settle_decisions

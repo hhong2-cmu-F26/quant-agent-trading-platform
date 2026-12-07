@@ -1,13 +1,14 @@
 # Status: what's done and what's not
 
 Tracks [implementation-plan.md](implementation-plan.md), phase by phase. As of
-`main` at `3a6df66` (2026-12-06), after PRs #1–#23, plus the review fixes in
-PR #25, the entity graph in PR #26 and the Phase L tooling in PR #27 (all open).
+`main` at `e5dfdec` (2026-12-07), after PR #36, which put each part of
+`trading_platform_api` in its own folder. PRs #22, #24, #31 and #32 were closed
+unmerged; the M.1 and M.2 work landed through #34.
 
-CI runs on every PR: format, lint, pylint, the offline API tests, the
-dashboard type-check and build, and the compose check. On the PR #28 branch
-721 tests pass locally (one test is skipped on Windows, and one Bedrock test is
-skipped without `langchain_aws`).
+CI runs on every PR: format, lint, pylint, the offline API tests (also on
+Python 3.11), the dashboard type-check and build, and the compose check.
+Locally on Python 3.13, 799 tests pass and 2 are skipped (the keychain test
+without `keyring`, and a POSIX-permissions test on Windows).
 
 ## Summary
 
@@ -33,7 +34,8 @@ skipped without `langchain_aws`).
 | K.4 Entity graph | Done; not run on a live model | #26 |
 | L Live rollout | Tooling done; the drill and live checks not run | #27, #29 |
 | Review of PRs #1–#21 | Done | #25 |
-| M Agent credit | M.1 to M.4 built (observe by default) | [agent-credit.md](agent-credit.md) |
+| M Agent credit | M.1 to M.4 built; observe by default, prompt and size not turned on | #30, #34, #35 |
+| Module layout | Done; one folder per module | #36 |
 
 ## Done
 
@@ -161,9 +163,11 @@ skipped without `langchain_aws`).
 
 ### Planned work
 
-Every phase up to K is built. Next is Phase M, agent credit
-([agent-credit.md](agent-credit.md)). M.1 to M.3 can be built while the Phase L drill
-runs. M.4 waits for L.
+Every phase up to K is built, and so are M.1 to M.4 of Phase M, agent credit
+([agent-credit.md](agent-credit.md), designed in #30, M.1 to M.3 merged in #34,
+M.4 in #35). Credit runs in `observe` mode. Turning on `prompt` needs a
+golden-set eval, and `size` waits for Phase L and 40 trading days of credit
+history. What is left is running Phase L and M.5.
 
 - [x] **M.1 Ledger and score, observe only:**
   - credit entries for settled decisions and closed positions, posted by the post-close settle task
