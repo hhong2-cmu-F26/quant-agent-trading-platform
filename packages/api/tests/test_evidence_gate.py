@@ -90,6 +90,17 @@ def test_ids_and_dates_are_not_read_as_figures():
     assert claim_numbers("Revenue [E12] on 2025-01-30 rose 4 points") == []
 
 
+def test_timestamps_are_not_read_as_figures():
+    from trading_platform_api.research.evidence import evidence_values
+
+    # 04:09 once matched "900%" as the fraction 9.0, failing a test by the clock
+    assert evidence_values('"created_at": "2026-12-07T04:09:51.900123+00:00"') == []
+    assert evidence_values("checked at 09:30Z, close 12.5") == [12.5]
+    assert claim_numbers("At 09:45 on 2026-12-07T09:45:00 it rose 12.5%") == [
+        ("12.5%", claim_numbers("12.5%")[0][1])
+    ]
+
+
 def test_ledger_survives_a_resume(tmp_path):
     path = tmp_path / "evidence.jsonl"
     first = EvidenceLedger(path)

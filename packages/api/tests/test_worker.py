@@ -7,7 +7,11 @@ if str(API_DIR) not in sys.path:
     sys.path.insert(0, str(API_DIR))
 
 from trading_platform_api.agent_os import AgentOS
-from trading_platform_api.backtest import MomentumBacktestConfig, MomentumBacktestEngine, backtest_record_from_result
+from trading_platform_api.backtest import (
+    MomentumBacktestConfig,
+    MomentumBacktestEngine,
+    backtest_record_from_result,
+)
 from trading_platform_api.broker import MockRobinhoodGateway
 from trading_platform_api.execution_policy import ExecutionPolicy, ExecutionPolicyConfig
 from trading_platform_api.market_data import PriceBar
@@ -65,7 +69,9 @@ def build_worker_context():
 
 def test_worker_processes_momentum_task_and_creates_order_proposal():
     store, agent_os, worker, _, _ = build_worker_context()
-    agent = agent_os.register_agent(Agent(name="quant-worker-agent", role=AgentRole.QUANT_RESEARCH))
+    agent = agent_os.register_agent(
+        Agent(name="quant-worker-agent", role=AgentRole.QUANT_RESEARCH)
+    )
     task = agent_os.create_task(
         AgentTask(
             agent_id=agent.id,
@@ -91,7 +97,9 @@ def test_worker_processes_momentum_task_and_creates_order_proposal():
 
 def test_worker_marks_unknown_task_kind_failed():
     store, agent_os, worker, _, _ = build_worker_context()
-    agent = agent_os.register_agent(Agent(name="bad-task-agent", role=AgentRole.MONITORING))
+    agent = agent_os.register_agent(
+        Agent(name="bad-task-agent", role=AgentRole.MONITORING)
+    )
     task = agent_os.create_task(AgentTask(agent_id=agent.id, kind="unknown.kind"))
 
     summary = worker.run_once()
@@ -105,7 +113,9 @@ def test_worker_marks_unknown_task_kind_failed():
 def test_worker_can_create_momentum_proposal_from_stored_bars():
     store, agent_os, worker, _, _ = build_worker_context()
     store.save_price_bars([PriceBar.model_validate(item) for item in bar_payload()])
-    agent = agent_os.register_agent(Agent(name="stored-bars-agent", role=AgentRole.QUANT_RESEARCH))
+    agent = agent_os.register_agent(
+        Agent(name="stored-bars-agent", role=AgentRole.QUANT_RESEARCH)
+    )
     task = agent_os.create_task(
         AgentTask(
             agent_id=agent.id,
@@ -130,7 +140,9 @@ def test_worker_can_create_momentum_proposal_from_stored_bars():
 def test_worker_can_run_market_data_quality_check():
     store, agent_os, worker, _, _ = build_worker_context()
     store.save_price_bars([PriceBar.model_validate(item) for item in bar_payload()])
-    agent = agent_os.register_agent(Agent(name="quality-agent", role=AgentRole.DATA_QUALITY))
+    agent = agent_os.register_agent(
+        Agent(name="quality-agent", role=AgentRole.DATA_QUALITY)
+    )
     task = agent_os.create_task(
         AgentTask(
             agent_id=agent.id,
@@ -151,7 +163,9 @@ def test_worker_can_run_market_data_quality_check():
 def test_worker_can_run_momentum_backtest_from_stored_bars():
     store, agent_os, worker, _, _ = build_worker_context()
     store.save_price_bars([PriceBar.model_validate(item) for item in bar_payload()])
-    agent = agent_os.register_agent(Agent(name="backtest-agent", role=AgentRole.BACKTEST))
+    agent = agent_os.register_agent(
+        Agent(name="backtest-agent", role=AgentRole.BACKTEST)
+    )
     task = agent_os.create_task(
         AgentTask(
             agent_id=agent.id,
@@ -177,10 +191,16 @@ def test_worker_can_run_momentum_backtest_from_stored_bars():
 
 def test_worker_can_rank_persisted_backtests():
     store, agent_os, worker, _, _ = build_worker_context()
-    config = MomentumBacktestConfig(lookback=20, min_momentum=0.01, target_notional=1_000)
-    result = MomentumBacktestEngine(config).run([PriceBar.model_validate(item) for item in bar_payload()])
+    config = MomentumBacktestConfig(
+        lookback=20, min_momentum=0.01, target_notional=1_000
+    )
+    result = MomentumBacktestEngine(config).run(
+        [PriceBar.model_validate(item) for item in bar_payload()]
+    )
     store.save_backtest(backtest_record_from_result(result, config))
-    agent = agent_os.register_agent(Agent(name="scoring-agent", role=AgentRole.QUANT_RESEARCH))
+    agent = agent_os.register_agent(
+        Agent(name="scoring-agent", role=AgentRole.QUANT_RESEARCH)
+    )
     task = agent_os.create_task(
         AgentTask(
             agent_id=agent.id,
@@ -201,7 +221,9 @@ def test_worker_can_rank_persisted_backtests():
 
 def test_worker_can_sync_portfolio_from_broker():
     store, agent_os, worker, _, _ = build_worker_context()
-    agent = agent_os.register_agent(Agent(name="portfolio-agent", role=AgentRole.MONITORING))
+    agent = agent_os.register_agent(
+        Agent(name="portfolio-agent", role=AgentRole.MONITORING)
+    )
     task = agent_os.create_task(AgentTask(agent_id=agent.id, kind="portfolio.sync"))
 
     summary = worker.run_once()
@@ -216,7 +238,9 @@ def test_worker_can_sync_portfolio_from_broker():
 
 def test_worker_can_fetch_broker_quotes():
     store, agent_os, worker, _, _ = build_worker_context()
-    agent = agent_os.register_agent(Agent(name="quote-agent", role=AgentRole.MARKET_RESEARCH))
+    agent = agent_os.register_agent(
+        Agent(name="quote-agent", role=AgentRole.MARKET_RESEARCH)
+    )
     task = agent_os.create_task(
         AgentTask(
             agent_id=agent.id,
@@ -236,7 +260,9 @@ def test_worker_can_fetch_broker_quotes():
 
 def test_worker_can_check_broker_tradability():
     store, agent_os, worker, _, _ = build_worker_context()
-    agent = agent_os.register_agent(Agent(name="tradability-agent", role=AgentRole.RISK))
+    agent = agent_os.register_agent(
+        Agent(name="tradability-agent", role=AgentRole.RISK)
+    )
     task = agent_os.create_task(
         AgentTask(
             agent_id=agent.id,
@@ -259,7 +285,9 @@ def test_worker_can_reconcile_submitted_broker_orders():
     import asyncio
 
     store, agent_os, worker, workflow, broker = build_worker_context()
-    execution_agent = agent_os.register_agent(Agent(name="execution-agent", role=AgentRole.EXECUTION))
+    execution_agent = agent_os.register_agent(
+        Agent(name="execution-agent", role=AgentRole.EXECUTION)
+    )
     proposal = workflow.create_proposal(
         OrderProposalCreate(
             agent_id=execution_agent.id,
@@ -268,9 +296,11 @@ def test_worker_can_reconcile_submitted_broker_orders():
             quantity=2,
             order_type=OrderType.LIMIT,
             limit_price=100,
+            protection_plan={"max_loss_pct": 5},
         )
     )
     workflow.risk_review(proposal.id)
+    workflow.protection_review(proposal.id)
     asyncio.run(workflow.broker_review(proposal.id))
     workflow.approve_for_execution(proposal.id)
     submitted = asyncio.run(workflow.submit(proposal.id))
@@ -284,8 +314,12 @@ def test_worker_can_reconcile_submitted_broker_orders():
         filled_quantity=2,
         average_fill_price=101.25,
     )
-    monitor_agent = agent_os.register_agent(Agent(name="broker-sync-agent", role=AgentRole.MONITORING))
-    task = agent_os.create_task(AgentTask(agent_id=monitor_agent.id, kind="broker.reconcile_submitted"))
+    monitor_agent = agent_os.register_agent(
+        Agent(name="broker-sync-agent", role=AgentRole.MONITORING)
+    )
+    task = agent_os.create_task(
+        AgentTask(agent_id=monitor_agent.id, kind="broker.reconcile_submitted")
+    )
 
     summary = worker.run_once()
     completed = store.get_task(task.id)
@@ -298,7 +332,9 @@ def test_worker_can_reconcile_submitted_broker_orders():
 
 def test_worker_can_record_and_update_observations():
     store, agent_os, worker, _, _ = build_worker_context()
-    agent = agent_os.register_agent(Agent(name="observation-agent", role=AgentRole.QUANT_RESEARCH))
+    agent = agent_os.register_agent(
+        Agent(name="observation-agent", role=AgentRole.QUANT_RESEARCH)
+    )
     record_task = agent_os.create_task(
         AgentTask(
             agent_id=agent.id,
@@ -341,10 +377,14 @@ def test_worker_can_record_and_update_observations():
 
 def test_worker_can_run_live_safety_check():
     store, agent_os, worker, _, _ = build_worker_context()
-    store.save_account_state(AccountState(buying_power=25_000, cash=20_000, equity=30_000))
+    store.save_account_state(
+        AccountState(buying_power=25_000, cash=20_000, equity=30_000)
+    )
     store.save_position(PortfolioPosition(symbol="AAPL", quantity=2, average_price=150))
     store.save_price_bars([PriceBar.model_validate(item) for item in bar_payload()])
-    agent = agent_os.register_agent(Agent(name="safety-agent", role=AgentRole.MONITORING))
+    agent = agent_os.register_agent(
+        Agent(name="safety-agent", role=AgentRole.MONITORING)
+    )
     task = agent_os.create_task(
         AgentTask(
             agent_id=agent.id,
@@ -364,7 +404,9 @@ def test_worker_can_run_live_safety_check():
 
 def test_worker_can_run_protection_review():
     store, agent_os, worker, workflow, _ = build_worker_context()
-    agent = agent_os.register_agent(Agent(name="protection-worker-agent", role=AgentRole.RISK))
+    agent = agent_os.register_agent(
+        Agent(name="protection-worker-agent", role=AgentRole.RISK)
+    )
     proposal = workflow.create_proposal(
         OrderProposalCreate(
             agent_id=agent.id,
@@ -373,7 +415,9 @@ def test_worker_can_run_protection_review():
             quantity=1,
             order_type=OrderType.LIMIT,
             limit_price=100,
-            protection_plan=ProtectionPlan(stop_loss_price=95, take_profit_price=110, max_loss_pct=5),
+            protection_plan=ProtectionPlan(
+                stop_loss_price=95, take_profit_price=110, max_loss_pct=5
+            ),
         )
     )
     task = agent_os.create_task(
@@ -395,8 +439,12 @@ def test_worker_can_run_protection_review():
 
 def test_worker_can_generate_daily_review():
     store, agent_os, worker, _, _ = build_worker_context()
-    store.save_account_state(AccountState(buying_power=25_000, cash=20_000, equity=30_000))
-    agent = agent_os.register_agent(Agent(name="daily-review-agent", role=AgentRole.MONITORING))
+    store.save_account_state(
+        AccountState(buying_power=25_000, cash=20_000, equity=30_000)
+    )
+    agent = agent_os.register_agent(
+        Agent(name="daily-review-agent", role=AgentRole.MONITORING)
+    )
     task = agent_os.create_task(
         AgentTask(
             agent_id=agent.id,
@@ -417,14 +465,20 @@ def test_worker_can_generate_daily_review():
 
 def test_worker_can_propose_and_approve_parameter_change():
     store, agent_os, worker, _, _ = build_worker_context()
-    agent = agent_os.register_agent(Agent(name="parameter-agent", role=AgentRole.QUANT_RESEARCH))
+    agent = agent_os.register_agent(
+        Agent(name="parameter-agent", role=AgentRole.QUANT_RESEARCH)
+    )
     propose_task = agent_os.create_task(
         AgentTask(
             agent_id=agent.id,
             kind="parameters.propose_change",
             payload={
                 "strategy_id": "long_momentum_v1",
-                "proposed_parameters": {"min_momentum": 0.02, "max_volatility": 0.5, "target_notional": 750},
+                "proposed_parameters": {
+                    "min_momentum": 0.02,
+                    "max_volatility": 0.5,
+                    "target_notional": 750,
+                },
                 "rationale": "holdout improved",
             },
         )

@@ -29,7 +29,19 @@ from pathlib import Path
 from typing import Any
 
 EVIDENCE_ID = re.compile(r"\[?\bE(\d+)\b\]?")
-DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
+# A date, also as the start of an ISO timestamp (2026-12-07T04:09:51).
+DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}(?:\b|(?=T))")
+# A clock time with optional seconds, fraction and UTC offset: 04:09, 04:09:51.9+00:00.
+TIME = re.compile(
+    r"(?<![\d.:])\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?"
+)
+
+
+def _without_dates(text: str) -> str:
+    """Drop dates and clock times, so their parts don't count as figures."""
+    return TIME.sub(" ", DATE.sub(" ", text))
+
+
 # A number with optional sign, thousands separators, decimals, and a %, K/M/B/T or x suffix.
 NUMBER = re.compile(
     r"(?<![\w.])([-+−]?\$?\d{1,3}(?:,\d{3})+(?:\.\d+)?|[-+−]?\$?\d+(?:\.\d+)?)"
@@ -205,7 +217,7 @@ def _values(match: re.Match) -> list[tuple[float, float]]:
 
 def claim_numbers(text: str) -> list[tuple[str, list[tuple[float, float]]]]:
     """Numbers a claim states, as written and as candidate values. Dates and ids are excluded."""
-    text = DATE.sub(" ", EVIDENCE_ID.sub(" ", text))
+    text = _without_dates(EVIDENCE_ID.sub(" ", text))
     found = []
     for match in NUMBER.finditer(text):
         values = _values(match)
@@ -223,7 +235,7 @@ def evidence_values(text: str) -> list[float]:
     """Every value the evidence states. Dates are removed first, and a comma-grouped
     number also counts as its parts, since CSV columns look like thousands groups."""
     values: list[float] = []
-    for match in NUMBER.finditer(DATE.sub(" ", text)):
+    for match in NUMBER.finditer(_without_dates(text)):
         values.extend(value for value, _ in _values(match))
         if "," in match.group(1):
             whole, _, decimals = match.group(1).partition(".")

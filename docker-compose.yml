@@ -5,7 +5,8 @@
 #
 # Defaults to the paper broker. Settings come from .env next to this file (see
 # README.md); the Robinhood sign-in is mounted read-write from your home folder
-# because refresh tokens rotate.
+# because refresh tokens rotate. On Linux, create that folder and chown it to
+# uid 10001 first (README.md, "Run with Docker"), or Docker creates it as root.
 name: quant-agent-trading-platform
 
 x-platform: &platform

@@ -10,7 +10,15 @@ from trading_platform_api.agent_os import AgentOS
 from trading_platform_api.broker import MockRobinhoodGateway
 from trading_platform_api.broker_order_sync import BrokerOrderSyncService
 from trading_platform_api.execution_policy import ExecutionPolicy, ExecutionPolicyConfig
-from trading_platform_api.models import Agent, AgentRole, BrokerOrderSnapshot, BrokerOrderStatus, OrderProposalCreate, OrderSide, OrderType
+from trading_platform_api.models import (
+    Agent,
+    AgentRole,
+    BrokerOrderSnapshot,
+    BrokerOrderStatus,
+    OrderProposalCreate,
+    OrderSide,
+    OrderType,
+)
 from trading_platform_api.orders import OrderWorkflow
 from trading_platform_api.risk import RiskEngine
 from trading_platform_api.store import InMemoryStore
@@ -35,9 +43,11 @@ def test_broker_order_sync_reconciles_submitted_fill():
             quantity=2,
             order_type=OrderType.LIMIT,
             limit_price=100,
+            protection_plan={"max_loss_pct": 5},
         )
     )
     workflow.risk_review(proposal.id)
+    workflow.protection_review(proposal.id)
     asyncio.run(workflow.broker_review(proposal.id))
     workflow.approve_for_execution(proposal.id)
     submitted = asyncio.run(workflow.submit(proposal.id))

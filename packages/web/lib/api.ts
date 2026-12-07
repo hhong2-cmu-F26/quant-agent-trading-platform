@@ -482,8 +482,8 @@ export async function runPolicyReview(proposalId: string) {
   return postJson<OrderProposal>(`/orders/proposals/${proposalId}/policy-review`, {});
 }
 
-export async function approveOrderProposal(proposalId: string) {
-  return postJson<OrderProposal>(`/orders/proposals/${proposalId}/approve`, {});
+export async function approveOrderProposal(proposalId: string, approvedBy?: string) {
+  return postJson<OrderProposal>(`/orders/proposals/${proposalId}/approve`, { approved_by: approvedBy ?? null });
 }
 
 export async function submitOrderProposal(proposalId: string) {
