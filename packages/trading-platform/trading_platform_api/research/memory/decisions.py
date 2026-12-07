@@ -3,6 +3,8 @@ them, and feed the lessons known by a run's date back into that run."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import logging
 import os
 from collections.abc import Callable
@@ -26,6 +28,16 @@ logger = logging.getLogger(__name__)
 TRADEABLE = {"Buy", "Overweight", "Hold", "Underweight", "Sell"}
 
 
+@dataclass(frozen=True)
+class Performance:
+    """How a decision did over its holding window, against its benchmark."""
+
+    raw_return: float
+    alpha: float
+    benchmark: str
+    holding_days: int
+
+
 class Reflector:
     def __init__(self, llm: Any):
         self.llm = llm
@@ -46,14 +58,10 @@ class Reflector:
         )
 
     def reflect(
-        self,
-        decision: str,
-        raw_return: float,
-        alpha: float,
-        benchmark: str,
-        holding_days: int,
-        guard: RunGuard | None = None,
+        self, decision: str, result: Performance, guard: RunGuard | None = None
     ) -> str:
+        raw_return, alpha = result.raw_return, result.alpha
+        benchmark, holding_days = result.benchmark, result.holding_days
         messages = [
             ("system", self.system_prompt(holding_days)),
             (
@@ -65,6 +73,12 @@ class Reflector:
         config = {"callbacks": [guard]} if guard else None
         return str(self.llm.invoke(messages, config=config).content).strip()
 
+
+# Trading days a decision is held before it is settled.
+HOLDING_DAYS = 5
+# Lessons recalled for a run: same-symbol decisions in full, others' reflections.
+SAME_SYMBOL_LESSONS = 5
+CROSS_SYMBOL_LESSONS = 3
 
 # a ticker's exchange suffix picks its regional index; no suffix means US (SPY).
 BENCHMARK_MAP = {
@@ -134,18 +148,16 @@ class DecisionMemory:
         store: Repository,
         toolkit: MarketDataToolkit,
         reflector_factory: Callable[[], Reflector],
-        holding_days: int = 5,
-        benchmark: str | None = None,
-        benchmark_map: dict[str, str] | None = None,
         guard_factory: Callable[[], RunGuard] | None = None,
     ):
         self.store = store
         self.toolkit = toolkit
         self._reflector_factory = reflector_factory
         self._reflector: Reflector | None = None
-        self.holding_days = holding_days
-        self.explicit_benchmark = benchmark
-        self.benchmark_map = benchmark_map
+        # Defaults; a caller tunes them by setting the attributes.
+        self.holding_days = HOLDING_DAYS
+        self.explicit_benchmark: str | None = None
+        self.benchmark_map: dict[str, str] | None = None
         self._guard_factory = guard_factory
 
     @property
@@ -239,7 +251,9 @@ class DecisionMemory:
                 alpha = raw - bench_ret
                 benchmark = self.benchmark_for(run.symbol)
                 reflection = self.reflector.reflect(
-                    run.final_decision, raw, alpha, benchmark, self.holding_days, guard
+                    run.final_decision,
+                    Performance(raw, alpha, benchmark, self.holding_days),
+                    guard,
                 )
             except BudgetExceeded:
                 break
@@ -287,8 +301,6 @@ class DecisionMemory:
         self,
         symbol: str,
         as_of: str | None = None,
-        n_same: int = 5,
-        n_cross: int = 3,
         agent_id: str | None = None,
     ) -> str:
         """Lessons whose outcome was known by ``as_of``: same-symbol decisions in full, others' reflections.
@@ -307,9 +319,9 @@ class DecisionMemory:
             if not self._lesson_visible(outcome, agent_id):
                 continue
             seen.add(key)
-            if outcome.symbol == symbol.upper() and len(same) < n_same:
+            if outcome.symbol == symbol.upper() and len(same) < SAME_SYMBOL_LESSONS:
                 same.append(outcome)
-            elif outcome.symbol != symbol.upper() and len(cross) < n_cross:
+            elif outcome.symbol != symbol.upper() and len(cross) < CROSS_SYMBOL_LESSONS:
                 cross.append(outcome)
         if not same and not cross:
             return ""

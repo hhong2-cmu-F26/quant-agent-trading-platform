@@ -29,6 +29,7 @@ from trading_platform_api.research.credit import ledger as credit
 from trading_platform_api.research.credit.ledger import (
     CreditConfig,
     CreditService,
+    MarketFacts,
     direction_score,
     leaderboard,
     record,
@@ -112,9 +113,8 @@ def add_run(store, trade_date, **fields):
 def service(store, **config):
     return CreditService(
         store,
-        frame=frame_factory(),
-        benchmark_for=lambda s: "SPY",
-        config=CreditConfig(**config),
+        MarketFacts(frame=frame_factory(), benchmark_for=lambda s: "SPY"),
+        CreditConfig(**config),
         broker_mode="paper",
     )
 
@@ -404,7 +404,7 @@ def test_credit_routes(tmp_path, monkeypatch):
     main = importlib.reload(main)
     add_run(main.repository, "2026-06-01")
     CreditService(
-        main.repository, frame=frame_factory(), broker_mode="paper"
+        main.repository, MarketFacts(frame=frame_factory()), broker_mode="paper"
     ).post_pending()
     client = TestClient(main.app)
     board = client.get("/agents/credit").json()

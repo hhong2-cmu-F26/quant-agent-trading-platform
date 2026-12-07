@@ -364,20 +364,30 @@ def closed_lots(store: Repository) -> list[ClosedLot]:
 # -- the service ------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class MarketFacts:
+    """Where credit reads prices: ``frame(symbol, start, end)`` gives daily bars
+    (None: no volatility, sector or regime facts), and ``benchmark_for`` names a
+    symbol's benchmark (None: SPY)."""
+
+    frame: Callable[[str, str, str], Any] | None = None
+    benchmark_for: Callable[[str], str] | None = None
+
+
 class CreditService:
     """Posts ledger entries for settled decisions and closed positions."""
 
     def __init__(
         self,
         store: Repository,
-        frame: Callable[[str, str, str], Any] | None = None,
-        benchmark_for: Callable[[str], str] | None = None,
+        market: MarketFacts | None = None,
         config: CreditConfig | None = None,
         broker_mode: str | None = None,
     ):
+        market = market or MarketFacts()
         self.store = store
-        self.frame = frame
-        self.benchmark_for = benchmark_for or (lambda symbol: "SPY")
+        self.frame = market.frame
+        self.benchmark_for = market.benchmark_for or (lambda symbol: "SPY")
         self.config = config or CreditConfig()
         self.broker_mode = broker_mode
 
@@ -385,12 +395,12 @@ class CreditService:
     def from_memory(
         cls, store: Repository, memory: Any, config: CreditConfig | None = None
     ):
-        return cls(
-            store,
-            frame=memory.toolkit.frame if memory is not None else None,
-            benchmark_for=memory.benchmark_for if memory is not None else None,
-            config=config,
+        market = (
+            MarketFacts(memory.toolkit.frame, memory.benchmark_for)
+            if memory is not None
+            else None
         )
+        return cls(store, market, config=config)
 
     # -- market facts -----------------------------------------------------------
 
@@ -465,6 +475,16 @@ class CreditService:
             return {"direction": 0, "money": 0, "errors": 0}
         existing = {e.id for e in self.store.list_credit_entries()}
         posted = {"direction": 0, "money": 0, "errors": 0}
+        runs_by_proposal = self._post_directions(existing, posted)
+        self._post_money_entries(runs_by_proposal, existing, posted)
+        if any(posted.values()):
+            self.store.audit("credit_entries_posted", **posted)
+        return posted
+
+    def _post_directions(
+        self, existing: set[str], posted: dict[str, int]
+    ) -> dict[str, ResearchRun]:
+        """Post direction entries for settled decisions; returns each proposal's run."""
         runs_by_proposal: dict[str, ResearchRun] = {}
         for outcome in self.store.list_decision_outcomes(limit=1_000_000):
             run = self.store.get_research_run(outcome.research_run_id)
@@ -481,6 +501,14 @@ class CreditService:
             if run.proposal_id and run.proposal_id not in runs_by_proposal:
                 if run.status == ResearchRunStatus.COMPLETED and not is_eval_run(run):
                     runs_by_proposal[run.proposal_id] = run
+        return runs_by_proposal
+
+    def _post_money_entries(
+        self,
+        runs_by_proposal: dict[str, ResearchRun],
+        existing: set[str],
+        posted: dict[str, int],
+    ) -> None:
         for lot in closed_lots(self.store):
             run = runs_by_proposal.get(lot.proposal.id)
             if run is None:
@@ -492,9 +520,6 @@ class CreditService:
                 logger.warning(
                     "credit for closed position %s failed: %s", lot.proposal.id, exc
                 )
-        if any(posted.values()):
-            self.store.audit("credit_entries_posted", **posted)
-        return posted
 
     def _traded(self, run: ResearchRun) -> OrderProposal | None:
         """The filled buy the run's decision opened, if any.
@@ -727,8 +752,13 @@ class Record:
 
 
 def tier_for(
-    reliability: float, low: float, high: float, weighted: float, config: CreditConfig
+    reliability: float,
+    interval: tuple[float, float],
+    weighted: float,
+    config: CreditConfig,
 ) -> str:
+    """The tier a reliability earns: ``interval`` is its (low, high) bootstrap bounds."""
+    low, high = interval
     if weighted < config.min_decisions:
         return "standard"
     if reliability <= config.probation_max and high < 0:
@@ -800,7 +830,7 @@ def record(
         reliability=reliability,
         low=low,
         high=high,
-        tier=tier_for(reliability, low, high, weighted, config),
+        tier=tier_for(reliability, (low, high), weighted, config),
         hit_rate=round(len(hits) / len(directional), 4) if directional else None,
         hold_rate=round(len(holds) / len(decisions), 4) if decisions else None,
         by_sector=grouped("sector"),

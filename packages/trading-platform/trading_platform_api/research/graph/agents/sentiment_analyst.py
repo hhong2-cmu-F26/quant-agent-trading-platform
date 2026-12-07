@@ -30,8 +30,7 @@ from ..schemas import SentimentReport, render_sentiment_report
 from ..structured import (
     CITE_EVIDENCE,
     NO_EXTERNAL_TOOLS,
-    bind_structured,
-    invoke_structured_or_freetext,
+    StructuredWriter,
 )
 
 
@@ -49,7 +48,9 @@ def create_sentiment_analyst(llm, feeds):
     report via structured output (with a free-text fallback for providers
     that do not support it).
     """
-    structured_llm = bind_structured(llm, SentimentReport, "Sentiment Analyst")
+    writer = StructuredWriter(
+        llm, SentimentReport, render_sentiment_report, "Sentiment Analyst"
+    )
 
     def sentiment_analyst_node(state):
         ticker = state["company_of_interest"]
@@ -62,18 +63,8 @@ def create_sentiment_analyst(llm, feeds):
         # always sees something — either real data or a clear placeholder.
         # ``feeds`` (research_tools.SentimentFeeds) trims every source to the
         # analysis window so a historical run does not see today's chatter (#1220).
-        news_block, stocktwits_block, reddit_block = feeds.collect(
-            ticker, start_date, end_date
-        )
-
-        system_message = _build_system_message(
-            ticker=ticker,
-            start_date=start_date,
-            end_date=end_date,
-            news_block=news_block,
-            stocktwits_block=stocktwits_block,
-            reddit_block=reddit_block,
-        )
+        blocks = feeds.collect(ticker, start_date, end_date)
+        system_message = _build_system_message(ticker, (start_date, end_date), blocks)
 
         prompt = ChatPromptTemplate.from_messages(
             [
@@ -103,13 +94,7 @@ def create_sentiment_analyst(llm, feeds):
         # data is already in the prompt.
         formatted_messages = prompt.format_messages(messages=state["messages"])
 
-        report_text = invoke_structured_or_freetext(
-            structured_llm,
-            llm,
-            formatted_messages,
-            render_sentiment_report,
-            "Sentiment Analyst",
-        )
+        report_text = writer.write(formatted_messages)
 
         # Runs beside the other analysts, which keep private message histories;
         # only the report goes into the shared state.
@@ -119,15 +104,12 @@ def create_sentiment_analyst(llm, feeds):
 
 
 def _build_system_message(
-    *,
-    ticker: str,
-    start_date: str,
-    end_date: str,
-    news_block: str,
-    stocktwits_block: str,
-    reddit_block: str,
+    ticker: str, window: tuple[str, str], blocks: tuple[str, str, str]
 ) -> str:
-    """Assemble the sentiment-analyst system message with structured data blocks."""
+    """Assemble the sentiment-analyst system message with the (news, StockTwits,
+    Reddit) blocks for the (start, end) window."""
+    start_date, end_date = window
+    news_block, stocktwits_block, reddit_block = blocks
     return f"""You are a financial market sentiment analyst. Your task is to produce a comprehensive sentiment report for {ticker} covering the period from {start_date} to {end_date}, drawing on three complementary data sources that have already been collected for you.
 
 ## Data sources (pre-fetched, in this prompt)

@@ -90,15 +90,21 @@ def invoke_structured(
         return None
 
 
-def invoke_structured_or_freetext(
-    structured_llm: Any | None,
-    plain_llm: Any,
-    prompt: Any,
-    render: Callable[[T], str],
-    agent_name: str,
-) -> str:
-    """Run the structured call and render to markdown; fall back to free-text on any failure."""
-    result = invoke_structured(structured_llm, prompt, agent_name)
-    if result is not None:
-        return render(result)
-    return plain_llm.invoke(prompt).content
+class StructuredWriter:
+    """An agent's model bound to its answer schema (when the provider supports it)
+    and how the answer renders as markdown."""
+
+    def __init__(
+        self, llm: Any, schema: type[T], render: Callable[[T], str], agent_name: str
+    ):
+        self.llm = llm
+        self.structured = bind_structured(llm, schema, agent_name)
+        self.render = render
+        self.agent_name = agent_name
+
+    def write(self, prompt: Any) -> str:
+        """Run the structured call and render to markdown; fall back to free-text on any failure."""
+        result = invoke_structured(self.structured, prompt, self.agent_name)
+        if result is not None:
+            return self.render(result)
+        return self.llm.invoke(prompt).content

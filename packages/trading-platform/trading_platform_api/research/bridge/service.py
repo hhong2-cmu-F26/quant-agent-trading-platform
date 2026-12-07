@@ -9,7 +9,7 @@ from typing import Any
 from ...data.date_window import is_historical
 from ...core.models import is_backtest_run, is_eval_run
 from ...trading.orders import OrderWorkflow
-from .plan import BridgeConfig, BridgePlan, plan_order
+from .plan import BridgeConfig, BridgePlan, OrderContext, plan_order
 from ..credit.ledger import CreditConfig
 from ..credit.tiers import sizing_for
 from ..parameters import active_research_parameters, apply_bridge
@@ -74,10 +74,12 @@ class ResearchBridgeService:
         sizing = sizing_for(self.store, run, CreditConfig.from_params(params))
         plan: BridgePlan = plan_order(
             run,
-            agent_id=agent_id,
-            reference_price=price,
-            position_quantity=position.quantity if position else 0.0,
-            buying_power=account.buying_power if account else None,
+            OrderContext(
+                agent_id=agent_id,
+                reference_price=price,
+                position_quantity=position.quantity if position else 0.0,
+                buying_power=account.buying_power if account else None,
+            ),
             config=apply_bridge(self.config, params),
             sizing=sizing,
         )

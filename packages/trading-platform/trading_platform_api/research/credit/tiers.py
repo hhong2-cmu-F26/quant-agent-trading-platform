@@ -94,50 +94,70 @@ def sync_tiers(
         key, computed = row["key"], row["tier"]
         state = store.get_credit_tier(key) or CreditTierState(key=key)
         state.computed_tier = computed
-        now = utc_now()
         if risk_rank(computed) < risk_rank(state.tier):
-            previous = state.tier
-            state.tier, state.pending_tier, state.requested_at = computed, None, None
-            state.approved_by, state.updated_at = None, now
-            store.save_credit_tier(state)
-            store.audit(
-                "credit_tier_lowered",
-                key=key,
-                from_tier=previous,
-                to_tier=computed,
-                reliability=row["reliability"],
-                interval=row["interval"],
-            )
-            changed["lowered"].append(key)
+            outcome = _lower(store, state, row)
         elif risk_rank(computed) > risk_rank(state.tier):
-            if state.pending_tier != computed:
-                state.pending_tier, state.requested_at = computed, now
-                state.updated_at = now
-                store.save_credit_tier(state)
-                store.audit(
-                    "credit_tier_raise_requested",
-                    key=key,
-                    from_tier=state.tier,
-                    to_tier=computed,
-                    reliability=row["reliability"],
-                    interval=row["interval"],
-                )
-                changed["requested"].append(key)
-            else:
-                store.save_credit_tier(state)
+            outcome = _request_raise(store, state, row)
         else:
-            if state.pending_tier is not None:
-                store.audit(
-                    "credit_tier_raise_withdrawn",
-                    key=key,
-                    tier=state.tier,
-                    withdrawn=state.pending_tier,
-                )
-                changed["cleared"].append(key)
-            state.pending_tier, state.requested_at = None, None
-            state.updated_at = now
-            store.save_credit_tier(state)
+            outcome = _hold(store, state)
+        if outcome:
+            changed[outcome].append(key)
     return changed
+
+
+def _lower(store: Repository, state: CreditTierState, row: dict) -> str:
+    """A worse record lowers the tier at once."""
+    previous, computed = state.tier, row["tier"]
+    state.tier, state.pending_tier, state.requested_at = computed, None, None
+    state.approved_by, state.updated_at = None, utc_now()
+    store.save_credit_tier(state)
+    store.audit(
+        "credit_tier_lowered",
+        key=state.key,
+        from_tier=previous,
+        to_tier=computed,
+        reliability=row["reliability"],
+        interval=row["interval"],
+    )
+    return "lowered"
+
+
+def _request_raise(store: Repository, state: CreditTierState, row: dict) -> str | None:
+    """A better record asks for a raise, which waits for approval."""
+    computed = row["tier"]
+    if state.pending_tier == computed:
+        store.save_credit_tier(state)
+        return None
+    now = utc_now()
+    state.pending_tier, state.requested_at = computed, now
+    state.updated_at = now
+    store.save_credit_tier(state)
+    store.audit(
+        "credit_tier_raise_requested",
+        key=state.key,
+        from_tier=state.tier,
+        to_tier=computed,
+        reliability=row["reliability"],
+        interval=row["interval"],
+    )
+    return "requested"
+
+
+def _hold(store: Repository, state: CreditTierState) -> str | None:
+    """An unchanged record withdraws any raise it no longer supports."""
+    outcome = None
+    if state.pending_tier is not None:
+        store.audit(
+            "credit_tier_raise_withdrawn",
+            key=state.key,
+            tier=state.tier,
+            withdrawn=state.pending_tier,
+        )
+        outcome = "cleared"
+    state.pending_tier, state.requested_at = None, None
+    state.updated_at = utc_now()
+    store.save_credit_tier(state)
+    return outcome
 
 
 def approve_raise(store: Repository, key: str, approved_by: str) -> CreditTierState:

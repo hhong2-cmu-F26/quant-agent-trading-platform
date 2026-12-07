@@ -4,6 +4,7 @@ from trading_platform_api.core.models import ResearchRun
 from trading_platform_api.research.bridge.plan import (
     BridgeAction,
     BridgeConfig,
+    OrderContext,
     plan_order,
 )
 
@@ -41,7 +42,8 @@ def run_with(rating, status="completed", trader=None, target=None):
 )
 def test_rating_table(rating, held, action, qty):
     plan = plan_order(
-        run_with(rating), agent_id="a", reference_price=100.0, position_quantity=held
+        run_with(rating),
+        OrderContext(agent_id="a", reference_price=100.0, position_quantity=held),
     )
     assert plan.action == action
     if qty is None:
@@ -53,7 +55,9 @@ def test_rating_table(rating, held, action, qty):
 
 
 def test_buy_limit_and_default_protection():
-    plan = plan_order(run_with("Buy"), agent_id="a", reference_price=100.0)
+    plan = plan_order(
+        run_with("Buy"), OrderContext(agent_id="a", reference_price=100.0)
+    )
     assert plan.request.limit_price == 100.2
     assert plan.request.protection_plan.max_loss_pct == 5.0
     assert plan.request.protection_plan.stop_loss_price is None
@@ -63,8 +67,7 @@ def test_buy_limit_and_default_protection():
 def test_trader_levels_used_only_when_sane():
     good = plan_order(
         run_with("Buy", trader={"entry_price": 99.5, "stop_loss": 95.0}, target=120),
-        agent_id="a",
-        reference_price=100.0,
+        OrderContext(agent_id="a", reference_price=100.0),
     )
     assert good.request.limit_price == 99.5
     assert good.request.protection_plan.stop_loss_price == 95.0
@@ -72,8 +75,7 @@ def test_trader_levels_used_only_when_sane():
 
     bad = plan_order(
         run_with("Buy", trader={"entry_price": 150.0, "stop_loss": 50.0}),
-        agent_id="a",
-        reference_price=100.0,
+        OrderContext(agent_id="a", reference_price=100.0),
     )
     assert bad.request.limit_price == 100.2
     assert bad.request.protection_plan.max_loss_pct == 5.0
@@ -84,17 +86,18 @@ def test_trader_levels_used_only_when_sane():
 
 def test_size_never_exceeds_buying_power_or_config():
     capped = plan_order(
-        run_with("Buy"), agent_id="a", reference_price=100.0, buying_power=250.0
+        run_with("Buy"),
+        OrderContext(agent_id="a", reference_price=100.0, buying_power=250.0),
     )
     assert capped.request.quantity == 2
     nothing = plan_order(
-        run_with("Buy"), agent_id="a", reference_price=100.0, buying_power=50.0
+        run_with("Buy"),
+        OrderContext(agent_id="a", reference_price=100.0, buying_power=50.0),
     )
     assert nothing.action == BridgeAction.NONE
     small = plan_order(
         run_with("Buy"),
-        agent_id="a",
-        reference_price=100.0,
+        OrderContext(agent_id="a", reference_price=100.0),
         config=BridgeConfig(target_notional=2000),
     )
     assert small.request.quantity == 19
@@ -103,31 +106,35 @@ def test_size_never_exceeds_buying_power_or_config():
 def test_incomplete_runs_and_bad_prices_make_no_order():
     assert (
         plan_order(
-            run_with("Buy", status="failed"), agent_id="a", reference_price=100
+            run_with("Buy", status="failed"),
+            OrderContext(agent_id="a", reference_price=100),
         ).action
         == BridgeAction.NONE
     )
     assert (
-        plan_order(run_with("Buy"), agent_id="a", reference_price=None).action
+        plan_order(
+            run_with("Buy"), OrderContext(agent_id="a", reference_price=None)
+        ).action
         == BridgeAction.NONE
     )
     assert (
-        plan_order(run_with("Buy"), agent_id="a", reference_price=float("nan")).action
+        plan_order(
+            run_with("Buy"), OrderContext(agent_id="a", reference_price=float("nan"))
+        ).action
         == BridgeAction.NONE
     )
 
 
 def test_sell_limit_is_below_reference_and_one_share_is_not_trimmed():
     plan = plan_order(
-        run_with("Sell"), agent_id="a", reference_price=100.0, position_quantity=3
+        run_with("Sell"),
+        OrderContext(agent_id="a", reference_price=100.0, position_quantity=3),
     )
     assert plan.request.limit_price == 99.8 and plan.request.side == "sell"
     assert (
         plan_order(
             run_with("Underweight"),
-            agent_id="a",
-            reference_price=100.0,
-            position_quantity=1,
+            OrderContext(agent_id="a", reference_price=100.0, position_quantity=1),
         ).action
         == BridgeAction.NONE
     )

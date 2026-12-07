@@ -121,14 +121,12 @@ def _lesson(decision: Decision, reflection: str) -> str:
     return f"{head} {_clean(reflection)}" if reflection.strip() else head
 
 
-def render_block(
-    role: str,
-    rec: Record,
-    as_of: str,
-    lessons: list[str],
-    analysts: list[tuple[str, Record]] | None = None,
-) -> str:
-    """The fenced block one role sees, or "" when there's nothing to show."""
+def render_block(role: str, rec: Record, as_of: str, sections: list[str]) -> str:
+    """The fenced block one role sees, or "" when there's nothing to show.
+
+    ``sections`` are lines that follow the role's own record: its lessons
+    (``lesson_lines``) and, for the Portfolio Manager, the analysts' records
+    (``analyst_lines``)."""
     body: list[str] = []
     if rec.decisions:
         body.append(
@@ -141,21 +139,7 @@ def render_block(
             "calls beat the market by more than chance, shrunk toward 0 while the "
             "record is short."
         )
-    if lessons:
-        body.append("Costly lessons (pinned; what went wrong, in your words then):")
-        body.extend(lessons)
-    rows = [(r, a) for r, a in analysts or [] if a.decisions]
-    if rows:
-        body.append(
-            "The analysts' records (how far each one's lean has been right; weigh "
-            "their reports with this in mind):"
-        )
-        for analyst, arec in rows:
-            body.append(
-                f"- {LABELS.get(analyst, analyst)}: reliability {arec.reliability:+.2f} "
-                f"(interval {arec.low:+.2f} to {arec.high:+.2f}) from "
-                f"{arec.decisions} decisions"
-            )
+    body.extend(sections)
     if not body:
         return ""
     return "\n".join(
@@ -213,10 +197,34 @@ def credit_records(
             if role == PORTFOLIO_MANAGER
             else None
         )
-        block = render_block(role, rec, as_of, lessons, analysts)
+        block = render_block(
+            role, rec, as_of, lesson_lines(lessons) + analyst_lines(analysts)
+        )
         if block:
             blocks[role] = block
     return blocks
+
+
+def lesson_lines(lessons: list[str]) -> list[str]:
+    if not lessons:
+        return []
+    return ["Costly lessons (pinned; what went wrong, in your words then):", *lessons]
+
+
+def analyst_lines(analysts: list[tuple[str, Record]] | None) -> list[str]:
+    rows = [(r, a) for r, a in analysts or [] if a.decisions]
+    if not rows:
+        return []
+    return [
+        "The analysts' records (how far each one's lean has been right; weigh "
+        "their reports with this in mind):",
+        *(
+            f"- {LABELS.get(analyst, analyst)}: reliability {arec.reliability:+.2f} "
+            f"(interval {arec.low:+.2f} to {arec.high:+.2f}) from "
+            f"{arec.decisions} decisions"
+            for analyst, arec in rows
+        ),
+    ]
 
 
 def costly_runs(store: Repository, config: CreditConfig) -> dict[str, int]:
