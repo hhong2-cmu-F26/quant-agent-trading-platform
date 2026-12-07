@@ -308,7 +308,7 @@ Agents stay read-only. Nothing in this phase places or changes an order.
 - **K.4 Later items:**
   - **Ask the desk:** a read-only chat about what the platform did.
   - **Dynamic specialists:** a planner narrows the analysts per symbol and day. Its approval needs an eval that beats the fixed graph.
-  - **Entity graph:** links between companies, sectors, suppliers, fund holdings and politicians, built from stored documents, as an analyst tool.
+  - **Entity graph:** links between companies, sectors, suppliers, fund holdings and politicians, built in code from stored documents (news, fundamentals, holders, politician trades) read point-in-time. Given to the fundamentals analyst as a tool.
 
 **Done when:**
 

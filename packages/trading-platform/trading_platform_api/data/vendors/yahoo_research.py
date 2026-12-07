@@ -250,7 +250,50 @@ class YahooResearchVendor:
             return f"No insider transactions reported for symbol '{canonical}'"
         return f"# Insider Transactions data for {canonical}\n" + data.to_csv()
 
+    def holders(self, ticker: str) -> list[dict]:
+        """Today's top institutional and mutual-fund holders, as Yahoo serves them.
+
+        Each row: holder, type (institution or fund), pct_held, shares and
+        date_reported (YYYY-MM-DD, or None).
+        """
+        canonical = normalize_symbol(ticker)
+        rows: list[dict] = []
+        for attr, holder_type in (
+            ("institutional_holders", "institution"),
+            ("mutualfund_holders", "fund"),
+        ):
+            data = yf_retry(lambda a=attr: getattr(self.ticker_factory(canonical), a))
+            if data is None or getattr(data, "empty", True):
+                continue
+            for record in data.to_dict("records"):
+                name = str(record.get("Holder") or "").strip()
+                if not name:
+                    continue
+                reported = record.get("Date Reported")
+                rows.append(
+                    {
+                        "holder": name,
+                        "type": holder_type,
+                        "pct_held": _number(record.get("pctHeld")),
+                        "shares": _number(record.get("Shares")),
+                        "date_reported": (
+                            reported.date().isoformat()
+                            if hasattr(reported, "date")
+                            else (str(reported)[:10] if reported else None)
+                        ),
+                    }
+                )
+        return rows
+
     def company_profile(self, ticker: str) -> dict:
         return (
             yf_retry(lambda: self.ticker_factory(normalize_symbol(ticker)).info) or {}
         )
+
+
+def _number(value: Any) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return None if number != number else number  # NaN means not reported

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import FastAPI, HTTPException
@@ -856,6 +856,24 @@ async def propose_from_research(
 @app.get("/research/outcomes")
 async def list_decision_outcomes(symbol: str | None = None, limit: int = 100):
     return {"outcomes": repository.list_decision_outcomes(symbol=symbol, limit=limit)}
+
+
+@app.get("/research/entity-graph")
+async def research_entity_graph(symbol: str | None = None, as_of: str | None = None):
+    """The entity graph built from stored documents known by ``as_of`` (YYYY-MM-DD, default today).
+
+    With ``symbol``, also the links the analyst tool shows for it."""
+    from .research.entity_graph import build_entity_graph, render_links
+
+    day = as_of or datetime.now(UTC).date().isoformat()
+    try:
+        graph = build_entity_graph(repository, day)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="as_of must be YYYY-MM-DD") from exc
+    data = graph.as_dict()
+    if symbol:
+        data["links"] = render_links(graph, symbol.strip().upper())
+    return data
 
 
 @app.get("/research/runs/{run_id}/report", response_class=PlainTextResponse)

@@ -172,6 +172,7 @@ class Repository(Protocol):
         since: datetime | None = None,
         limit: int = 50,
     ) -> list[ResearchDocument]: ...
+    def list_research_document_symbols(self, kind: str) -> list[str]: ...
     def save_golden_case(self, case: GoldenCase) -> GoldenCase: ...
     def get_golden_case(self, case_id: str) -> GoldenCase | None: ...
     def list_golden_cases(
@@ -605,6 +606,11 @@ class InMemoryStore:
     ) -> list[ResearchDocument]:
         return filter_documents(
             self.research_documents.values(), symbol, kind, as_of, since, limit
+        )
+
+    def list_research_document_symbols(self, kind: str) -> list[str]:
+        return sorted(
+            {d.symbol for d in self.research_documents.values() if d.kind == kind}
         )
 
     def save_golden_case(self, case: GoldenCase) -> GoldenCase:

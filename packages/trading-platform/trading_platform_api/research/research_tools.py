@@ -403,6 +403,26 @@ def build_fundamentals_tools(
     ]
     if sources.robinhood is not None:
         tools += [get_earnings_history, get_reported_financials, get_analyst_ratings]
+    if store is not None:
+
+        @tool
+        def get_entity_links(
+            curr_date: Annotated[str, "Current date you are trading at, yyyy-mm-dd"],
+            ticker: Annotated[str, InjectedState("company_of_interest")] = "",
+            trade_date: Annotated[str, InjectedState("trade_date")] = "",
+        ) -> str:
+            """Retrieve how the company is linked to the other companies the platform follows:
+            shared sector and industry, shared top holders, politicians' disclosed trades, and
+            news naming another followed company (tagged supply, customer, partner, competitor
+            or mention). Built from stored documents known by the date."""
+            from .entity_graph import entity_links
+
+            date = as_of(curr_date, trade_date) or trade_date
+            return guarded(
+                "get_entity_links", lambda: entity_links(store, ticker, date)
+            )
+
+        tools.append(get_entity_links)
     return tuple(tools)
 
 

@@ -62,6 +62,24 @@ def sec_statements():
     return fetch
 
 
+def robinhood_politician_trades():
+    """Disclosed politician trades from Robinhood; None when it is disabled or not signed in."""
+    disabled = {
+        v.strip().lower()
+        for v in os.getenv("TRADING_PLATFORM_DISABLED_VENDORS", "").split(",")
+    }
+    if "robinhood" in disabled:
+        return None
+    from .broker_factory import robinhood_credentials_available
+
+    if not robinhood_credentials_available():
+        return None
+    from .data.vendors.robinhood import RobinhoodResearchVendor
+
+    vendor = RobinhoodResearchVendor.from_env()
+    return vendor.politician_trade_rows
+
+
 @dataclass
 class TaskRunSummary:
     processed: int
@@ -205,7 +223,9 @@ class MarketDataTaskHandlers:
     def documents(self) -> DocumentIngestionService:
         if self._documents is None:
             self._documents = DocumentIngestionService(
-                self.store, statements=sec_statements()
+                self.store,
+                statements=sec_statements(),
+                politician_trades=robinhood_politician_trades(),
             )
         return self._documents
 
@@ -220,6 +240,19 @@ class MarketDataTaskHandlers:
         return {
             "results": [
                 self.documents().ingest_fundamentals(symbol)
+                for symbol in self._symbols(task)
+            ]
+        }
+
+    def ingest_relations(self, task: AgentTask) -> dict[str, Any]:
+        """Holders and politician trades, the entity graph's inputs beyond news and fundamentals."""
+        documents = self.documents()
+        return {
+            "results": [
+                {
+                    "holders": documents.ingest_holders(symbol),
+                    "politician_trades": documents.ingest_politician_trades(symbol),
+                }
                 for symbol in self._symbols(task)
             ]
         }
@@ -732,6 +765,9 @@ def build_default_worker(
     worker.register("market_data.ingest_news", market_data_handlers.ingest_news)
     worker.register(
         "market_data.ingest_fundamentals", market_data_handlers.ingest_fundamentals
+    )
+    worker.register(
+        "market_data.ingest_relations", market_data_handlers.ingest_relations
     )
     worker.register("market_data.quality_check", market_data_handlers.quality_check)
     worker.register("market_data.quote_snapshot", market_data_handlers.quote_snapshot)

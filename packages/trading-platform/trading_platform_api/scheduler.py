@@ -99,6 +99,14 @@ class ScheduleConfig:
                     symbols,
                 )
             )
+            jobs.append(
+                ScheduledJob(
+                    "ingest_relations",
+                    self.post_close,
+                    "market_data.ingest_relations",
+                    symbols,
+                )
+            )
         jobs.append(
             ScheduledJob(
                 "settle_decisions", self.post_close, "research.settle_decisions"
