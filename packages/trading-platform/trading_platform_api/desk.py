@@ -414,6 +414,8 @@ class DeskAgent:
         record.evidence = result["evidence"]
         record.evidence_gate = result["gate"]
         record.usage = {k: v for k, v in guard.usage().items() if k != "calls"}
+        if result.get("tool_rounds"):
+            record.usage["tool_rounds"] = result["tool_rounds"]
         self.store.save_desk_question(record)
         self.store.audit(
             "desk_question_answered",

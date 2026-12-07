@@ -2,11 +2,11 @@
 
 Tracks [implementation-plan.md](implementation-plan.md), phase by phase. As of
 `main` at `3a6df66` (2026-12-06), after PRs #1–#23, plus the review fixes in
-PR #25 and the entity graph in PR #26 (both open).
+PR #25, the entity graph in PR #26 and the Phase L tooling in PR #27 (all open).
 
 CI runs on every PR: format, lint, pylint, the offline API tests, the
-dashboard type-check and build, and the compose check. On the PR #26 branch
-706 tests pass locally (one test is skipped on Windows, and one Bedrock test is
+dashboard type-check and build, and the compose check. On the PR #27 branch
+717 tests pass locally (one test is skipped on Windows, and one Bedrock test is
 skipped without `langchain_aws`).
 
 ## Summary
@@ -31,7 +31,7 @@ skipped without `langchain_aws`).
 | K.4 Ask the desk | Done; scripted model only | #20 |
 | K.4 Dynamic specialists | Done; off until an eval beats the fixed graph | #21 (via #23) |
 | K.4 Entity graph | Done; not run on a live model | #26 (open) |
-| L Live rollout | **Not done** | none |
+| L Live rollout | Tooling done; the drill and live checks not run | #27 (open) |
 | Review of PRs #1–#21 | Done, in review | #25 (open) |
 
 ## Done
@@ -164,23 +164,30 @@ Nothing planned beyond Phase L. Every phase up to K is built.
 
 ### Phase L: Live rollout
 
-- [ ] **Dry-run drill** ([dry-run-drill.md](dry-run-drill.md)): ten trading
-  days of paper cycles with no safety-check errors, then a week of manual small
-  live orders, before auto-submit is considered.
-- [ ] **A real order through the platform.** The Robinhood agent account is
-  unfunded, so only reads and simulated reviews have run. The reply shapes of
-  `place_equity_order` and `place_advanced_order` are inferred from the
-  server's guide text.
-- [ ] **Approvals, exit orders and closed-trade history on real replies.** All
-  were empty on the account; parsing follows the documentation.
-- [ ] **Evidence gate on a live model.** Tests use a scripted model. A real
-  model may cite less than the default 80% or restate figures in forms the
-  checker doesn't recognise. Watch the cited share on the AI Desk during the drill.
-- [ ] **Triage and the desk on a live model.** A live model may stop at the six
-  tool rounds before finding the record it needs, or name a cause the evidence
-  doesn't settle.
+The tooling is built (PR #27, open). Running it is an operator step against the
+paper broker, then the real broker.
+
+- [x] **Drill report:** `python -m trading_platform_api.drill` and `GET /live/drill`
+  judge each trading day against the runbook's pass criteria and count the
+  streak. The count restarts after an approved parameter change.
+- [x] **Reply journal:** the live gateway records each new reply shape, and
+  each reply missing a field the parser relies on, for orders, exits, cancels,
+  approvals and trade history. `python -m trading_platform_api.reply_check` and
+  `GET /live/replies` report what is verified.
+- [x] **Live-model figures:** `GET /live/model-checks` gives the evidence gate's
+  pass rate and cited share, and how often the desk and triage hit the
+  tool-round cap. Every desk answer and diagnosis now records its tool rounds.
+- [ ] **Run the dry-run drill**: ten passing trading days on the paper broker
+  ([dry-run-drill.md](dry-run-drill.md)).
+- [ ] **A week of small manual live orders**, including a cancel, an exit order
+  and a closed trade, until `reply_check` reports every tool verified. The
+  Robinhood agent account is unfunded, so no real order has been placed yet.
+- [ ] **Evidence gate, desk and triage on a live model:** read `/live/model-checks`
+  after the drill. Tests so far use a scripted model.
 - [ ] **Dynamic specialists proven.** Stays off until a live-model eval on the
   golden set beats the fixed graph.
+- [ ] **Decide on auto-submit** (`TRADING_PLATFORM_ALLOW_AUTO_SUBMIT`). Only after
+  all of the above.
 
 ### Not verified in this environment
 

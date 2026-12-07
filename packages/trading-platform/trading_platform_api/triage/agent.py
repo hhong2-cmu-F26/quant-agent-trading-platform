@@ -468,7 +468,14 @@ class TriageAgent:
                 "diagnosis_error": result["error"],
                 "evidence": result["evidence"],
                 "evidence_gate": result["gate"],
-                "usage": {k: v for k, v in guard.usage().items() if k != "calls"},
+                "usage": {
+                    **{k: v for k, v in guard.usage().items() if k != "calls"},
+                    **(
+                        {"tool_rounds": result["tool_rounds"]}
+                        if result.get("tool_rounds")
+                        else {}
+                    ),
+                },
                 "diagnosed_at": now,
                 "updated_at": now,
             }
@@ -521,4 +528,5 @@ class TriageAgent:
             "error": result["error"],
             "evidence": result["evidence"],
             "gate": result["gate"],
+            "tool_rounds": result.get("tool_rounds"),
         }

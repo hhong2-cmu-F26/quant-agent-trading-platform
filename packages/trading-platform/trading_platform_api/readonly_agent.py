@@ -40,7 +40,10 @@ def run_readonly_agent(
     max_tool_rounds: int,
     name: str,
 ) -> dict[str, Any]:
-    """Run the loop and return {answer, error, evidence, gate}.
+    """Run the loop and return {answer, error, evidence, gate, tool_rounds}.
+
+    ``tool_rounds`` is {used, cap, hit_cap}: ``hit_cap`` means the model still
+    wanted tools when the last allowed round ended, so the answer may be partial.
 
     ``ledger`` may already hold evidence the opening message shows (the incident,
     say). ``final_prompt`` may contain ``{index}``, filled with the evidence index.
@@ -54,11 +57,15 @@ def run_readonly_agent(
         HumanMessage(content=opening),
     ]
     bound = llm.bind_tools(tools)
-    for _ in range(max_tool_rounds):
+    used, hit_cap = 0, False
+    for round_number in range(max_tool_rounds):
         reply = bound.invoke(messages, config=config)
         messages.append(reply)
         if not getattr(reply, "tool_calls", None):
             break
+        used = round_number + 1
+        # still asking for tools in the last allowed round: the cap cut it off
+        hit_cap = used == max_tool_rounds
         for call in reply.tool_calls:
             chosen = by_name.get(call["name"])
             output = (
@@ -80,18 +87,26 @@ def run_readonly_agent(
         structured.with_config(config) if structured else None, prompt, name
     )
     evidence = [item.as_dict() for item in ledger.items()]
+    rounds = {"used": used, "cap": max_tool_rounds, "hit_cap": hit_cap}
     if answer is None:
         return {
             "answer": None,
             "error": "the model returned no structured answer",
             "evidence": evidence,
             "gate": None,
+            "tool_rounds": rounds,
         }
     if isinstance(answer, dict):
         answer = schema.model_validate(answer)
     data = answer.model_dump(mode="json")
     gate = check_claims(data.get("claims") or [], ledger, gate_config)
-    return {"answer": data, "error": None, "evidence": evidence, "gate": gate}
+    return {
+        "answer": data,
+        "error": None,
+        "evidence": evidence,
+        "gate": gate,
+        "tool_rounds": rounds,
+    }
 
 
 def opening_with_evidence(ledger: EvidenceLedger, evidence_id: str, tool: str) -> str:

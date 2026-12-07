@@ -876,6 +876,45 @@ async def research_entity_graph(symbol: str | None = None, as_of: str | None = N
     return data
 
 
+def _day_param(value: str | None, name: str):
+    from datetime import date
+
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400, detail=f"{name} must be YYYY-MM-DD"
+        ) from exc
+
+
+@app.get("/live/drill")
+async def live_drill(since: str | None = None):
+    """The dry-run drill judged day by day against docs/dry-run-drill.md (Phase L)."""
+    from .drill import judge_days
+
+    return judge_days(repository, _day_param(since, "since"))
+
+
+@app.get("/live/replies")
+async def live_replies():
+    """The live broker replies recorded so far, checked against what the parser expects."""
+    from .reply_check import report
+
+    return report(repository)
+
+
+@app.get("/live/model-checks")
+async def live_model_checks(since: str | None = None):
+    """Evidence-gate and tool-round figures from live-model runs (Phase L)."""
+    from .live_model import report
+
+    day = _day_param(since, "since")
+    start = datetime.combine(day, datetime.min.time(), tzinfo=UTC) if day else None
+    return report(repository, start)
+
+
 @app.get("/research/runs/{run_id}/report", response_class=PlainTextResponse)
 async def research_run_report(run_id: str) -> str:
     """The run as one markdown report (complete_report.md)."""

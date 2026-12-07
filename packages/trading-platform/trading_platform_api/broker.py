@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -641,6 +642,8 @@ class RobinhoodMCPGateway(BrokerGateway):
         self.transport = transport
         self._account_number = account_number
         self._account: dict[str, Any] | None = None
+        # called with (tool name, reply) after each call; see reply_check.ReplyJournal
+        self.reply_journal: Callable[[str, dict[str, Any]], None] | None = None
 
     # -- reads --------------------------------------------------------------------
 
@@ -1223,7 +1226,10 @@ class RobinhoodMCPGateway(BrokerGateway):
     async def _call(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         raw = await self.transport.call_tool(tool_name, arguments)
         data = raw.get("data", raw) if isinstance(raw, dict) else raw
-        return data if isinstance(data, dict) else {}
+        data = data if isinstance(data, dict) else {}
+        if self.reply_journal is not None:
+            self.reply_journal(tool_name, data)
+        return data
 
     async def _equity_order_args(self, proposal: OrderProposal) -> dict[str, Any]:
         if proposal.order_type == OrderType.LIMIT and proposal.limit_price is None:
