@@ -5,7 +5,7 @@ Tracks [implementation-plan.md](implementation-plan.md), phase by phase. As of
 PR #25, the entity graph in PR #26 and the Phase L tooling in PR #27 (all open).
 
 CI runs on every PR: format, lint, pylint, the offline API tests, the
-dashboard type-check and build, and the compose check. On the PR #27 branch
+dashboard type-check and build, and the compose check. On the PR #28 branch
 721 tests pass locally (one test is skipped on Windows, and one Bedrock test is
 skipped without `langchain_aws`).
 
@@ -24,7 +24,7 @@ skipped without `langchain_aws`).
 | G Live readiness | Done in code; not verified against the real broker | #8, #10 |
 | H Data and provider breadth | Done | #9 |
 | I Robinhood features | Done in code; parsing not verified on real replies | #11, #12 |
-| J Closing the gaps | Done; Docker images and keychain not verified here | #13, #14 |
+| J Closing the gaps | Done; Docker stack and OS keychain verified | #13, #14, #28 |
 | K.1 Evidence gate | Done; not run on a live model | #15 |
 | K.2 Golden evals | Done; golden set empty | #18 |
 | K.3 Triage agent | Done; scripted model only | #19 |
@@ -189,13 +189,18 @@ paper broker, then the real broker.
 - [ ] **Decide on auto-submit** (`TRADING_PLATFORM_ALLOW_AUTO_SUBMIT`). Only after
   all of the above.
 
-### Not verified in this environment
+### Verified in this environment (2026-12-07)
 
-- [ ] **Docker images built.** The Docker daemon wasn't running here. The
-  compose file validates and the dashboard build passes, but
-  `docker compose up --build` is untested.
-- [ ] **A real OS keychain.** Tested with a stand-in; `keyring` isn't installed
-  in the project environment.
+- [x] **Docker stack.** `docker compose build` builds the api, worker and web
+  images, and `docker compose up` runs all three. The API turns healthy, the
+  dashboard serves its page, and a state-changing request returns 401 without
+  the API token and 200 with it. A task queued through the API is completed by
+  the worker container, so the shared database volume works.
+- [x] **A real OS keychain.** `test_keyring_integration.py` (run with
+  `-m integration` after `pip install keyring`) writes the refresh token to
+  Windows Credential Manager through the real backend, reads it back, rotates
+  it, deletes it, and checks that a missing entry asks you to sign in again.
+  No entry is left behind.
 
 ### Known limits (accepted for now)
 
