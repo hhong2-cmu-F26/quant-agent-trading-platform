@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from trading_platform_api.auth import ApiTokenMiddleware
+from trading_platform_api.core.auth import ApiTokenMiddleware
 
 
 def client(token="", broker_mode="mock"):
@@ -23,8 +23,12 @@ def test_reads_are_open_and_writes_need_the_token():
     c = client(token="s3cret")
     assert c.get("/thing").status_code == 200
     assert c.post("/thing").status_code == 401
-    assert c.post("/thing", headers={"Authorization": "Bearer wrong"}).status_code == 401
-    assert c.post("/thing", headers={"Authorization": "Bearer s3cret"}).status_code == 200
+    assert (
+        c.post("/thing", headers={"Authorization": "Bearer wrong"}).status_code == 401
+    )
+    assert (
+        c.post("/thing", headers={"Authorization": "Bearer s3cret"}).status_code == 200
+    )
 
 
 def test_no_token_is_allowed_only_with_a_simulated_broker():

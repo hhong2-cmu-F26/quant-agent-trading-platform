@@ -1,9 +1,9 @@
 from datetime import datetime, time
 
-from trading_platform_api.scheduler import NEW_YORK, ScheduleConfig, Scheduler
-from trading_platform_api.store import InMemoryStore
-from trading_platform_api.worker import AgentTaskWorker
-from trading_platform_api.worker_service import WorkerService, WorkerServiceConfig
+from trading_platform_api.ops.scheduler import NEW_YORK, ScheduleConfig, Scheduler
+from trading_platform_api.core.store import InMemoryStore
+from trading_platform_api.ops.worker import AgentTaskWorker
+from trading_platform_api.ops.worker_service import WorkerService, WorkerServiceConfig
 
 
 def at(day, hh, mm):
@@ -133,9 +133,9 @@ def test_scheduler_skips_holidays_and_extra_closures(monkeypatch):
 
 
 def test_tick_command_queues_due_jobs_once(monkeypatch, tmp_path, capsys):
-    from trading_platform_api import scheduler as scheduler_module
-    from trading_platform_api import worker_service
-    from trading_platform_api.sqlite_store import SQLiteStore
+    from trading_platform_api.ops import scheduler as scheduler_module
+    from trading_platform_api.ops import worker_service
+    from trading_platform_api.core.sqlite_store import SQLiteStore
 
     monkeypatch.setenv("TRADING_PLATFORM_DB_PATH", str(tmp_path / "tick.db"))
     monkeypatch.setenv("TRADING_PLATFORM_WATCHLIST", "AAPL")

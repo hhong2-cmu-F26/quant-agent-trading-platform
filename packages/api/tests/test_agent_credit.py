@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
-from trading_platform_api.models import (
+from trading_platform_api.core.models import (
     BrokerOrderSnapshot,
     BrokerOrderStatus,
     CreditEntry,
@@ -25,8 +25,8 @@ from trading_platform_api.models import (
     ResearchRun,
     ResearchRunStatus,
 )
-from trading_platform_api.research import credit
-from trading_platform_api.research.credit import (
+from trading_platform_api.research.credit import ledger as credit
+from trading_platform_api.research.credit.ledger import (
     CreditConfig,
     CreditService,
     direction_score,
@@ -34,8 +34,8 @@ from trading_platform_api.research.credit import (
     record,
 )
 from trading_platform_api.research.parameters import validate_research_parameters
-from trading_platform_api.sqlite_store import SQLiteStore
-from trading_platform_api.store import InMemoryStore
+from trading_platform_api.core.sqlite_store import SQLiteStore
+from trading_platform_api.core.store import InMemoryStore
 
 
 def frame_factory(daily_vol=0.01, seed=1):

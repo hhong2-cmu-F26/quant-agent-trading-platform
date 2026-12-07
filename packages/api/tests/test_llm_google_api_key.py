@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 import pytest
 
-from trading_platform_api.research.llm_clients.google_client import GoogleClient
+from trading_platform_api.research.llm.clients.google_client import GoogleClient
 
 
 @pytest.mark.unit
@@ -11,7 +11,7 @@ class TestGoogleApiKeyStandardization(unittest.TestCase):
     """Verify GoogleClient accepts unified api_key parameter."""
 
     @patch(
-        "trading_platform_api.research.llm_clients.google_client.NormalizedChatGoogleGenerativeAI"
+        "trading_platform_api.research.llm.clients.google_client.NormalizedChatGoogleGenerativeAI"
     )
     def test_api_key_handling(self, mock_chat):
         test_cases = [

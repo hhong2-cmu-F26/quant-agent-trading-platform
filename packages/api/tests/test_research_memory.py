@@ -3,12 +3,12 @@ from datetime import UTC, datetime, timedelta
 from test_research_graph import scripted_pair
 from trading_platform_api.data.ingestion import BarIngestionService
 from trading_platform_api.data.router import OHLCVRouter
-from trading_platform_api.market_data import PriceBar
-from trading_platform_api.models import ResearchRun
-from trading_platform_api.research.market_tools import MarketDataToolkit
-from trading_platform_api.research.memory import DecisionMemory, Reflector
-from trading_platform_api.research.scripted import ScriptedChatModel
-from trading_platform_api.store import InMemoryStore
+from trading_platform_api.core.market_data import PriceBar
+from trading_platform_api.core.models import ResearchRun
+from trading_platform_api.research.tools.market_tools import MarketDataToolkit
+from trading_platform_api.research.memory.decisions import DecisionMemory, Reflector
+from trading_platform_api.research.llm.scripted import ScriptedChatModel
+from trading_platform_api.core.store import InMemoryStore
 
 
 class NoVendor:
@@ -113,7 +113,7 @@ def test_research_run_receives_lessons(tmp_path):
     service = make_service(
         store, ingestion=BarIngestionService(store, OHLCVRouter([NoVendor()]))
     )
-    from trading_platform_api.models import DecisionOutcome
+    from trading_platform_api.core.models import DecisionOutcome
 
     store.save_decision_outcome(
         DecisionOutcome(
@@ -141,7 +141,7 @@ def test_research_run_receives_lessons(tmp_path):
 
 
 def test_benchmark_follows_the_exchange_suffix(monkeypatch):
-    from trading_platform_api.research.memory import resolve_benchmark
+    from trading_platform_api.research.memory.decisions import resolve_benchmark
 
     monkeypatch.delenv("TRADING_PLATFORM_BENCHMARK", raising=False)
     assert resolve_benchmark("AAPL") == "SPY"

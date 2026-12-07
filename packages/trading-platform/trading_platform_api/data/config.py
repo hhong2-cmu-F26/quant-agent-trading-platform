@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from ..paths import default_data_dir
+from ..core.paths import default_data_dir
 
 DEFAULT_CACHE_DIR = default_data_dir() / "cache"
 

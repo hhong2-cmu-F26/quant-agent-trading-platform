@@ -1,8 +1,8 @@
 import pytest
 from langchain_core.messages import AIMessage
 
-from trading_platform_api.desk import DeskAgent, build_tools
-from trading_platform_api.models import (
+from trading_platform_api.assistants.desk import DeskAgent, build_tools
+from trading_platform_api.core.models import (
     EVAL_AGENT_PREFIX,
     DecisionOutcome,
     OrderProposal,
@@ -11,14 +11,14 @@ from trading_platform_api.models import (
     ResearchRun,
     ResearchRunStatus,
 )
-from trading_platform_api.research.budget import (
+from trading_platform_api.research.llm.budget import (
     DESK_USAGE_EVENT,
     budget_day,
     tokens_spent_today,
 )
-from trading_platform_api.research.scripted import ScriptedChatModel
-from trading_platform_api.sqlite_store import SQLiteStore
-from trading_platform_api.store import InMemoryStore
+from trading_platform_api.research.llm.scripted import ScriptedChatModel
+from trading_platform_api.core.sqlite_store import SQLiteStore
+from trading_platform_api.core.store import InMemoryStore
 
 
 def seed(store):

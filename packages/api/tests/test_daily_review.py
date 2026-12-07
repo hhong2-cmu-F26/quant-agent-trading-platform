@@ -6,8 +6,8 @@ API_DIR = Path(__file__).resolve().parents[1]
 if str(API_DIR) not in sys.path:
     sys.path.insert(0, str(API_DIR))
 
-from trading_platform_api.daily_review import DailyReviewService
-from trading_platform_api.models import (
+from trading_platform_api.ops.daily_review import DailyReviewService
+from trading_platform_api.core.models import (
     AccountState,
     Agent,
     AgentRole,
@@ -19,7 +19,7 @@ from trading_platform_api.models import (
     OrderSide,
     PortfolioPosition,
 )
-from trading_platform_api.store import InMemoryStore
+from trading_platform_api.core.store import InMemoryStore
 
 
 def test_daily_review_generates_durable_account_trade_and_observation_summary():
@@ -86,7 +86,7 @@ def test_daily_review_flags_missing_account_and_failed_tasks():
 def test_daily_review_reports_the_days_realized_gain_and_llm_costs(monkeypatch):
     from datetime import UTC, datetime
 
-    from trading_platform_api.models import ResearchRun
+    from trading_platform_api.core.models import ResearchRun
 
     store = InMemoryStore()
     store.audit(

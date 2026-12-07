@@ -18,12 +18,12 @@ import os
 import sys
 from pathlib import Path
 
-from .research.reporting import render_report, write_report_tree
+from .research.memory.reporting import render_report, write_report_tree
 
 
 def _store():
-    from .sqlite_store import SQLiteStore
-    from .worker_service import default_db_path
+    from .core.sqlite_store import SQLiteStore
+    from .ops.worker_service import default_db_path
 
     return SQLiteStore(os.getenv("TRADING_PLATFORM_DB_PATH", str(default_db_path())))
 
@@ -99,7 +99,7 @@ def main(argv: list[str] | None = None) -> int:
         _emit(run, args.out)
         return 0
     if args.command == "backtest":
-        from .research.backtest import backtest_summary, run_research_backtest
+        from .research.evals.backtest import backtest_summary, run_research_backtest
 
         record = run_research_backtest(
             _service(store),

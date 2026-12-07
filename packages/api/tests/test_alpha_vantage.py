@@ -247,7 +247,7 @@ def test_default_router_reports_an_empty_configured_chain(monkeypatch, order, di
 
 
 def test_historical_news_reads_the_alpha_vantage_archive_first():
-    from trading_platform_api.research.research_tools import (
+    from trading_platform_api.research.tools.research_tools import (
         DataSources,
         build_news_tools,
     )

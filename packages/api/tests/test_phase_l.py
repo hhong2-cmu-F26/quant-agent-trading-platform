@@ -7,10 +7,10 @@ from datetime import UTC, date, datetime, timedelta
 
 from langchain_core.messages import AIMessage
 
-from trading_platform_api.broker import RobinhoodMCPGateway
-from trading_platform_api.drill import judge_days
-from trading_platform_api.live_model import report as model_report
-from trading_platform_api.models import (
+from trading_platform_api.broker.gateway import RobinhoodMCPGateway
+from trading_platform_api.ops.drill import judge_days
+from trading_platform_api.ops.live_model import report as model_report
+from trading_platform_api.core.models import (
     DeskQuestion,
     OrderProposal,
     OrderSide,
@@ -19,8 +19,8 @@ from trading_platform_api.models import (
     ResearchRun,
     ResearchRunStatus,
 )
-from trading_platform_api.readonly_agent import run_readonly_agent
-from trading_platform_api.reply_check import (
+from trading_platform_api.assistants.readonly_agent import run_readonly_agent
+from trading_platform_api.broker.mcp.reply_check import (
     CHECKS,
     EVENT,
     ReplyJournal,
@@ -30,10 +30,10 @@ from trading_platform_api.reply_check import (
     check_trade_approvals,
     report as reply_report,
 )
-from trading_platform_api.research.budget import RunGuard
-from trading_platform_api.research.evidence import EvidenceLedger, GateConfig
-from trading_platform_api.research.scripted import ScriptedChatModel
-from trading_platform_api.store import InMemoryStore
+from trading_platform_api.research.llm.budget import RunGuard
+from trading_platform_api.research.tools.evidence import EvidenceLedger, GateConfig
+from trading_platform_api.research.llm.scripted import ScriptedChatModel
+from trading_platform_api.core.store import InMemoryStore
 
 
 # -- reply checks ---------------------------------------------------------------------

@@ -11,7 +11,7 @@ import json
 
 import pytest
 
-from trading_platform_api import mcp_client
+from trading_platform_api.broker.mcp import client as mcp_client
 
 keyring = pytest.importorskip("keyring")
 pytestmark = pytest.mark.integration

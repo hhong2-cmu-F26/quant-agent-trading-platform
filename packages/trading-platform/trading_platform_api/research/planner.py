@@ -23,10 +23,10 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from ..store import Repository
-from .graph import ResearchGraphConfig
+from ..core.store import Repository
+from .graph.build import ResearchGraphConfig
 from .parameters import SELECTION_KEY
-from .structured import bind_structured, invoke_structured
+from .graph.structured import bind_structured, invoke_structured
 
 NEWS_DAYS = 7
 MAX_HEADLINES = 8

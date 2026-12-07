@@ -11,18 +11,18 @@ from fastapi.testclient import TestClient
 
 from trading_platform_api.data.documents import DocumentIngestionService
 from trading_platform_api.data.vendors.yahoo_research import YahooResearchVendor
-from trading_platform_api.models import ResearchDocument
-from trading_platform_api.research.entity_graph import (
+from trading_platform_api.core.models import ResearchDocument
+from trading_platform_api.research.tools.entity_graph import (
     build_entity_graph,
     entity_links,
     short_name,
 )
-from trading_platform_api.research.research_tools import (
+from trading_platform_api.research.tools.research_tools import (
     DataSources,
     build_fundamentals_tools,
 )
-from trading_platform_api.sqlite_store import SQLiteStore
-from trading_platform_api.store import InMemoryStore, document_id
+from trading_platform_api.core.sqlite_store import SQLiteStore
+from trading_platform_api.core.store import InMemoryStore, document_id
 
 
 def at(day: int, hour: int = 15) -> datetime:
@@ -266,12 +266,12 @@ def test_entity_graph_endpoint(tmp_path, monkeypatch):
 
 
 def test_worker_ingests_relations_for_each_symbol():
-    from trading_platform_api.agent_os import AgentOS
-    from trading_platform_api.broker import MockRobinhoodGateway
-    from trading_platform_api.models import Agent, AgentRole, AgentTask
-    from trading_platform_api.orders import OrderWorkflow
-    from trading_platform_api.risk import RiskEngine
-    from trading_platform_api.worker import MarketDataTaskHandlers
+    from trading_platform_api.ops.agent_os import AgentOS
+    from trading_platform_api.broker.gateway import MockRobinhoodGateway
+    from trading_platform_api.core.models import Agent, AgentRole, AgentTask
+    from trading_platform_api.trading.orders import OrderWorkflow
+    from trading_platform_api.trading.risk import RiskEngine
+    from trading_platform_api.ops.worker import MarketDataTaskHandlers
 
     store = InMemoryStore()
     workflow = OrderWorkflow(store, RiskEngine(), MockRobinhoodGateway())
@@ -308,7 +308,7 @@ def test_names_match_case_sensitively():
 
 
 def test_requested_symbol_survives_the_company_cap(monkeypatch):
-    import trading_platform_api.research.entity_graph as module
+    import trading_platform_api.research.tools.entity_graph as module
 
     monkeypatch.setattr(module, "MAX_COMPANIES", 2)
     store = InMemoryStore()
@@ -345,11 +345,11 @@ def test_politician_party_is_kept_and_news_is_listed_once():
 
 
 def test_one_failing_source_does_not_stop_relation_ingestion():
-    from trading_platform_api.broker import MockRobinhoodGateway
-    from trading_platform_api.models import AgentTask
-    from trading_platform_api.orders import OrderWorkflow
-    from trading_platform_api.risk import RiskEngine
-    from trading_platform_api.worker import MarketDataTaskHandlers
+    from trading_platform_api.broker.gateway import MockRobinhoodGateway
+    from trading_platform_api.core.models import AgentTask
+    from trading_platform_api.trading.orders import OrderWorkflow
+    from trading_platform_api.trading.risk import RiskEngine
+    from trading_platform_api.ops.worker import MarketDataTaskHandlers
 
     def down(symbol):
         raise RuntimeError("MCP down")
@@ -374,9 +374,9 @@ def test_one_failing_source_does_not_stop_relation_ingestion():
 
 
 def test_robinhood_trades_source_is_built_on_first_use(monkeypatch):
-    import trading_platform_api.broker_factory as broker_factory
+    import trading_platform_api.broker.factory as broker_factory
     import trading_platform_api.data.vendors.robinhood as robinhood
-    from trading_platform_api.worker import robinhood_politician_trades
+    from trading_platform_api.ops.worker import robinhood_politician_trades
 
     monkeypatch.delenv("TRADING_PLATFORM_DISABLED_VENDORS", raising=False)
     monkeypatch.setattr(broker_factory, "robinhood_credentials_available", lambda: True)

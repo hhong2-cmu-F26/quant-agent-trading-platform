@@ -18,7 +18,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.prompt_values import ChatPromptValue
 from pydantic import BaseModel
 
-from trading_platform_api.research.llm_clients.openai_client import (
+from trading_platform_api.research.llm.clients.openai_client import (
     DeepSeekChatOpenAI,
     NormalizedChatOpenAI,
     _input_to_messages,

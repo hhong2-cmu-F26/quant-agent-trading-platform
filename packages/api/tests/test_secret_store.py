@@ -5,7 +5,7 @@ import types
 import httpx
 import pytest
 
-from trading_platform_api.mcp_client import (
+from trading_platform_api.broker.mcp.client import (
     KEYRING_SERVICE,
     MCPProtocolError,
     OAuthRefreshTokenProvider,

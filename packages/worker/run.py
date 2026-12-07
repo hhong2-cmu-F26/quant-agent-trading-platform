@@ -1,4 +1,4 @@
-from trading_platform_api.worker_service import main
+from trading_platform_api.ops.worker_service import main
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@ from dataclasses import FrozenInstanceError
 
 import pytest
 
-from trading_platform_api.research.llm_clients.capabilities import (
+from trading_platform_api.research.llm.clients.capabilities import (
     get_capabilities,
 )
 

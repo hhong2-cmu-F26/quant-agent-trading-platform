@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import pytest
 
-from trading_platform_api.research.llm_clients.api_key_env import (
+from trading_platform_api.research.llm.clients.api_key_env import (
     PROVIDER_API_KEY_ENV,
     get_api_key_env,
 )

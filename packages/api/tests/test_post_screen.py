@@ -3,7 +3,7 @@
 import pytest
 import requests
 
-from trading_platform_api.research import post_screen as typesafe
+from trading_platform_api.research.tools import post_screen as typesafe
 
 QUESTIONS = {"is_urgent": {"type": "noul", "instructions": "Does this convey urgency?"}}
 ANSWERS = {"is_urgent": {"type": "noul", "noul": 0.95}}
@@ -289,7 +289,10 @@ def test_the_first_failure_cancels_the_requests_not_yet_sent(jev, post, monkeypa
 @pytest.mark.unit
 def test_the_sentiment_feeds_hand_the_screen_to_both_social_fetchers():
     # Upstream tests the analyst node; here the feeds own source fetching.
-    from trading_platform_api.research.research_tools import DataSources, SentimentFeeds
+    from trading_platform_api.research.tools.research_tools import (
+        DataSources,
+        SentimentFeeds,
+    )
 
     screen = object()
     seen = []

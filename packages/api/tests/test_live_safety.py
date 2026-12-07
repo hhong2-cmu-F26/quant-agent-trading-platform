@@ -7,17 +7,19 @@ API_DIR = Path(__file__).resolve().parents[1]
 if str(API_DIR) not in sys.path:
     sys.path.insert(0, str(API_DIR))
 
-from trading_platform_api.broker import MockRobinhoodGateway
-from trading_platform_api.live_safety import LiveSafetyConfig, LiveSafetyService
-from trading_platform_api.market_data import PriceBar
-from trading_platform_api.models import AccountState, PortfolioPosition
-from trading_platform_api.store import InMemoryStore
+from trading_platform_api.broker.gateway import MockRobinhoodGateway
+from trading_platform_api.trading.live_safety import LiveSafetyConfig, LiveSafetyService
+from trading_platform_api.core.market_data import PriceBar
+from trading_platform_api.core.models import AccountState, PortfolioPosition
+from trading_platform_api.core.store import InMemoryStore
 
 
 def test_live_safety_passes_when_state_matches_broker():
     store = InMemoryStore()
     now = datetime.now(timezone.utc)
-    store.save_account_state(AccountState(buying_power=10_000, cash=10_000, equity=10_000))
+    store.save_account_state(
+        AccountState(buying_power=10_000, cash=10_000, equity=10_000)
+    )
     store.save_position(PortfolioPosition(symbol="AAPL", quantity=2, average_price=100))
     store.save_price_bars(
         [
@@ -32,7 +34,9 @@ def test_live_safety_passes_when_state_matches_broker():
             )
         ]
     )
-    broker = MockRobinhoodGateway(positions=[PortfolioPosition(symbol="AAPL", quantity=2, average_price=100)])
+    broker = MockRobinhoodGateway(
+        positions=[PortfolioPosition(symbol="AAPL", quantity=2, average_price=100)]
+    )
 
     report = asyncio.run(LiveSafetyService(store, broker).check())
 
@@ -58,7 +62,9 @@ def test_live_safety_flags_missing_account_stale_data_and_position_mismatch():
             )
         ]
     )
-    broker = MockRobinhoodGateway(positions=[PortfolioPosition(symbol="AAPL", quantity=1, average_price=100)])
+    broker = MockRobinhoodGateway(
+        positions=[PortfolioPosition(symbol="AAPL", quantity=1, average_price=100)]
+    )
 
     report = asyncio.run(
         LiveSafetyService(

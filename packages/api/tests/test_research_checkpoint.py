@@ -2,8 +2,8 @@ import pytest
 
 from test_research_graph import scripted_pair
 from test_research_service import make_service
-from trading_platform_api.research import checkpointer
-from trading_platform_api.store import InMemoryStore
+from trading_platform_api.research.graph import checkpointer
+from trading_platform_api.core.store import InMemoryStore
 
 
 def flaky_pair():

@@ -5,10 +5,10 @@ API_DIR = Path(__file__).resolve().parents[1]
 if str(API_DIR) not in sys.path:
     sys.path.insert(0, str(API_DIR))
 
-from trading_platform_api.models import ObservationRecord, ObservationStatus
-from trading_platform_api.observations import ObservationService
-from trading_platform_api.sqlite_store import SQLiteStore
-from trading_platform_api.store import InMemoryStore
+from trading_platform_api.core.models import ObservationRecord, ObservationStatus
+from trading_platform_api.ops.observations import ObservationService
+from trading_platform_api.core.sqlite_store import SQLiteStore
+from trading_platform_api.core.store import InMemoryStore
 
 
 def test_observation_service_records_and_updates_follow_up():

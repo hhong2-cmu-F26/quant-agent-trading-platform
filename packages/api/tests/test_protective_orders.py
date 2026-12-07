@@ -3,16 +3,22 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from trading_platform_api.agent_os import AgentOS
-from trading_platform_api.broker import MockRobinhoodGateway, ProtectiveOrderUpdate
-from trading_platform_api.broker_order_sync import BrokerOrderSyncService
-from trading_platform_api.broker_oversight import (
+from trading_platform_api.ops.agent_os import AgentOS
+from trading_platform_api.broker.gateway import (
+    MockRobinhoodGateway,
+    ProtectiveOrderUpdate,
+)
+from trading_platform_api.trading.order_sync import BrokerOrderSyncService
+from trading_platform_api.broker.oversight import (
     BrokerOversightService,
     OversightConfig,
 )
-from trading_platform_api.execution_policy import ExecutionPolicy, ExecutionPolicyConfig
-from trading_platform_api.market_data import PriceBar
-from trading_platform_api.models import (
+from trading_platform_api.trading.execution_policy import (
+    ExecutionPolicy,
+    ExecutionPolicyConfig,
+)
+from trading_platform_api.core.market_data import PriceBar
+from trading_platform_api.core.models import (
     Agent,
     AgentRole,
     BrokerOrderSnapshot,
@@ -29,14 +35,14 @@ from trading_platform_api.models import (
     ProtectiveOrderStatus,
     TradeApproval,
 )
-from trading_platform_api.orders import OrderWorkflow
-from trading_platform_api.paper_broker import PaperGateway
-from trading_platform_api.protective_orders import (
+from trading_platform_api.trading.orders import OrderWorkflow
+from trading_platform_api.broker.paper_broker import PaperGateway
+from trading_platform_api.trading.protective_orders import (
     ProtectiveOrderConfig,
     ProtectiveOrderService,
 )
-from trading_platform_api.risk import RiskEngine
-from trading_platform_api.store import InMemoryStore
+from trading_platform_api.trading.risk import RiskEngine
+from trading_platform_api.core.store import InMemoryStore
 
 
 def run(coro):
@@ -474,7 +480,7 @@ def test_stale_approvals_are_declined():
 
 
 def test_unknown_agent_orders_block_live_safety():
-    from trading_platform_api.live_safety import LiveSafetyService
+    from trading_platform_api.trading.live_safety import LiveSafetyService
 
     broker = MockRobinhoodGateway()
     store, workflow, agent = filled_workflow(broker)

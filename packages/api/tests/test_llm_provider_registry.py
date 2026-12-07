@@ -5,7 +5,7 @@ Responses API) so a future edit can't silently break one.
 
 import pytest
 
-from trading_platform_api.research.llm_clients.openai_client import (
+from trading_platform_api.research.llm.clients.openai_client import (
     OPENAI_COMPATIBLE_PROVIDERS,
     DeepSeekChatOpenAI,
     LocalCompatibleChatOpenAI,

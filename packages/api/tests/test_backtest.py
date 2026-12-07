@@ -6,9 +6,13 @@ API_DIR = Path(__file__).resolve().parents[1]
 if str(API_DIR) not in sys.path:
     sys.path.insert(0, str(API_DIR))
 
-from trading_platform_api.backtest import MomentumBacktestConfig, MomentumBacktestEngine, backtest_record_from_result
-from trading_platform_api.market_data import PriceBar
-from trading_platform_api.models import OrderSide
+from trading_platform_api.strategies.backtest import (
+    MomentumBacktestConfig,
+    MomentumBacktestEngine,
+    backtest_record_from_result,
+)
+from trading_platform_api.core.market_data import PriceBar
+from trading_platform_api.core.models import OrderSide
 
 
 def bars(symbol="AAPL", count=40):
@@ -93,5 +97,10 @@ def test_backtest_record_contains_grouped_performance_and_out_of_sample_metadata
     assert "cutoff_timestamp" in result.out_of_sample
     assert record.config["timeframe"] == "1d"
     assert record.metrics["out_of_sample"]["metrics"]["return_pct"] is not None
-    assert record.metrics["grouped_performance"]["trigger_kind"]["momentum_breakout"]["trade_count"] == 2
+    assert (
+        record.metrics["grouped_performance"]["trigger_kind"]["momentum_breakout"][
+            "trade_count"
+        ]
+        == 2
+    )
     assert "market_regime" in record.metrics["grouped_performance"]

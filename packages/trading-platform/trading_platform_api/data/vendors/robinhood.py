@@ -20,7 +20,7 @@ from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from ...market_data import PriceBar
+from ...core.market_data import PriceBar
 from ..date_window import is_historical, withhold_live_profile
 from ..errors import NoMarketDataError, VendorUnavailableError
 from ..symbols import normalize_symbol
@@ -102,13 +102,13 @@ class RobinhoodResearchVendor:
 
     @classmethod
     def from_env(cls) -> "RobinhoodResearchVendor":
-        from ...broker_factory import robinhood_transport_from_env
+        from ...broker.factory import robinhood_transport_from_env
 
         return cls(robinhood_transport_from_env().call_tool_sync)
 
     def _call(self, tool: str, args: dict[str, Any]) -> dict[str, Any]:
-        from ...broker import MCPTransportError
-        from ...mcp_client import MCPProtocolError
+        from ...broker.gateway import MCPTransportError
+        from ...broker.mcp.client import MCPProtocolError
 
         try:
             raw = self._call_tool(tool, args)

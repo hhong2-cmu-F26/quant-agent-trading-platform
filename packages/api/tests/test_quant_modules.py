@@ -6,10 +6,13 @@ API_DIR = Path(__file__).resolve().parents[1]
 if str(API_DIR) not in sys.path:
     sys.path.insert(0, str(API_DIR))
 
-from trading_platform_api.market_data import FeatureEngine, PriceBar
-from trading_platform_api.models import OrderSide
-from trading_platform_api.paper import PaperTrade, PaperTradingEngine
-from trading_platform_api.strategy import MomentumStrategy, MomentumStrategyConfig
+from trading_platform_api.core.market_data import FeatureEngine, PriceBar
+from trading_platform_api.core.models import OrderSide
+from trading_platform_api.strategies.paper import PaperTrade, PaperTradingEngine
+from trading_platform_api.strategies.momentum import (
+    MomentumStrategy,
+    MomentumStrategyConfig,
+)
 
 
 def bars(symbol: str = "AAPL") -> list[PriceBar]:
@@ -39,7 +42,9 @@ def test_feature_engine_builds_momentum_snapshot():
 
 def test_momentum_strategy_creates_limit_buy_proposal():
     snapshot = FeatureEngine().build_snapshot(bars(), lookback=20)
-    strategy = MomentumStrategy(MomentumStrategyConfig(min_momentum=0.01, target_notional=1_000))
+    strategy = MomentumStrategy(
+        MomentumStrategyConfig(min_momentum=0.01, target_notional=1_000)
+    )
 
     proposal = strategy.propose("agent_1", snapshot)
 
@@ -64,4 +69,3 @@ def test_paper_engine_replays_long_only_trades_and_scores():
     assert metrics.ending_equity == 100_150
     assert metrics.return_pct > 0
     assert metrics.trade_count == 2
-

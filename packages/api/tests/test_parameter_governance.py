@@ -5,9 +5,11 @@ API_DIR = Path(__file__).resolve().parents[1]
 if str(API_DIR) not in sys.path:
     sys.path.insert(0, str(API_DIR))
 
-from trading_platform_api.models import ParameterChangeStatus
-from trading_platform_api.parameter_governance import ParameterGovernanceService
-from trading_platform_api.store import InMemoryStore
+from trading_platform_api.core.models import ParameterChangeStatus
+from trading_platform_api.strategies.parameter_governance import (
+    ParameterGovernanceService,
+)
+from trading_platform_api.core.store import InMemoryStore
 
 
 def test_parameter_change_requires_approval_before_becoming_active_snapshot():
@@ -40,10 +42,16 @@ def test_parameter_change_requires_approval_before_becoming_active_snapshot():
 def test_parameter_change_can_be_rejected_without_changing_active_snapshot():
     store = InMemoryStore()
     service = ParameterGovernanceService(store)
-    baseline = service.create_snapshot("long_momentum_v1", {"target_notional": 500}, active=True)
-    change = service.propose("long_momentum_v1", {"target_notional": 2_000}, rationale="too aggressive")
+    baseline = service.create_snapshot(
+        "long_momentum_v1", {"target_notional": 500}, active=True
+    )
+    change = service.propose(
+        "long_momentum_v1", {"target_notional": 2_000}, rationale="too aggressive"
+    )
 
-    rejected = service.reject(change.id, reason="position size too high", approved_by="operator")
+    rejected = service.reject(
+        change.id, reason="position size too high", approved_by="operator"
+    )
 
     assert rejected.status == ParameterChangeStatus.REJECTED
     assert rejected.rejection_reason == "position size too high"

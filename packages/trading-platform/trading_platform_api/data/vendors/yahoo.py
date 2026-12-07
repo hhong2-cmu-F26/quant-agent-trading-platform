@@ -9,7 +9,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import pandas as pd
 
-from ...market_data import PriceBar
+from ...core.market_data import PriceBar
 from ..errors import NoMarketDataError, VendorUnavailableError
 from ..symbols import normalize_symbol
 

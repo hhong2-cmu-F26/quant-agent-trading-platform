@@ -2,24 +2,24 @@ from datetime import UTC, datetime
 
 import pytest
 
-from trading_platform_api.agent_os import AgentOS
-from trading_platform_api.broker import MockRobinhoodGateway
+from trading_platform_api.ops.agent_os import AgentOS
+from trading_platform_api.broker.gateway import MockRobinhoodGateway
 from trading_platform_api.data.documents import (
     DocumentIngestionService,
     stored_fundamentals,
     stored_news,
 )
-from trading_platform_api.models import Agent, AgentRole, AgentTask
-from trading_platform_api.orders import OrderWorkflow
-from trading_platform_api.research.research_tools import (
+from trading_platform_api.core.models import Agent, AgentRole, AgentTask
+from trading_platform_api.trading.orders import OrderWorkflow
+from trading_platform_api.research.tools.research_tools import (
     DataSources,
     build_fundamentals_tools,
     build_news_tools,
 )
-from trading_platform_api.risk import RiskEngine
-from trading_platform_api.sqlite_store import SQLiteStore
-from trading_platform_api.store import InMemoryStore
-from trading_platform_api.worker import MarketDataTaskHandlers
+from trading_platform_api.trading.risk import RiskEngine
+from trading_platform_api.core.sqlite_store import SQLiteStore
+from trading_platform_api.core.store import InMemoryStore
+from trading_platform_api.ops.worker import MarketDataTaskHandlers
 
 
 def at(day, hour=15):

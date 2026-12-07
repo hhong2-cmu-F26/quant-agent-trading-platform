@@ -1,11 +1,14 @@
 import pytest
 
-from trading_platform_api.daily_review import DailyReviewService
-from trading_platform_api.models import BacktestRecord, DecisionOutcome
-from trading_platform_api.research.backtest import STRATEGY_ID, backtest_for_display
-from trading_platform_api.research.evaluation import iter_grid, summarize
-from trading_platform_api.scoring import StrategyScorer
-from trading_platform_api.store import InMemoryStore
+from trading_platform_api.ops.daily_review import DailyReviewService
+from trading_platform_api.core.models import BacktestRecord, DecisionOutcome
+from trading_platform_api.research.evals.backtest import (
+    STRATEGY_ID,
+    backtest_for_display,
+)
+from trading_platform_api.research.evals.evaluation import iter_grid, summarize
+from trading_platform_api.strategies.scoring import StrategyScorer
+from trading_platform_api.core.store import InMemoryStore
 
 
 def outcome(day, rating, raw, alpha, symbol="AAPL"):

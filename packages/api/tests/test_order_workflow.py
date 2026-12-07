@@ -8,19 +8,22 @@ API_DIR = Path(__file__).resolve().parents[1]
 if str(API_DIR) not in sys.path:
     sys.path.insert(0, str(API_DIR))
 
-from trading_platform_api.agent_os import AgentOS
-from trading_platform_api.broker import MockRobinhoodGateway
-from trading_platform_api.execution_policy import ExecutionPolicy, ExecutionPolicyConfig
-from trading_platform_api.models import (
+from trading_platform_api.ops.agent_os import AgentOS
+from trading_platform_api.broker.gateway import MockRobinhoodGateway
+from trading_platform_api.trading.execution_policy import (
+    ExecutionPolicy,
+    ExecutionPolicyConfig,
+)
+from trading_platform_api.core.models import (
     Agent,
     AgentRole,
     OrderProposalCreate,
     OrderSide,
     OrderType,
 )
-from trading_platform_api.orders import OrderWorkflow
-from trading_platform_api.risk import RiskEngine
-from trading_platform_api.store import InMemoryStore
+from trading_platform_api.trading.orders import OrderWorkflow
+from trading_platform_api.trading.risk import RiskEngine
+from trading_platform_api.core.store import InMemoryStore
 
 
 def build_workflow() -> tuple[AgentOS, OrderWorkflow, InMemoryStore]:

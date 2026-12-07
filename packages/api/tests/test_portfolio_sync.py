@@ -6,10 +6,10 @@ API_DIR = Path(__file__).resolve().parents[1]
 if str(API_DIR) not in sys.path:
     sys.path.insert(0, str(API_DIR))
 
-from trading_platform_api.broker import MockRobinhoodGateway
-from trading_platform_api.models import AccountState, PortfolioPosition
-from trading_platform_api.portfolio_sync import PortfolioSyncService
-from trading_platform_api.store import InMemoryStore
+from trading_platform_api.broker.gateway import MockRobinhoodGateway
+from trading_platform_api.core.models import AccountState, PortfolioPosition
+from trading_platform_api.trading.portfolio_sync import PortfolioSyncService
+from trading_platform_api.core.store import InMemoryStore
 
 
 def test_portfolio_sync_persists_broker_account_and_positions():
