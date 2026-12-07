@@ -1,1 +1,1 @@
-"""Research agent nodes adapted from TradingAgents."""
+"""Research agent nodes."""

@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/agents/rating.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 """Shared 5-tier rating vocabulary and a deterministic heuristic parser.
 
 The same five-tier scale (Buy, Overweight, Hold, Underweight, Sell) is used by:
@@ -22,7 +20,11 @@ import unicodedata
 
 # Canonical, ordered 5-tier scale (most bullish to most bearish).
 RATINGS_5_TIER: tuple[str, ...] = (
-    "Buy", "Overweight", "Hold", "Underweight", "Sell",
+    "Buy",
+    "Overweight",
+    "Hold",
+    "Underweight",
+    "Sell",
 )
 
 # Signal emitted when the model's decision has no recognizable rating. It is not
@@ -31,13 +33,17 @@ RATINGS_5_TIER: tuple[str, ...] = (
 # (e.g. ``PortfolioRating(signal)``) should guard with ``is_review`` first.
 RATING_REVIEW = "REVIEW"
 
-_RATINGS_BY_LABEL = {rating.lower(): rating for rating in (*RATINGS_5_TIER, RATING_REVIEW)}
+_RATINGS_BY_LABEL = {
+    rating.lower(): rating for rating in (*RATINGS_5_TIER, RATING_REVIEW)
+}
 
 # Matches "Rating: X" / "rating - X" / "Rating — **X**" — tolerates markdown
 # bold wrappers and any dash or colon a model writes as the separator. "rating"
 # must start a word, so "Operating margin: Sell-side" is not a label.
-_RATING_LABEL_RE = re.compile(r"(?<![a-z])rating\b[^:\-\u2010-\u2015]*[:\-\u2010-\u2015][\s*]*(\w+)",
-                              re.IGNORECASE)
+_RATING_LABEL_RE = re.compile(
+    r"(?<![a-z])rating\b[^:\-\u2010-\u2015]*[:\-\u2010-\u2015][\s*]*(\w+)",
+    re.IGNORECASE,
+)
 
 # The same label opening its own line ("**Rating**: X", "## Final Rating - X",
 # "Our rating: X"): the shape the Portfolio Manager is asked to write its
@@ -50,6 +56,7 @@ _RATING_LINE_RE = re.compile(
 
 # A line presenting the scale rather than a decision ("Rating Scale: Buy, ...").
 _RATING_SCALE_RE = re.compile(r"rating\s*(scale|options|legend)", re.IGNORECASE)
+
 
 def extract_rating(text: str) -> str | None:
     """Extract a 5-tier rating or explicit ``REVIEW``, or ``None`` if neither appears.
@@ -100,7 +107,9 @@ def run_rating(final_state: dict) -> str:
     The fallback serves a state without ``final_rating``, such as a run an older
     version completed and a checkpoint hands back unchanged.
     """
-    return final_state.get("final_rating") or parse_rating(final_state.get("final_trade_decision", ""))
+    return final_state.get("final_rating") or parse_rating(
+        final_state.get("final_trade_decision", "")
+    )
 
 
 def is_review(signal: str) -> bool:

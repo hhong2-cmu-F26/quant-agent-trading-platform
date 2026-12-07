@@ -23,7 +23,12 @@ import os
 from dataclasses import dataclass
 from datetime import timedelta
 
-from .broker import BrokerGateway, MCPTransportError, ProtectiveOrderUpdate, advanced_order_is_open
+from .broker import (
+    BrokerGateway,
+    MCPTransportError,
+    ProtectiveOrderUpdate,
+    advanced_order_is_open,
+)
 from .models import (
     OrderProposal,
     OrderSide,
@@ -34,10 +39,20 @@ from .models import (
 )
 from .store import Repository
 
-OPEN = {ProtectiveOrderStatus.ACTIVE, ProtectiveOrderStatus.PENDING_APPROVAL, ProtectiveOrderStatus.PARTIALLY_FILLED}
-FILLED = {ProtectiveOrderStatus.TAKE_PROFIT_FILLED, ProtectiveOrderStatus.STOP_LOSS_FILLED}
+OPEN = {
+    ProtectiveOrderStatus.ACTIVE,
+    ProtectiveOrderStatus.PENDING_APPROVAL,
+    ProtectiveOrderStatus.PARTIALLY_FILLED,
+}
+FILLED = {
+    ProtectiveOrderStatus.TAKE_PROFIT_FILLED,
+    ProtectiveOrderStatus.STOP_LOSS_FILLED,
+}
 CLOSED = FILLED | {ProtectiveOrderStatus.CANCELLED}
 LEGACY_CANCEL_REASON = "cancelled before a sell of the position"
+SELL_CANCEL_REASON = "cancellation before a sell of the position"
+# Placing an exit again (after a block or a partial sell) stops after this many tries.
+MAX_PROTECT_ATTEMPTS = 20
 
 
 @dataclass(frozen=True)
@@ -50,8 +65,10 @@ class ProtectiveOrderConfig:
     @classmethod
     def from_env(cls) -> "ProtectiveOrderConfig":
         raw = os.getenv("TRADING_PLATFORM_AUTO_PROTECT", "true").strip().lower()
-        return cls(enabled=raw not in {"0", "false", "no", "off"},
-                   reward_risk=float(os.getenv("TRADING_PLATFORM_PROTECT_REWARD_RISK", "1.0")))
+        return cls(
+            enabled=raw not in {"0", "false", "no", "off"},
+            reward_risk=float(os.getenv("TRADING_PLATFORM_PROTECT_REWARD_RISK", "1.0")),
+        )
 
 
 @dataclass(frozen=True)
@@ -67,15 +84,25 @@ class ExitPrices:
 
 
 class ProtectiveOrderService:
-    def __init__(self, store: Repository, broker: BrokerGateway, config: ProtectiveOrderConfig | None = None):
+    def __init__(
+        self,
+        store: Repository,
+        broker: BrokerGateway,
+        config: ProtectiveOrderConfig | None = None,
+    ):
         self.store = store
         self.broker = broker
         self.config = config or ProtectiveOrderConfig()
 
     # -- deterministic pricing -------------------------------------------------------
 
-    def exit_prices(self, proposal: OrderProposal, filled_quantity: float, fill_price: float,
-                    market_price: float | None) -> ExitPrices:
+    def exit_prices(
+        self,
+        proposal: OrderProposal,
+        filled_quantity: float,
+        fill_price: float,
+        market_price: float | None,
+    ) -> ExitPrices:
         plan, reasons = proposal.protection_plan, []
         quantity = float(math.floor(filled_quantity + 1e-9))
         if quantity < 1:
@@ -84,64 +111,168 @@ class ProtectiveOrderService:
         if stop is None and plan and plan.max_loss_pct:
             stop = fill_price * (1 - plan.max_loss_pct / 100)
         if stop is None:
-            return ExitPrices(quantity, 0.0, 0.0, ("protection plan has no stop_loss_price or max_loss_pct",))
-        take = plan.take_profit_price if plan and plan.take_profit_price else (
-            fill_price + (fill_price - stop) * self.config.reward_risk)
+            return ExitPrices(
+                quantity,
+                0.0,
+                0.0,
+                ("protection plan has no stop_loss_price or max_loss_pct",),
+            )
+        take = (
+            plan.take_profit_price
+            if plan and plan.take_profit_price
+            else (fill_price + (fill_price - stop) * self.config.reward_risk)
+        )
         stop, take = math.floor(stop * 100) / 100, math.ceil(take * 100) / 100
         if take <= stop:
             reasons.append("take-profit must be above the stop")
         elif take - stop < self.config.min_gap - 1e-9:
-            reasons.append(f"take-profit and stop must be at least ${self.config.min_gap:.2f} apart")
+            reasons.append(
+                f"take-profit and stop must be at least ${self.config.min_gap:.2f} apart"
+            )
         if market_price is None or market_price <= 0:
             reasons.append("no current price to check the exit legs against")
         else:
             if not stop < market_price < take:
-                reasons.append(f"price {market_price:g} is outside the exit band {stop:g}..{take:g}; "
-                               "the exit would trigger at once")
+                reasons.append(
+                    f"price {market_price:g} is outside the exit band {stop:g}..{take:g}; "
+                    "the exit would trigger at once"
+                )
             for label, leg in (("stop", stop), ("take-profit", take)):
-                if abs(leg - market_price) / market_price * 100 < self.config.min_distance_pct:
-                    reasons.append(f"{label} {leg:g} is closer than {self.config.min_distance_pct}% to the "
-                                   f"price {market_price:g}")
+                if (
+                    abs(leg - market_price) / market_price * 100
+                    < self.config.min_distance_pct
+                ):
+                    reasons.append(
+                        f"{label} {leg:g} is closer than {self.config.min_distance_pct}% to the "
+                        f"price {market_price:g}"
+                    )
         return ExitPrices(quantity, take, stop, tuple(reasons))
 
     # -- placing ---------------------------------------------------------------------
 
     def needs_exit(self, proposal: OrderProposal) -> bool:
-        return (proposal.side == OrderSide.BUY and proposal.status == ProposalStatus.FILLED
-                and proposal.protection_plan is not None and proposal.protection_plan.required
-                and proposal.protective_order is None)
+        if not (
+            proposal.side == OrderSide.BUY
+            and proposal.status == ProposalStatus.FILLED
+            and proposal.protection_plan is not None
+            and proposal.protection_plan.required
+        ):
+            return False
+        return proposal.protective_order is None or self._retryable(
+            proposal.protective_order
+        )
+
+    def _retryable(self, order: ProtectiveOrder) -> bool:
+        """An exit to place again: one blocked earlier (no quote, a band check, a broker alert
+        that may have cleared), or one cancelled for a sell that left shares still held."""
+        if int(order.raw.get("attempts") or 1) >= MAX_PROTECT_ATTEMPTS:
+            return False
+        if order.status == ProtectiveOrderStatus.BLOCKED:
+            return True
+        if order.status == ProtectiveOrderStatus.CANCELLED and any(
+            SELL_CANCEL_REASON in r for r in order.reasons
+        ):
+            # Only once the sell has settled and the position was synced after it: while
+            # the sell is open, a new exit could execute beside it.
+            if self._open_sell(order.symbol):
+                return False
+            position = self.store.get_position(order.symbol)
+            return (
+                position is not None
+                and position.quantity >= 1
+                and position.updated_at > order.updated_at
+            )
+        return False
+
+    def _open_sell(self, symbol: str) -> bool:
+        settled = {
+            ProposalStatus.FILLED,
+            ProposalStatus.CANCELLED,
+            ProposalStatus.FAILED,
+            ProposalStatus.RISK_REJECTED,
+        }
+        return any(
+            p.side == OrderSide.SELL and p.symbol == symbol and p.status not in settled
+            for p in self.store.list_proposals(limit=None)
+        )
 
     async def protect(self, proposal: OrderProposal) -> ProtectiveOrder:
-        if proposal.protective_order is not None:
-            return proposal.protective_order
-        snapshot = self.store.get_broker_order(proposal.execution.broker_order_id) if proposal.execution else None
+        previous = proposal.protective_order
+        if previous is not None and not self._retryable(previous):
+            return previous
+        attempt = (
+            int(previous.raw.get("attempts") or 1) + 1 if previous is not None else 1
+        )
+        ref_id = (
+            f"oco_{proposal.id}" if attempt == 1 else f"oco_{proposal.id}_{attempt}"
+        )
+        snapshot = (
+            self.store.get_broker_order(proposal.execution.broker_order_id)
+            if proposal.execution
+            else None
+        )
         filled = snapshot.filled_quantity if snapshot else proposal.quantity
-        fill_price = (snapshot.average_fill_price if snapshot else None) or proposal.limit_price or 0.0
+        if previous is not None:
+            # Protect what is still held: a partial sell may have sold some of the fill.
+            position = self.store.get_position(proposal.symbol)
+            if position is not None:
+                filled = min(filled, position.quantity)
+        fill_price = (
+            (snapshot.average_fill_price if snapshot else None)
+            or proposal.limit_price
+            or 0.0
+        )
         if not self.broker.supports_protective_orders:
-            return self._record(proposal, ProtectiveOrder(
-                symbol=proposal.symbol, quantity=filled, take_profit_price=0.0, stop_loss_price=0.0,
-                status=ProtectiveOrderStatus.UNSUPPORTED,
-                reasons=["broker holds no protective orders; protection stays local"]))
+            return self._record(
+                proposal,
+                ProtectiveOrder(
+                    symbol=proposal.symbol,
+                    quantity=filled,
+                    take_profit_price=0.0,
+                    stop_loss_price=0.0,
+                    status=ProtectiveOrderStatus.UNSUPPORTED,
+                    reasons=[
+                        "broker holds no protective orders; protection stays local"
+                    ],
+                ),
+            )
         quotes = await self.broker.get_equity_quotes([proposal.symbol])
         market = quotes[0].last_trade_price or quotes[0].bid_price if quotes else None
         prices = self.exit_prices(proposal, filled, fill_price, market)
-        order = ProtectiveOrder(symbol=proposal.symbol, quantity=prices.quantity,
-                                take_profit_price=prices.take_profit, stop_loss_price=prices.stop_loss,
-                                status=ProtectiveOrderStatus.BLOCKED, reasons=list(prices.reasons))
+        order = ProtectiveOrder(
+            symbol=proposal.symbol,
+            quantity=prices.quantity,
+            take_profit_price=prices.take_profit,
+            stop_loss_price=prices.stop_loss,
+            status=ProtectiveOrderStatus.BLOCKED,
+            reasons=list(prices.reasons),
+            raw={"attempts": attempt, "ref_id": ref_id},
+        )
         if not prices.ok:
             return self._record(proposal, order)
-        review = await self.broker.review_protective_order(proposal.symbol, prices.quantity, prices.take_profit,
-                                                           prices.stop_loss)
+        review = await self.broker.review_protective_order(
+            proposal.symbol, prices.quantity, prices.take_profit, prices.stop_loss
+        )
         if not review.approved:
-            order.reasons = ["broker review: " + w for w in review.warnings] or ["broker review not approved"]
-            order.raw = review.raw
+            order.reasons = ["broker review: " + w for w in review.warnings] or [
+                "broker review not approved"
+            ]
+            order.raw = {**review.raw, "attempts": attempt, "ref_id": ref_id}
             return self._record(proposal, order)
-        receipt = await self.broker.place_protective_order(proposal.symbol, prices.quantity, prices.take_profit,
-                                                           prices.stop_loss, ref_id=f"oco_{proposal.id}")
+        receipt = await self.broker.place_protective_order(
+            proposal.symbol,
+            prices.quantity,
+            prices.take_profit,
+            prices.stop_loss,
+            ref_id=ref_id,
+        )
         order.broker_order_id = receipt.broker_order_id
-        order.status = (ProtectiveOrderStatus.PENDING_APPROVAL if receipt.status == "pending_approval"
-                        else ProtectiveOrderStatus.ACTIVE)
-        order.raw = receipt.raw
+        order.status = (
+            ProtectiveOrderStatus.PENDING_APPROVAL
+            if receipt.status == "pending_approval"
+            else ProtectiveOrderStatus.ACTIVE
+        )
+        order.raw = {**receipt.raw, "attempts": attempt, "ref_id": ref_id}
         return self._record(proposal, order)
 
     async def protect_filled(self, limit: int = 100) -> dict:
@@ -149,19 +280,28 @@ class ProtectiveOrderService:
         if not self.config.enabled:
             return {"enabled": False, "placed": [], "blocked": []}
         placed, blocked = [], []
-        for proposal in self.store.list_proposals(status=ProposalStatus.FILLED.value, limit=limit):
+        for proposal in self.store.list_proposals(
+            status=ProposalStatus.FILLED.value, limit=limit
+        ):
             if not self.needs_exit(proposal):
                 continue
             order = await self.protect(proposal)
-            entry = {"proposal_id": proposal.id, "symbol": proposal.symbol, "status": order.status.value,
-                     "reasons": order.reasons}
+            entry = {
+                "proposal_id": proposal.id,
+                "symbol": proposal.symbol,
+                "status": order.status.value,
+                "reasons": order.reasons,
+            }
             (placed if order.status in OPEN else blocked).append(entry)
         return {"enabled": True, "placed": placed, "blocked": blocked}
 
     # -- following and cancelling ------------------------------------------------------
 
-    async def sync(self, limit: int = 200) -> dict:
-        """Refresh every open exit from the broker and record triggered ones."""
+    async def sync(self, limit: int | None = None) -> dict:
+        """Refresh every open exit from the broker and record triggered ones.
+
+        Every proposal is looked at by default: an exit on an old entry stays live at the
+        broker however many proposals came after it."""
         changed = []
         for proposal in self.store.list_proposals(limit=limit):
             order = proposal.protective_order
@@ -176,10 +316,20 @@ class ProtectiveOrderService:
                 self._record(proposal, order, event="protective_order_identified")
             if update.status != order.status:
                 order.broker_order_id = broker_id
-                order.status, order.fill_price, order.raw = update.status, update.fill_price, update.raw
+                order.status, order.fill_price, order.raw = (
+                    update.status,
+                    update.fill_price,
+                    update.raw,
+                )
                 self._record(proposal, order, event="protective_order_updated")
-                changed.append({"proposal_id": proposal.id, "symbol": order.symbol, "status": order.status.value,
-                                "fill_price": order.fill_price})
+                changed.append(
+                    {
+                        "proposal_id": proposal.id,
+                        "symbol": order.symbol,
+                        "status": order.status.value,
+                        "fill_price": order.fill_price,
+                    }
+                )
         return {"changed": changed}
 
     async def cancel_for_exit(self, sell: OrderProposal) -> list[str]:
@@ -190,33 +340,52 @@ class ProtectiveOrderService:
             if order is None or order.symbol != sell.symbol:
                 continue
             if not self._is_open(order):
-                if order.status in FILLED and order.updated_at > (sell.broker_reviewed_at or sell.created_at):
+                if order.status in FILLED and order.updated_at > (
+                    sell.broker_reviewed_at or sell.created_at
+                ):
                     self._invalidate_sell_review(sell)
-                    raise ValueError(f"{sell.symbol} protective exit filled; refresh positions and review the sell again")
+                    raise ValueError(
+                        f"{sell.symbol} protective exit filled; refresh positions and review the sell again"
+                    )
                 continue
             broker_id = await self._resolve_broker_id(proposal, order)
             if broker_id:
                 update = await self._cancel_broker_exit(proposal, order, broker_id)
                 order.broker_order_id = broker_id
-                if update.status in FILLED or order.status in FILLED | {ProtectiveOrderStatus.PARTIALLY_FILLED}:
+                if update.status in FILLED or order.status in FILLED | {
+                    ProtectiveOrderStatus.PARTIALLY_FILLED
+                }:
                     self._invalidate_sell_review(sell)
                     order.status = update.status
-                    order.fill_price = update.fill_price if update.fill_price is not None else order.fill_price
+                    order.fill_price = (
+                        update.fill_price
+                        if update.fill_price is not None
+                        else order.fill_price
+                    )
                     order.raw = update.raw
                     self._record(proposal, order, event="protective_order_updated")
                     raise ValueError(
-                        f"{order.symbol} protective exit filled; refresh positions and review the sell again")
+                        f"{order.symbol} protective exit filled; refresh positions and review the sell again"
+                    )
             else:
                 approval_id = order.raw.get("approval_id")
-                approval_state = await self.broker.trade_approval_state(approval_id) if approval_id else None
+                approval_state = (
+                    await self.broker.trade_approval_state(approval_id)
+                    if approval_id
+                    else None
+                )
                 if approval_state == "pending":
                     await self.broker.decline_trade_approval(approval_id)
                     approval_state = await self.broker.trade_approval_state(approval_id)
                 if approval_state not in {"declined", "expired"}:
-                    raise ValueError(f"{order.symbol} protective exit approval is unresolved; sell remains blocked")
+                    raise ValueError(
+                        f"{order.symbol} protective exit approval is unresolved; sell remains blocked"
+                    )
             order.status = ProtectiveOrderStatus.CANCELLED
-            order.reasons = [reason for reason in order.reasons if reason != LEGACY_CANCEL_REASON]
-            order.reasons.append("broker confirmed cancellation before a sell of the position")
+            order.reasons = [
+                reason for reason in order.reasons if reason != LEGACY_CANCEL_REASON
+            ]
+            order.reasons.append(f"broker confirmed {SELL_CANCEL_REASON}")
             self._record(proposal, order, event="protective_order_cancelled")
             cancelled.append(order.broker_order_id or proposal.id)
         return cancelled
@@ -227,54 +396,99 @@ class ProtectiveOrderService:
         sell.broker_reviewed_at = None
         sell.updated_at = utc_now()
         self.store.save_proposal(sell)
-        self.store.audit("sell_review_invalidated_by_protective_fill", proposal_id=sell.id)
+        self.store.audit(
+            "sell_review_invalidated_by_protective_fill", proposal_id=sell.id
+        )
 
     @staticmethod
     def _is_open(order: ProtectiveOrder) -> bool:
         # Older records could mark an OCO cancelled before confirmation or filled with a leg still open.
-        return (order.status in OPEN
-                or (order.status == ProtectiveOrderStatus.CANCELLED and LEGACY_CANCEL_REASON in order.reasons)
-                or (order.status in FILLED and "advanced_order_links" in order.raw and advanced_order_is_open(order.raw)))
+        return (
+            order.status in OPEN
+            or (
+                order.status == ProtectiveOrderStatus.CANCELLED
+                and LEGACY_CANCEL_REASON in order.reasons
+            )
+            or (
+                order.status in FILLED
+                and "advanced_order_links" in order.raw
+                and advanced_order_is_open(order.raw)
+            )
+        )
 
-    async def _resolve_broker_id(self, proposal: OrderProposal, order: ProtectiveOrder) -> str | None:
+    async def _resolve_broker_id(
+        self, proposal: OrderProposal, order: ProtectiveOrder
+    ) -> str | None:
         if order.broker_order_id and not order.broker_order_id.startswith("rh_ref_"):
             return order.broker_order_id
-        ref_ids = {f"oco_{proposal.id}"}
+        ref_ids = {
+            f"oco_{proposal.id}",
+            order.raw.get("ref_id") or f"oco_{proposal.id}",
+        }
         if approval_id := order.raw.get("approval_id"):
             ref_ids.add(approval_id)
-        return await self.broker.find_protective_order(order.created_at - timedelta(minutes=5), ref_ids)
+        return await self.broker.find_protective_order(
+            order.created_at - timedelta(minutes=5), ref_ids
+        )
 
-    async def _cancel_broker_exit(self, proposal: OrderProposal, order: ProtectiveOrder,
-                                  broker_id: str) -> ProtectiveOrderUpdate:
+    async def _cancel_broker_exit(
+        self, proposal: OrderProposal, order: ProtectiveOrder, broker_id: str
+    ) -> ProtectiveOrderUpdate:
         update = await self.broker.get_protective_order(broker_id)
         before_cancel = update
         cancel_error = None
-        if (update.status in {ProtectiveOrderStatus.ACTIVE, ProtectiveOrderStatus.PARTIALLY_FILLED}
-                and update.raw.get("state") not in {"filled", "pending_cancelled"}):
+        if update.status in {
+            ProtectiveOrderStatus.ACTIVE,
+            ProtectiveOrderStatus.PARTIALLY_FILLED,
+        } and update.raw.get("state") not in {"filled", "pending_cancelled"}:
             try:
                 await self.broker.cancel_protective_order(broker_id)
             except (MCPTransportError, ValueError) as exc:
                 cancel_error = exc
             update = await self.broker.get_protective_order(broker_id)
-        partial = update if update.status == ProtectiveOrderStatus.PARTIALLY_FILLED else before_cancel
-        if partial.status == ProtectiveOrderStatus.PARTIALLY_FILLED and order.status != partial.status:
+        partial = (
+            update
+            if update.status == ProtectiveOrderStatus.PARTIALLY_FILLED
+            else before_cancel
+        )
+        if (
+            partial.status == ProtectiveOrderStatus.PARTIALLY_FILLED
+            and order.status != partial.status
+        ):
             order.broker_order_id = broker_id
-            order.status, order.fill_price, order.raw = partial.status, partial.fill_price, partial.raw
+            order.status, order.fill_price, order.raw = (
+                partial.status,
+                partial.fill_price,
+                partial.raw,
+            )
             self._record(proposal, order, event="protective_order_updated")
         if update.status not in CLOSED:
             if cancel_error is not None:
                 raise cancel_error
-            raise ValueError(f"{order.symbol} protective exit is {update.status.value}; sell remains blocked")
+            raise ValueError(
+                f"{order.symbol} protective exit is {update.status.value}; sell remains blocked"
+            )
         return update
 
-    def _record(self, proposal: OrderProposal, order: ProtectiveOrder,
-                event: str = "protective_order_recorded") -> ProtectiveOrder:
+    def _record(
+        self,
+        proposal: OrderProposal,
+        order: ProtectiveOrder,
+        event: str = "protective_order_recorded",
+    ) -> ProtectiveOrder:
         order.updated_at = utc_now()
         proposal.protective_order = order
         proposal.updated_at = utc_now()
         self.store.save_proposal(proposal)
-        self.store.audit(event, proposal_id=proposal.id, symbol=order.symbol, status=order.status.value,
-                         broker_order_id=order.broker_order_id, quantity=order.quantity,
-                         take_profit_price=order.take_profit_price, stop_loss_price=order.stop_loss_price,
-                         reasons=order.reasons)
+        self.store.audit(
+            event,
+            proposal_id=proposal.id,
+            symbol=order.symbol,
+            status=order.status.value,
+            broker_order_id=order.broker_order_id,
+            quantity=order.quantity,
+            take_profit_price=order.take_profit_price,
+            stop_loss_price=order.stop_loss_price,
+            reasons=order.reasons,
+        )
         return order

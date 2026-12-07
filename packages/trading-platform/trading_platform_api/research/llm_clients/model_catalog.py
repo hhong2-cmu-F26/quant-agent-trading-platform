@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/llm_clients/model_catalog.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 """Shared model catalog for CLI selections and validation."""
 
 from __future__ import annotations
@@ -81,14 +79,23 @@ _KIMI_MODELS: dict[str, list[ModelOption]] = {
 _MINIMAX_MODELS: dict[str, list[ModelOption]] = {
     "quick": [
         ("MiniMax-M3 - Latest, 1M ctx, native multimodal", "MiniMax-M3"),
-        ("MiniMax-M2.7-highspeed - Fast M2.7, 204K ctx, ~100 TPS", "MiniMax-M2.7-highspeed"),
-        ("MiniMax-M2.5-highspeed - Previous-gen highspeed, 204K ctx", "MiniMax-M2.5-highspeed"),
+        (
+            "MiniMax-M2.7-highspeed - Fast M2.7, 204K ctx, ~100 TPS",
+            "MiniMax-M2.7-highspeed",
+        ),
+        (
+            "MiniMax-M2.5-highspeed - Previous-gen highspeed, 204K ctx",
+            "MiniMax-M2.5-highspeed",
+        ),
         ("Custom model ID", "custom"),
     ],
     "deep": [
         ("MiniMax-M3 - Latest flagship, 1M ctx, multimodal coding/agent", "MiniMax-M3"),
         ("MiniMax-M2.7 - Previous flagship, 204K ctx", "MiniMax-M2.7"),
-        ("MiniMax-M2.7-highspeed - Same quality as M2.7, ~100 TPS", "MiniMax-M2.7-highspeed"),
+        (
+            "MiniMax-M2.7-highspeed - Same quality as M2.7, ~100 TPS",
+            "MiniMax-M2.7-highspeed",
+        ),
         ("MiniMax-M2.5 - Earlier flagship, 204K ctx", "MiniMax-M2.5"),
         ("Custom model ID", "custom"),
     ],
@@ -113,28 +120,52 @@ MODEL_OPTIONS: ProviderModeOptions = {
     },
     "anthropic": {
         "quick": [
-            ("Claude Sonnet 5 - Best speed and intelligence balance", "claude-sonnet-5"),
-            ("Claude Haiku 4.5 - Fastest with near-frontier intelligence", "claude-haiku-4-5"),
+            (
+                "Claude Sonnet 5 - Best speed and intelligence balance",
+                "claude-sonnet-5",
+            ),
+            (
+                "Claude Haiku 4.5 - Fastest with near-frontier intelligence",
+                "claude-haiku-4-5",
+            ),
             ("Custom model ID", "custom"),
         ],
         "deep": [
-            ("Claude Opus 5.5 - Frontier agentic and enterprise work", "claude-opus-5-5"),
-            ("Claude Fable 5.1 - Most capable, demanding long-horizon reasoning", "claude-fable-5-1"),
-            ("Claude Sonnet 5 - Near-frontier intelligence at Sonnet cost", "claude-sonnet-5"),
+            (
+                "Claude Opus 5.5 - Frontier agentic and enterprise work",
+                "claude-opus-5-5",
+            ),
+            (
+                "Claude Fable 5.1 - Most capable, demanding long-horizon reasoning",
+                "claude-fable-5-1",
+            ),
+            (
+                "Claude Sonnet 5 - Near-frontier intelligence at Sonnet cost",
+                "claude-sonnet-5",
+            ),
             ("Custom model ID", "custom"),
         ],
     },
     "google": {
         "quick": [
             ("Gemini 3.8 Flash - Most capable Flash", "gemini-3.8-flash"),
-            ("Gemini 3.5 Flash Lite - Fast and cost-efficient", "gemini-3.5-flash-lite"),
+            (
+                "Gemini 3.5 Flash Lite - Fast and cost-efficient",
+                "gemini-3.5-flash-lite",
+            ),
             ("Gemini 3.1 Flash Lite - Most cost-efficient", "gemini-3.1-flash-lite"),
             ("Custom model ID", "custom"),
         ],
         "deep": [
             ("Gemini 3.8 Flash - Most capable Flash, 1M context", "gemini-3.8-flash"),
-            ("Gemini 3.1 Pro - Reasoning-first, complex workflows (preview)", "gemini-3.1-pro-preview"),
-            ("Gemini 3.5 Flash - Previous Flash, strong agentic + coding", "gemini-3.5-flash"),
+            (
+                "Gemini 3.1 Pro - Reasoning-first, complex workflows (preview)",
+                "gemini-3.1-pro-preview",
+            ),
+            (
+                "Gemini 3.5 Flash - Previous Flash, strong agentic + coding",
+                "gemini-3.5-flash",
+            ),
             ("Custom model ID", "custom"),
         ],
     },
@@ -236,11 +267,19 @@ def get_model_options(provider: str, mode: str) -> list[ModelOption]:
 # validation so a config naming one runs without an unknown-model warning.
 LEGACY_MODELS: dict[str, list[str]] = {
     "openai": ["gpt-5.4", "gpt-5.4-mini", "gpt-5.6-sol"],
-    "xai": ["grok-4.20-0309-reasoning", "grok-4.20-0309-non-reasoning",
-            "grok-4.20-multi-agent-0309"],
+    "xai": [
+        "grok-4.20-0309-reasoning",
+        "grok-4.20-0309-non-reasoning",
+        "grok-4.20-multi-agent-0309",
+    ],
     "deepseek": ["deepseek-v4-flash"],
     "qwen": ["qwen3.7-max", "qwen3.7-plus", "qwen3.6-max", "qwen3.6-plus"],
-    "anthropic": ["claude-opus-5", "claude-fable-5", "claude-opus-4-8", "claude-opus-4-7"],
+    "anthropic": [
+        "claude-opus-5",
+        "claude-fable-5",
+        "claude-opus-4-8",
+        "claude-opus-4-7",
+    ],
 }
 
 
@@ -248,11 +287,7 @@ def get_known_models() -> dict[str, list[str]]:
     """Build known model names from the shared CLI catalog plus legacy IDs."""
     return {
         provider: sorted(
-            {
-                value
-                for options in mode_options.values()
-                for _, value in options
-            }
+            {value for options in mode_options.values() for _, value in options}
             | set(LEGACY_MODELS.get(provider, []))
         )
         for provider, mode_options in MODEL_OPTIONS.items()

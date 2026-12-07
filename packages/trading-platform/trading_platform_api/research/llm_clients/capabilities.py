@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/llm_clients/capabilities.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 """Declarative per-model capability table for OpenAI-compatible providers.
 
 This is the single place that knows which model IDs reject which API
@@ -22,9 +20,9 @@ from typing import Literal
 
 StructuredMethod = Literal[
     "function_calling",  # uses tools; respects supports_tool_choice
-    "json_mode",         # uses response_format={"type":"json_object"}
-    "json_schema",       # uses response_format={"type":"json_schema",...}
-    "none",              # no structured output available; caller falls back to free-text
+    "json_mode",  # uses response_format={"type":"json_object"}
+    "json_schema",  # uses response_format={"type":"json_schema",...}
+    "none",  # no structured output available; caller falls back to free-text
 ]
 
 

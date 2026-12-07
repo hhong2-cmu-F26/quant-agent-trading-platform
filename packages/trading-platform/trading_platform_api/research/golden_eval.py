@@ -365,8 +365,9 @@ def require_eval(store: Repository, change: StrategyParameterChange) -> EvalRun:
 def beats_fixed(base: EvalRun, candidate: EvalRun) -> tuple[bool, str]:
     """Whether ``candidate`` (dynamic selection) beats ``base`` (the fixed graph) on the same cases.
 
-    It must reach a higher mean directional alpha, with a hit rate and an
-    evidence-gate pass rate no lower than the fixed graph's.
+    It must reach a higher mean directional alpha, with a hit rate, an evidence-gate
+    pass rate and a number of directional calls no lower than the fixed graph's. Both
+    evals must have scored every case, so the means cover the same cases.
     """
     if set(base.case_ids) != set(candidate.case_ids):
         return False, (
@@ -374,6 +375,19 @@ def beats_fixed(base: EvalRun, candidate: EvalRun) -> tuple[bool, str]:
             "rerun both on the current set"
         )
     a, b = base.metrics, candidate.metrics
+    for record, name in ((base, "fixed"), (candidate, "dynamic")):
+        failed = int(record.metrics.get("failed_count") or 0)
+        if failed:
+            return False, (
+                f"the {name} eval {record.id} has {failed} failed case(s); "
+                "rerun it so both evals score every case"
+            )
+    # Holding on the hard cases would raise the mean over fewer calls.
+    if int(b.get("directional_count") or 0) < int(a.get("directional_count") or 0):
+        return False, (
+            f"the dynamic eval made {b.get('directional_count') or 0} directional calls, "
+            f"fewer than the fixed graph's {a.get('directional_count') or 0}"
+        )
     if b.get("mean_directional_alpha") is None:
         return False, "the dynamic eval has no directional alpha to compare"
     if a.get("mean_directional_alpha") is None:

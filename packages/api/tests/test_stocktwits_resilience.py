@@ -1,4 +1,3 @@
-# Adapted from TradingAgents tests/test_stocktwits_resilience.py (Apache-2.0, upstream 8b22d43).
 """StockTwits fetch: transport-error resilience (#1024) and crypto symbol
 mapping (#1113).
 
@@ -28,6 +27,7 @@ def _raise(exc):
 
         def read(self_inner):
             raise exc
+
     return _Resp()
 
 
@@ -56,12 +56,12 @@ class TestStockTwitsCryptoSymbols:
             ("BTC-USD", "BTC.X"),
             ("eth-usd", "ETH.X"),
             ("SOL-USD", "SOL.X"),
-            ("BTCUSD", "BTC.X"),      # undashed broker form
-            ("BTC-USDT", "BTC.X"),    # stablecoin quote
+            ("BTCUSD", "BTC.X"),  # undashed broker form
+            ("BTC-USDT", "BTC.X"),  # stablecoin quote
             ("AMD", "AMD"),
-            ("BRK-B", "BRK-B"),       # dashed class share: untouched
-            ("GOLD", "GOLD"),         # real equity (aliases elsewhere): untouched here
-            ("XYZ-USD", "XYZ-USD"),   # unknown base: not treated as crypto
+            ("BRK-B", "BRK-B"),  # dashed class share: untouched
+            ("GOLD", "GOLD"),  # real equity (aliases elsewhere): untouched here
+            ("XYZ-USD", "XYZ-USD"),  # unknown base: not treated as crypto
         ],
     )
     def test_symbol_mapping(self, ticker, expected):
@@ -80,11 +80,17 @@ class TestStockTwitsCryptoSymbols:
 
 
 def _stream(*bodies):
-    payload = {"messages": [
-        {"body": b, "created_at": "2026-01-09T15:00:00Z", "user": {"username": "u"},
-         "entities": {"sentiment": {"basic": "Bullish"}}}
-        for b in bodies
-    ]}
+    payload = {
+        "messages": [
+            {
+                "body": b,
+                "created_at": "2026-01-09T15:00:00Z",
+                "user": {"username": "u"},
+                "entities": {"sentiment": {"basic": "Bullish"}},
+            }
+            for b in bodies
+        ]
+    }
 
     class _Resp:
         def __enter__(self):
@@ -95,6 +101,7 @@ def _stream(*bodies):
 
         def read(self):
             return json.dumps(payload).encode()
+
     return _Resp()
 
 
@@ -105,7 +112,9 @@ def _drop_spam(texts):
 @pytest.mark.unit
 class TestStockTwitsScreening:
     def test_screened_out_messages_leave_the_block_and_its_counts(self):
-        with patch.object(stocktwits, "urlopen", return_value=_stream("SPAM", "long NVDA")):
+        with patch.object(
+            stocktwits, "urlopen", return_value=_stream("SPAM", "long NVDA")
+        ):
             out = stocktwits.fetch_stocktwits_messages("NVDA", screen=_drop_spam)
         assert out.startswith("Screened: note")
         assert "long NVDA" in out and "SPAM" not in out
@@ -119,6 +128,8 @@ class TestStockTwitsScreening:
 
 @pytest.mark.unit
 def test_html_entities_in_message_bodies_are_decoded():
-    with patch.object(stocktwits, "urlopen", return_value=_stream("S&amp;P wasn&#39;t up")):
+    with patch.object(
+        stocktwits, "urlopen", return_value=_stream("S&amp;P wasn&#39;t up")
+    ):
         out = stocktwits.fetch_stocktwits_messages("NVDA")
     assert "S&P wasn't up" in out

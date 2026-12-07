@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/agents/structured.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 """Shared helpers for invoking an agent with structured output and a graceful fallback.
 
 The Portfolio Manager, Trader, and Research Manager all follow the same

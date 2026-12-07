@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/llm_clients/azure_client.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 import os
 from typing import Any
 
@@ -8,8 +6,14 @@ from langchain_openai import AzureChatOpenAI
 from .base_client import BaseLLMClient, normalize_content
 
 _PASSTHROUGH_KWARGS = (
-    "timeout", "max_retries", "api_key", "reasoning_effort", "temperature",
-    "callbacks", "http_client", "http_async_client",
+    "timeout",
+    "max_retries",
+    "api_key",
+    "reasoning_effort",
+    "temperature",
+    "callbacks",
+    "http_client",
+    "http_async_client",
 )
 
 
@@ -39,7 +43,9 @@ class AzureOpenAIClient(BaseLLMClient):
 
         llm_kwargs = {
             "model": self.model,
-            "azure_deployment": os.environ.get("AZURE_OPENAI_DEPLOYMENT_NAME", self.model),
+            "azure_deployment": os.environ.get(
+                "AZURE_OPENAI_DEPLOYMENT_NAME", self.model
+            ),
         }
 
         for key in _PASSTHROUGH_KWARGS:

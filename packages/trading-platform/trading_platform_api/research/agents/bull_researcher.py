@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/agents/researchers/bull_researcher.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 from ..context import (
     get_instrument_context_from_state,
     get_language_instruction,
@@ -20,7 +18,9 @@ def create_bull_researcher(llm):
         market_research_report = report_or_absent(state["market_report"], "market")
         sentiment_report = report_or_absent(state["sentiment_report"], "sentiment")
         news_report = report_or_absent(state["news_report"], "news")
-        fundamentals_report = report_or_absent(state["fundamentals_report"], "fundamentals")
+        fundamentals_report = report_or_absent(
+            state["fundamentals_report"], "fundamentals"
+        )
         instrument_context = get_instrument_context_from_state(state)
         asset_type = state.get("asset_type", "stock")
         target_label = "stock" if asset_type == "stock" else "asset"

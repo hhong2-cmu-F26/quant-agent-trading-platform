@@ -1,6 +1,3 @@
-# Adapted from TradingAgents tradingagents/llm_clients/factory.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
-
 from typing import Any
 
 from .base_client import BaseLLMClient
@@ -37,21 +34,26 @@ def create_llm_client(
     # through the provider registry (single source of truth).
     if provider_lower == "anthropic":
         from .anthropic_client import AnthropicClient
+
         return AnthropicClient(model, base_url, **kwargs)
 
     if provider_lower == "google":
         from .google_client import GoogleClient
+
         return GoogleClient(model, base_url, **kwargs)
 
     if provider_lower == "azure":
         from .azure_client import AzureOpenAIClient
+
         return AzureOpenAIClient(model, base_url, **kwargs)
 
     if provider_lower == "bedrock":
         from .bedrock_client import BedrockClient
+
         return BedrockClient(model, base_url, **kwargs)
 
     from .openai_client import OpenAIClient, is_openai_compatible
+
     if is_openai_compatible(provider_lower):
         return OpenAIClient(model, base_url, provider=provider_lower, **kwargs)
 
@@ -66,7 +68,9 @@ def _coerce_max_retries(value):
     than silently disabling retries.
     """
     if isinstance(value, bool):
-        raise ValueError(f"llm_max_retries must be an integer, not a boolean: {value!r}")
+        raise ValueError(
+            f"llm_max_retries must be an integer, not a boolean: {value!r}"
+        )
     try:
         n = int(value)
     except (TypeError, ValueError) as exc:
@@ -90,7 +94,7 @@ def _coerce_max_tokens(value):
 
 
 def build_llm_kwargs(config: dict) -> dict[str, Any]:
-    """Keyword arguments for ``create_llm_client`` from a TradingAgents config."""
+    """Keyword arguments for ``create_llm_client`` from a provider config."""
     kwargs = {}
     provider = config.get("llm_provider", "").lower()
 

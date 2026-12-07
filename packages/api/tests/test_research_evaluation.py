@@ -9,15 +9,36 @@ from trading_platform_api.store import InMemoryStore
 
 
 def outcome(day, rating, raw, alpha, symbol="AAPL"):
-    return DecisionOutcome(research_run_id=f"r{day}{symbol}", symbol=symbol, trade_date=f"2025-01-{day:02d}",
-                           rating=rating, benchmark="SPY", holding_days=5, raw_return=raw,
-                           benchmark_return=raw - alpha, alpha_return=alpha, resolution_date="2025-02-01")
+    return DecisionOutcome(
+        research_run_id=f"r{day}{symbol}",
+        symbol=symbol,
+        trade_date=f"2025-01-{day:02d}",
+        rating=rating,
+        benchmark="SPY",
+        holding_days=5,
+        raw_return=raw,
+        benchmark_return=raw - alpha,
+        alpha_return=alpha,
+        resolution_date="2025-02-01",
+    )
 
 
 def test_grid_skips_weekends_and_stops_at_today():
-    assert iter_grid("2025-01-03", "2025-01-08") == ["2025-01-03", "2025-01-06", "2025-01-07", "2025-01-08"]
-    assert iter_grid("2025-01-01", "2025-01-31", every_n_days=7, today="2025-01-15") == [
-        "2025-01-01", "2025-01-08", "2025-01-15"]
+    assert iter_grid("2025-01-03", "2025-01-08") == [
+        "2025-01-03",
+        "2025-01-06",
+        "2025-01-07",
+        "2025-01-08",
+    ]
+    # New Year's Day is a holiday: that grid date moves to the next trading day.
+    assert iter_grid(
+        "2025-01-01", "2025-01-31", every_n_days=7, today="2025-01-15"
+    ) == ["2025-01-02", "2025-01-08", "2025-01-15"]
+    # A weekly grid that starts on a Saturday lands on Mondays instead of nothing.
+    assert iter_grid("2025-01-04", "2025-01-20", every_n_days=7) == [
+        "2025-01-06",
+        "2025-01-13",
+    ]
     with pytest.raises(ValueError):
         iter_grid("2025-01-08", "2025-01-01")
     with pytest.raises(ValueError):
@@ -25,30 +46,53 @@ def test_grid_skips_weekends_and_stops_at_today():
 
 
 def test_summary_scores_overlapping_ratings_without_simulating_a_portfolio():
-    summary = summarize([
-        outcome(2, "Buy", 0.10, 0.08),
-        outcome(2, "Buy", 0.10, 0.08, symbol="MSFT"),
-        outcome(3, "Overweight", -0.10, -0.05),
-        outcome(6, "Sell", -0.04, -0.03),
-        outcome(7, "Hold", 0.02, 0.01),
-    ])
-    assert summary["by_rating"]["Buy"] == {"count": 2, "hit_rate": 1.0, "mean_alpha": 0.08}
+    summary = summarize(
+        [
+            outcome(2, "Buy", 0.10, 0.08),
+            outcome(2, "Buy", 0.10, 0.08, symbol="MSFT"),
+            outcome(3, "Overweight", -0.10, -0.05),
+            outcome(6, "Sell", -0.04, -0.03),
+            outcome(7, "Hold", 0.02, 0.01),
+        ]
+    )
+    assert summary["by_rating"]["Buy"] == {
+        "count": 2,
+        "hit_rate": 1.0,
+        "mean_alpha": 0.08,
+    }
     assert summary["by_rating"]["Hold"]["hit_rate"] is None
     assert summary["directional_hit_rate"] == pytest.approx(3 / 4)
     assert {"trade_count", "return_pct", "max_drawdown_pct"}.isdisjoint(summary)
 
 
 def test_legacy_research_backtest_does_not_count_as_a_ranked_portfolio():
-    legacy = BacktestRecord(strategy_id=STRATEGY_ID, symbol="AAPL,MSFT", metrics={
-        "directional_hit_rate": 1.0, "return_pct": 21.0, "max_drawdown_pct": 3.0, "trade_count": 2,
-    })
-    momentum = BacktestRecord(strategy_id="momentum", symbol="AAPL", metrics={
-        "return_pct": 4.0, "max_drawdown_pct": 1.0, "trade_count": 1,
-    })
+    legacy = BacktestRecord(
+        strategy_id=STRATEGY_ID,
+        symbol="AAPL,MSFT",
+        metrics={
+            "directional_hit_rate": 1.0,
+            "return_pct": 21.0,
+            "max_drawdown_pct": 3.0,
+            "trade_count": 2,
+        },
+    )
+    momentum = BacktestRecord(
+        strategy_id="momentum",
+        symbol="AAPL",
+        metrics={
+            "return_pct": 4.0,
+            "max_drawdown_pct": 1.0,
+            "trade_count": 1,
+        },
+    )
     ranked, research = StrategyScorer().score([legacy, momentum])
     assert ranked.rank == 1 and ranked.return_pct == 4.0
     assert research.rank is None and research.score is None
-    assert research.return_pct is None and research.trade_count is None and research.directional_hit_rate == 1.0
+    assert (
+        research.return_pct is None
+        and research.trade_count is None
+        and research.directional_hit_rate == 1.0
+    )
     assert backtest_for_display(legacy).metrics["directional_hit_rate"] == 1.0
     assert "return_pct" not in backtest_for_display(legacy).metrics
 

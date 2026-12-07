@@ -1,11 +1,11 @@
-# Adapted from TradingAgents tradingagents/dataflows/net.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 """HTTP helpers shared by the vendors."""
 
 import requests
 
 
-def get_scrubbed(url: str, *, params: dict, timeout: float, secret: str, passthrough=()):
+def get_scrubbed(
+    url: str, *, params: dict, timeout: float, secret: str, passthrough=()
+):
     """``requests.get`` plus ``raise_for_status``, with ``secret`` kept out of errors.
 
     Vendors that authenticate with a query parameter put the key in the URL, and

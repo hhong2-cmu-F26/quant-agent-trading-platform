@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/dataflows/vendors/polymarket.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 """Polymarket prediction-market vendor.
 
 Surfaces live, market-implied probabilities for forward-looking events (Fed
@@ -11,6 +9,7 @@ Uses Polymarket's public Gamma API (https://gamma-api.polymarket.com) — no key
 no auth. Each market's ``outcomePrices`` are the implied probabilities of its
 outcomes (a "Yes" at 0.76 means the market prices a 76% chance).
 """
+
 import json
 import logging
 from datetime import UTC, datetime
@@ -69,7 +68,9 @@ def _is_forward_looking(market: dict, now: datetime) -> bool:
     )
 
 
-def get_prediction_markets(topic: str, limit: int | None = None, as_of_date: str | None = None) -> str:
+def get_prediction_markets(
+    topic: str, limit: int | None = None, as_of_date: str | None = None
+) -> str:
     """Return live prediction-market probabilities for an event topic.
 
     Args:
@@ -139,9 +140,7 @@ def get_prediction_markets(topic: str, limit: int | None = None, as_of_date: str
         end_date = (m.get("endDate") or "")[:10]
         wk = m.get("oneWeekPriceChange")
         wk_str = (
-            f", 1-week {wk * 100:+.1f}pp"
-            if isinstance(wk, (int, float)) and wk
-            else ""
+            f", 1-week {wk * 100:+.1f}pp" if isinstance(wk, (int, float)) and wk else ""
         )
         lines.append(
             f"- **{m.get('question')}** — {label} {prob:.0%} "

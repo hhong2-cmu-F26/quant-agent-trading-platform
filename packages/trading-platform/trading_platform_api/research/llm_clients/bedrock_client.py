@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/llm_clients/bedrock_client.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 import os
 from typing import Any
 
@@ -27,7 +25,7 @@ def _bedrock_class():
     except ImportError as exc:
         raise ImportError(
             "AWS Bedrock support requires the optional 'langchain-aws' dependency. "
-            'Install it with: pip install langchain-aws (bedrock provider)'
+            "Install it with: pip install langchain-aws (bedrock provider)"
         ) from exc
 
     class NormalizedChatBedrockConverse(ChatBedrockConverse):

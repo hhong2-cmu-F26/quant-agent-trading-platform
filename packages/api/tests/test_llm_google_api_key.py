@@ -1,4 +1,3 @@
-# Adapted from TradingAgents tests/test_google_api_key.py (Apache-2.0, upstream 8b22d43).
 import unittest
 from unittest.mock import patch
 
@@ -11,12 +10,22 @@ from trading_platform_api.research.llm_clients.google_client import GoogleClient
 class TestGoogleApiKeyStandardization(unittest.TestCase):
     """Verify GoogleClient accepts unified api_key parameter."""
 
-    @patch("trading_platform_api.research.llm_clients.google_client.NormalizedChatGoogleGenerativeAI")
+    @patch(
+        "trading_platform_api.research.llm_clients.google_client.NormalizedChatGoogleGenerativeAI"
+    )
     def test_api_key_handling(self, mock_chat):
         test_cases = [
             ("unified api_key is mapped", {"api_key": "test-key-123"}, "test-key-123"),
-            ("legacy google_api_key still works", {"google_api_key": "legacy-key-456"}, "legacy-key-456"),
-            ("unified api_key takes precedence", {"api_key": "unified", "google_api_key": "legacy"}, "unified"),
+            (
+                "legacy google_api_key still works",
+                {"google_api_key": "legacy-key-456"},
+                "legacy-key-456",
+            ),
+            (
+                "unified api_key takes precedence",
+                {"api_key": "unified", "google_api_key": "legacy"},
+                "unified",
+            ),
         ]
 
         for msg, kwargs, expected_key in test_cases:

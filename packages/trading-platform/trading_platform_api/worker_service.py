@@ -17,6 +17,8 @@ from .sqlite_store import SQLiteStore
 from .store import Repository
 from .worker import AgentTaskWorker, TaskRunSummary, build_default_worker
 
+logger = logging.getLogger(__name__)
+
 
 @dataclass(frozen=True)
 class WorkerServiceConfig:
@@ -61,7 +63,12 @@ class WorkerService:
         stats = WorkerServiceStats()
         while not self.stop_requested:
             if self.scheduler is not None:
-                self.scheduler.tick()
+                try:
+                    self.scheduler.tick()
+                except Exception:  # noqa: BLE001 - a scheduling error must not stop task processing
+                    logger.exception(
+                        "scheduler tick failed; queued tasks are still processed"
+                    )
             summary = self.worker.run_once(limit=self.config.batch_size)
             stats.iterations += 1
             stats.processed += summary.processed

@@ -1,5 +1,3 @@
-from datetime import UTC, datetime
-
 import pytest
 from langchain_core.messages import AIMessage
 
@@ -13,7 +11,11 @@ from trading_platform_api.models import (
     ResearchRun,
     ResearchRunStatus,
 )
-from trading_platform_api.research.budget import DESK_USAGE_EVENT, tokens_spent_today
+from trading_platform_api.research.budget import (
+    DESK_USAGE_EVENT,
+    budget_day,
+    tokens_spent_today,
+)
 from trading_platform_api.research.scripted import ScriptedChatModel
 from trading_platform_api.sqlite_store import SQLiteStore
 from trading_platform_api.store import InMemoryStore
@@ -158,7 +160,7 @@ def test_desk_tokens_count_toward_the_daily_budget():
     # The scripted model reports no tokens, so count a recorded event directly.
     store.audit(
         DESK_USAGE_EVENT,
-        budget_date=datetime.now(UTC).date().isoformat(),
+        budget_date=budget_day(),
         total_tokens=1234,
     )
     assert tokens_spent_today(store) == before + 1234
@@ -169,7 +171,7 @@ def test_an_exhausted_budget_is_kept_on_the_question():
     seed(store)
     store.audit(
         DESK_USAGE_EVENT,
-        budget_date=datetime.now(UTC).date().isoformat(),
+        budget_date=budget_day(),
         total_tokens=1_000_000,
     )
     record = DeskAgent(store, desk_model, daily_token_budget=10).ask(

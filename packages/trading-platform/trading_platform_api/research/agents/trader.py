@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/agents/trader/trader.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 """Trader: turns the Research Manager's investment plan into a concrete transaction proposal."""
 
 from __future__ import annotations
@@ -85,12 +83,18 @@ def create_trader(llm):
         ]
 
         proposal = invoke_structured(structured_llm, messages, "Trader")
-        trader_plan = render_trader_proposal(proposal) if proposal is not None else llm.invoke(messages).content
+        trader_plan = (
+            render_trader_proposal(proposal)
+            if proposal is not None
+            else llm.invoke(messages).content
+        )
 
         return {
             "messages": [AIMessage(content=trader_plan)],
             "trader_investment_plan": trader_plan,
-            "trader_proposal": proposal.model_dump(mode="json") if proposal is not None else None,
+            "trader_proposal": proposal.model_dump(mode="json")
+            if proposal is not None
+            else None,
         }
 
     return trader_node

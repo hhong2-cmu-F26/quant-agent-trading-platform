@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Callable
-from datetime import UTC, date, datetime
+from datetime import date
 from typing import Any, Literal
 
 from langchain_core.tools import tool
@@ -25,6 +25,7 @@ from .readonly_agent import run_readonly_agent
 from .research.budget import (
     DESK_USAGE_EVENT,
     BudgetExceeded,
+    budget_day,
     RunGuard,
     tokens_spent_today,
 )
@@ -354,14 +355,16 @@ class DeskAgent:
         if len(question) > MAX_QUESTION_CHARS:
             raise ValueError(f"question is over {MAX_QUESTION_CHARS} characters")
         guard = self.guard()
-        budget_date = datetime.now(UTC).date().isoformat()
+        budget_date = budget_day()
         record = DeskQuestion(question=question, asked_by=asked_by)
         ledger = EvidenceLedger()
         try:
             result = run_readonly_agent(
                 self._llm(),
                 system_prompt=SYSTEM_PROMPT,
-                opening=(f"Today (UTC) is {budget_date}.\n\nQuestion: {question}"),
+                opening=(
+                    f"Today (the New York market date) is {budget_date}.\n\nQuestion: {question}"
+                ),
                 tools=build_tools(self.store),
                 ledger=ledger,
                 schema=DeskAnswer,

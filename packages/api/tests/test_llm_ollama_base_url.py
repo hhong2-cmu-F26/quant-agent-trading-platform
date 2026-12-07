@@ -1,4 +1,3 @@
-# Adapted from TradingAgents tests/test_ollama_base_url.py (Apache-2.0, upstream 8b22d43).
 """Tests for OLLAMA_BASE_URL env-var override across CLI and client paths."""
 
 from __future__ import annotations
@@ -23,11 +22,16 @@ def _console_out(capsys) -> str:
 
 def _client_module():
     import trading_platform_api.research.llm_clients.openai_client as mod
+
     return mod
 
 
 def _base_url(mod, provider, **kwargs):
-    return str(mod.OpenAIClient(model="m", provider=provider, **kwargs).get_llm().openai_api_base)
+    return str(
+        mod.OpenAIClient(model="m", provider=provider, **kwargs)
+        .get_llm()
+        .openai_api_base
+    )
 
 
 def test_resolver_returns_default_when_env_unset(monkeypatch):
@@ -84,19 +88,12 @@ def test_explicit_base_url_overrides_env(monkeypatch):
 # ---- confirm_ollama_endpoint UX -------------------------------------------
 
 
-
-
-
-
-
-
-
-
-
-
 def test_ollama_model_labels_no_local_suffix():
     """Labels should no longer claim '(local)' since the endpoint is dynamic."""
-    from trading_platform_api.research.llm_clients.model_catalog import get_model_options
+    from trading_platform_api.research.llm_clients.model_catalog import (
+        get_model_options,
+    )
+
     for mode in ("quick", "deep"):
         labels = [label for label, _ in get_model_options("ollama", mode)]
         assert all("local" not in label for label in labels), labels
@@ -104,7 +101,10 @@ def test_ollama_model_labels_no_local_suffix():
 
 def test_ollama_offers_custom_model_id():
     """Ollama users with custom-pulled models can pick 'Custom model ID'."""
-    from trading_platform_api.research.llm_clients.model_catalog import get_model_options
+    from trading_platform_api.research.llm_clients.model_catalog import (
+        get_model_options,
+    )
+
     for mode in ("quick", "deep"):
         entries = get_model_options("ollama", mode)
         values = [v for _, v in entries]
@@ -130,9 +130,13 @@ def test_structured_output_suppresses_object_tool_choice(monkeypatch):
     monkeypatch.setattr(
         ChatOpenAI,
         "with_structured_output",
-        lambda self, schema, method=None, **kw: captured.update({"method": method, **kw}) or "BOUND",
+        lambda self, schema, method=None, **kw: (
+            captured.update({"method": method, **kw}) or "BOUND"
+        ),
     )
 
-    create_llm_client(provider="ollama", model="qwen3:30b").get_llm().with_structured_output(Schema)
+    create_llm_client(
+        provider="ollama", model="qwen3:30b"
+    ).get_llm().with_structured_output(Schema)
 
     assert captured["tool_choice"] is None

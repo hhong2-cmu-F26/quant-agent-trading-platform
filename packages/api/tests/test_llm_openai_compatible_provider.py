@@ -1,4 +1,3 @@
-# Adapted from TradingAgents tests/test_openai_compatible_provider.py (Apache-2.0, upstream 8b22d43).
 """Generic OpenAI-compatible provider (vLLM / LM Studio / llama.cpp / relays).
 
 Verifies the user-supplied base_url is required and honored, the key is optional
@@ -10,14 +9,19 @@ import pytest
 
 from trading_platform_api.research.llm_clients.api_key_env import get_api_key_env
 from trading_platform_api.research.llm_clients.factory import create_llm_client
-from trading_platform_api.research.llm_clients.openai_client import LocalCompatibleChatOpenAI, OpenAIClient
+from trading_platform_api.research.llm_clients.openai_client import (
+    LocalCompatibleChatOpenAI,
+    OpenAIClient,
+)
 from trading_platform_api.research.llm_clients.validators import validate_model
 
 
 @pytest.mark.unit
 def test_factory_routes_to_openai_client():
     client = create_llm_client(
-        provider="openai_compatible", model="my-model", base_url="http://localhost:8000/v1"
+        provider="openai_compatible",
+        model="my-model",
+        base_url="http://localhost:8000/v1",
     )
     assert isinstance(client, OpenAIClient)
 
@@ -33,12 +37,18 @@ def test_base_url_required(monkeypatch):
 def test_keyless_local_uses_placeholder_and_chat_completions(monkeypatch):
     monkeypatch.delenv("OPENAI_COMPATIBLE_API_KEY", raising=False)
     llm = create_llm_client(
-        provider="openai_compatible", model="qwen2.5", base_url="http://localhost:8000/v1"
+        provider="openai_compatible",
+        model="qwen2.5",
+        base_url="http://localhost:8000/v1",
     ).get_llm()
     assert isinstance(llm, LocalCompatibleChatOpenAI)
     assert str(llm.openai_api_base) == "http://localhost:8000/v1"
     # keyless local servers: a placeholder key is sent
-    key = llm.openai_api_key.get_secret_value() if hasattr(llm.openai_api_key, "get_secret_value") else llm.openai_api_key
+    key = (
+        llm.openai_api_key.get_secret_value()
+        if hasattr(llm.openai_api_key, "get_secret_value")
+        else llm.openai_api_key
+    )
     assert key == "EMPTY"
     # must use Chat Completions, not OpenAI's Responses API
     assert getattr(llm, "use_responses_api", False) in (False, None)
@@ -50,7 +60,11 @@ def test_optional_key_from_env(monkeypatch):
     llm = create_llm_client(
         provider="openai_compatible", model="m", base_url="https://relay.example/v1"
     ).get_llm()
-    key = llm.openai_api_key.get_secret_value() if hasattr(llm.openai_api_key, "get_secret_value") else llm.openai_api_key
+    key = (
+        llm.openai_api_key.get_secret_value()
+        if hasattr(llm.openai_api_key, "get_secret_value")
+        else llm.openai_api_key
+    )
     assert key == "sk-relay-123"
 
 
@@ -60,10 +74,11 @@ def test_any_model_accepted_no_forced_key():
     # The key env exists (read for keyed relays) but the provider is marked
     # key-optional, so the CLI never forces a prompt and keyless servers work.
     assert get_api_key_env("openai_compatible") == "OPENAI_COMPATIBLE_API_KEY"
-    from trading_platform_api.research.llm_clients.openai_client import OPENAI_COMPATIBLE_PROVIDERS
+    from trading_platform_api.research.llm_clients.openai_client import (
+        OPENAI_COMPATIBLE_PROVIDERS,
+    )
+
     assert OPENAI_COMPATIBLE_PROVIDERS["openai_compatible"].key_optional is True
-
-
 
 
 @pytest.mark.unit
@@ -81,10 +96,14 @@ def test_structured_output_suppresses_object_tool_choice(monkeypatch):
     monkeypatch.setattr(
         ChatOpenAI,
         "with_structured_output",
-        lambda self, schema, method=None, **kw: captured.update({"method": method, **kw}) or "BOUND",
+        lambda self, schema, method=None, **kw: (
+            captured.update({"method": method, **kw}) or "BOUND"
+        ),
     )
     llm = create_llm_client(
-        provider="openai_compatible", model="local-llm-30b", base_url="http://localhost:1234/v1"
+        provider="openai_compatible",
+        model="local-llm-30b",
+        base_url="http://localhost:1234/v1",
     ).get_llm()
     out = llm.with_structured_output(Schema)
     assert out == "BOUND"

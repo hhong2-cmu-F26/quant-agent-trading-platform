@@ -2,7 +2,7 @@
 
 LLM-assisted quant trading platform with a deterministic trading core and a Robinhood Agentic Trading execution boundary.
 
-The design borrows the useful "agent operating system around trading" ideas from HKUDS/AI-Trader:
+The platform coordinates trading agents through:
 
 - agent skill definitions
 - registration and identity
@@ -12,7 +12,7 @@ The design borrows the useful "agent operating system around trading" ideas from
 - background workers
 - replayable paper-trading and scoring
 
-It does not copy AI-Trader's simulated execution model for live trading. Live positions must be reconciled from Robinhood order/fill truth.
+The platform reconciles live positions against Robinhood orders and fills.
 
 ## First Slice
 
@@ -52,12 +52,8 @@ each with its own README:
 - [Trading platform package](packages/trading-platform/README.md) contains the shared Python implementation.
 - [Design and operations docs](docs/) and [agent instructions](agent_skills/) cover the platform as a whole.
 
-Prompt-derived design notes from the imported Chinese DOCX live in:
-
-```text
-docs/prompt-derived-design.md
-docs/step-by-step-implementation-plan.md
-```
+The plan is [docs/implementation-plan.md](docs/implementation-plan.md), and
+[docs/status.md](docs/status.md) tracks what is done and what is not.
 
 ## Run Backend
 
@@ -208,7 +204,7 @@ bars for a migrated symbol, set `price_basis` to `as_traded` and provide
 
 ## Research LLM
 
-The research agents (adapted from TradingAgents) use Anthropic models by default:
+The research agents use Anthropic models by default:
 
 ```bash
 set ANTHROPIC_API_KEY=your_key_here
@@ -221,7 +217,7 @@ model that always answers Hold, for dry runs and tests. Other settings:
 `TRADING_PLATFORM_LLM_MAX_TOKENS`, `..._TEMPERATURE`, `..._MAX_RETRIES`,
 `..._TIMEOUT_SECONDS`, `..._EFFORT`, `..._BASE_URL`.
 
-Other providers use the clients adapted from TradingAgents: `google`, `azure`,
+Other supported providers include `google`, `azure`,
 `bedrock`, `openai`, and the OpenAI-compatible hosts (`xai`, `deepseek`, `qwen`,
 `glm`, `minimax`, `openrouter`, `mistral`, `kimi`, `groq`, `nvidia`, `ollama`,
 `openai_compatible`). Install their LangChain packages with

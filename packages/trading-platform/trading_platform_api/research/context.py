@@ -1,6 +1,3 @@
-# Adapted from TradingAgents tradingagents/agents/context.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform: English only; the company profile lookup
-# is injected. See third_party/README.md.
 """Prompt context shared by the agents: instrument identity, output language and portfolio."""
 
 import logging
@@ -58,11 +55,17 @@ def resolve_instrument_identity(ticker: str, profile_lookup=None) -> dict:
         logger.debug("Could not resolve instrument identity for %s: %s", ticker, exc)
         return {}
     identity: dict[str, str] = {}
-    name = _clean_identity_value(info.get("longName")) or _clean_identity_value(info.get("shortName"))
+    name = _clean_identity_value(info.get("longName")) or _clean_identity_value(
+        info.get("shortName")
+    )
     if name:
         identity["company_name"] = name
-    for source_key, target_key in (("sector", "sector"), ("industry", "industry"),
-                                   ("exchange", "exchange"), ("quoteType", "quote_type")):
+    for source_key, target_key in (
+        ("sector", "sector"),
+        ("industry", "industry"),
+        ("exchange", "exchange"),
+        ("quoteType", "quote_type"),
+    ):
         value = _clean_identity_value(info.get(source_key))
         if value:
             identity[target_key] = value
@@ -138,7 +141,7 @@ def get_instrument_context_from_state(state: Mapping[str, Any]) -> str:
     """Return the instrument context for the current run.
 
     Prefers the identity-resolved context computed once at run start and
-    stored on the state (see ``TradingAgentsGraph.resolve_instrument_context``).
+    stored on the state.
     Falls back to a ticker-only context — with no network lookup — when the
     state was constructed without it (bare programmatic states, tests), so a
     consumer is never forced to make a yfinance call mid-graph.
@@ -163,7 +166,9 @@ def report_or_absent(text: str, source: str) -> str:
     text = (text or "").strip()
     if text:
         return text
-    return f"(No {source} report in this run: it is not available, not an empty finding.)"
+    return (
+        f"(No {source} report in this run: it is not available, not an empty finding.)"
+    )
 
 
 def get_portfolio_context_from_state(state: Mapping[str, Any]) -> str:

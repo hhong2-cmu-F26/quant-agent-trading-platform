@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/dataflows/symbols.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform: US equities only. See third_party/README.md.
 """Symbol normalization for vendor calls, and ticker values safe to use in a path.
 
 The broker boundary trades US equities, so the forex, crypto and HK rules of the
@@ -12,8 +10,11 @@ from __future__ import annotations
 import re
 
 _ALIASES = {
-    "SPX500": "^GSPC", "US500": "^GSPC", "SPX": "^GSPC",
-    "NAS100": "^NDX", "US100": "^NDX",
+    "SPX500": "^GSPC",
+    "US500": "^GSPC",
+    "SPX": "^GSPC",
+    "NAS100": "^NDX",
+    "US100": "^NDX",
     "US30": "^DJI",
 }
 
@@ -40,7 +41,9 @@ def safe_ticker_component(symbol: str) -> str:
 
 # Ported from upstream symbols.crypto_base for the social vendors: a crypto pair
 # (BTC-USD) is searched on Reddit/StockTwits by its base (BTC).
-_CRYPTO_BASES = frozenset({"BTC", "ETH", "SOL", "XRP", "ADA", "DOGE", "LTC", "BCH", "DOT", "AVAX", "LINK"})
+_CRYPTO_BASES = frozenset(
+    {"BTC", "ETH", "SOL", "XRP", "ADA", "DOGE", "LTC", "BCH", "DOT", "AVAX", "LINK"}
+)
 _CRYPTO_QUOTES = ("USDT", "USDC", "USD")
 
 

@@ -1,4 +1,3 @@
-# Adapted from TradingAgents tests/test_reddit_fallback.py (Apache-2.0, upstream 8b22d43).
 """Tests for the Reddit RSS fetcher: one combined request, its 429 backoff, and
 chunked-transfer error handling (#1024)."""
 
@@ -30,6 +29,7 @@ _SAMPLE_ATOM = """<?xml version="1.0" encoding="UTF-8"?>
 
 def _resp(read_fn):
     """A minimal context-manager response whose read() runs ``read_fn``."""
+
     class _Resp:
         def __enter__(self_inner):
             return self_inner
@@ -40,6 +40,7 @@ def _resp(read_fn):
         def read(self_inner, size=-1):
             data = read_fn()
             return data if size is None or size < 0 else data[:size]
+
     return _Resp()
 
 
@@ -50,6 +51,7 @@ def _atom_resp():
 def _raise(exc):
     def _r():
         raise exc
+
     return _resp(_r)
 
 
@@ -67,7 +69,7 @@ class TestIsoToTimestamp:
 @pytest.mark.unit
 class TestStripHtml:
     def test_extracts_between_sc_markers_and_unescapes(self):
-        raw = "<!-- SC_OFF --><div class=\"md\"><p>Great <b>quarter</b> &amp; more</p></div><!-- SC_ON -->"
+        raw = '<!-- SC_OFF --><div class="md"><p>Great <b>quarter</b> &amp; more</p></div><!-- SC_ON -->'
         assert reddit._strip_html(raw) == "Great quarter & more"
 
     def test_empty(self):
@@ -86,7 +88,9 @@ class TestRssParsing:
         assert posts[0]["subreddit"] == "stocks"
 
     def test_malformed_xml_reports_unavailable(self):
-        with patch.object(reddit, "urlopen", return_value=_resp(lambda: b"<<not xml>>")):
+        with patch.object(
+            reddit, "urlopen", return_value=_resp(lambda: b"<<not xml>>")
+        ):
             assert reddit._fetch_subreddit_rss("NVDA", "stocks", 5, 5.0) is None
 
 
@@ -94,25 +98,31 @@ class TestRssParsing:
 class TestRss429Backoff:
     def test_429_then_success_retries_once(self):
         err = HTTPError("url", 429, "Too Many Requests", {}, None)
-        with patch.object(reddit, "urlopen", side_effect=[err, _atom_resp()]) as op, \
-             patch.object(reddit.time, "sleep") as slept:
+        with (
+            patch.object(reddit, "urlopen", side_effect=[err, _atom_resp()]) as op,
+            patch.object(reddit.time, "sleep") as slept,
+        ):
             posts = reddit._fetch_subreddit_rss("NVDA", "stocks", 5, 5.0)
-        assert op.call_count == 2          # original + exactly one retry
-        slept.assert_called_once()         # backed off before retrying
+        assert op.call_count == 2  # original + exactly one retry
+        slept.assert_called_once()  # backed off before retrying
         assert len(posts) == 2
 
     def test_429_twice_gives_up_after_one_retry(self):
         err = HTTPError("url", 429, "Too Many Requests", {}, None)
-        with patch.object(reddit, "urlopen", side_effect=[err, err]) as op, \
-             patch.object(reddit.time, "sleep"):
+        with (
+            patch.object(reddit, "urlopen", side_effect=[err, err]) as op,
+            patch.object(reddit.time, "sleep"),
+        ):
             posts = reddit._fetch_subreddit_rss("NVDA", "stocks", 5, 5.0)
-        assert op.call_count == 2          # one retry, then gives up cleanly
+        assert op.call_count == 2  # one retry, then gives up cleanly
         assert posts is None
 
     def test_retry_after_header_is_honoured(self):
         err = HTTPError("url", 429, "Too Many Requests", {"Retry-After": "12"}, None)
-        with patch.object(reddit, "urlopen", side_effect=[err, _atom_resp()]), \
-             patch.object(reddit.time, "sleep") as slept:
+        with (
+            patch.object(reddit, "urlopen", side_effect=[err, _atom_resp()]),
+            patch.object(reddit.time, "sleep") as slept,
+        ):
             reddit._fetch_subreddit_rss("NVDA", "stocks", 5, 5.0)
         slept.assert_called_once_with(12.0)
 
@@ -120,8 +130,10 @@ class TestRss429Backoff:
         # A valid "Retry-After: 0" means retry at once; it must not fall through
         # to the fallback wait (the earlier `or 5.0` bug turned 0 into 5s).
         err = HTTPError("url", 429, "Too Many Requests", {"Retry-After": "0"}, None)
-        with patch.object(reddit, "urlopen", side_effect=[err, _atom_resp()]), \
-             patch.object(reddit.time, "sleep") as slept:
+        with (
+            patch.object(reddit, "urlopen", side_effect=[err, _atom_resp()]),
+            patch.object(reddit.time, "sleep") as slept,
+        ):
             reddit._fetch_subreddit_rss("NVDA", "stocks", 5, 5.0)
         slept.assert_called_once_with(0.0)
 
@@ -129,8 +141,10 @@ class TestRss429Backoff:
         # No Retry-After -> our own ~5s fallback, jittered so concurrent runs
         # don't retry in lockstep (kept within a tight band).
         err = HTTPError("url", 429, "Too Many Requests", {}, None)
-        with patch.object(reddit, "urlopen", side_effect=[err, _atom_resp()]), \
-             patch.object(reddit.time, "sleep") as slept:
+        with (
+            patch.object(reddit, "urlopen", side_effect=[err, _atom_resp()]),
+            patch.object(reddit.time, "sleep") as slept,
+        ):
             reddit._fetch_subreddit_rss("NVDA", "stocks", 5, 5.0)
         slept.assert_called_once()
         (wait,), _ = slept.call_args
@@ -143,26 +157,35 @@ class TestChunkedTransferErrorsHandled:
     OSErrors, so they were previously uncaught and crashed the pipeline (#1024)."""
 
     def test_rss_incomplete_read_reports_unavailable(self):
-        with patch.object(reddit, "urlopen", return_value=_raise(http.client.IncompleteRead(b""))):
+        with patch.object(
+            reddit, "urlopen", return_value=_raise(http.client.IncompleteRead(b""))
+        ):
             assert reddit._fetch_subreddit_rss("NVDA", "stocks", 5, 5.0) is None
 
     def test_oversized_rss_feed_is_refused_not_parsed(self):
         # A hostile/misbehaving endpoint streaming an unbounded body must not be
         # read into memory before parsing; overflow degrades to an empty feed.
         big = _resp(lambda: b"x" * 100)
-        with patch.object(reddit, "_MAX_FEED_BYTES", 10), \
-             patch.object(reddit, "urlopen", return_value=big):
+        with (
+            patch.object(reddit, "_MAX_FEED_BYTES", 10),
+            patch.object(reddit, "urlopen", return_value=big),
+        ):
             assert reddit._fetch_subreddit_rss("NVDA", "stocks", 5, 5.0) is None
 
 
 @pytest.mark.unit
 class TestFormatterHandlesRssPosts:
     def test_rss_posts_omit_fake_counts_and_note_source(self):
-        rss_posts = [{
-            "title": "NVDA pops", "score": None, "num_comments": None,
-            "created_utc": reddit._iso_to_timestamp("2026-05-20T14:30:00Z"),
-            "selftext": "great quarter", "source": "rss",
-        }]
+        rss_posts = [
+            {
+                "title": "NVDA pops",
+                "score": None,
+                "num_comments": None,
+                "created_utc": reddit._iso_to_timestamp("2026-05-20T14:30:00Z"),
+                "selftext": "great quarter",
+                "source": "rss",
+            }
+        ]
         with patch.object(reddit, "_fetch_subreddit_rss", return_value=rss_posts):
             out = reddit.fetch_reddit_posts("NVDA", subreddits=("stocks",))
         assert "↑" not in out  # RSS has no scores; none are invented
@@ -199,9 +222,15 @@ class TestOneRequestForAllSubreddits:
     feed (``r/a+b+c``) carries each entry's subreddit, so nothing is lost."""
 
     def _post(self, sub, title="NVDA pops"):
-        return {"title": title, "score": None, "num_comments": None,
-                "created_utc": reddit._iso_to_timestamp("2026-05-20T14:30:00Z"),
-                "selftext": "", "source": "rss", "subreddit": sub}
+        return {
+            "title": title,
+            "score": None,
+            "num_comments": None,
+            "created_utc": reddit._iso_to_timestamp("2026-05-20T14:30:00Z"),
+            "selftext": "",
+            "source": "rss",
+            "subreddit": sub,
+        }
 
     def test_all_subreddits_share_one_request(self):
         calls = []
@@ -211,7 +240,9 @@ class TestOneRequestForAllSubreddits:
             return []
 
         with patch.object(reddit, "_fetch_subreddit_rss", side_effect=record):
-            reddit.fetch_reddit_posts("NVDA", subreddits=("a", "b", "c"), limit_per_sub=5)
+            reddit.fetch_reddit_posts(
+                "NVDA", subreddits=("a", "b", "c"), limit_per_sub=5
+            )
         # One full page, so a busy subreddit cannot crowd the others out.
         assert calls == [("a+b+c", reddit._FEED_PAGE)]
 
@@ -219,7 +250,12 @@ class TestOneRequestForAllSubreddits:
         posts = [self._post("b", "FROM B"), self._post("a", "FROM A")]
         with patch.object(reddit, "_fetch_subreddit_rss", return_value=posts):
             out = reddit.fetch_reddit_posts("NVDA", subreddits=("a", "b"))
-        assert out.index("r/a") < out.index("FROM A") < out.index("r/b") < out.index("FROM B")
+        assert (
+            out.index("r/a")
+            < out.index("FROM A")
+            < out.index("r/b")
+            < out.index("FROM B")
+        )
 
     def test_failed_request_is_unavailable_not_silence(self):
         # #1295: a throttled fetch must not read as "no posts found".
@@ -235,7 +271,9 @@ class TestOneRequestForAllSubreddits:
         assert "unavailable" not in out
 
     def test_subreddit_with_no_posts_is_listed_when_others_have_some(self):
-        with patch.object(reddit, "_fetch_subreddit_rss", return_value=[self._post("a")]):
+        with patch.object(
+            reddit, "_fetch_subreddit_rss", return_value=[self._post("a")]
+        ):
             out = reddit.fetch_reddit_posts("NVDA", subreddits=("a", "b"))
         assert "r/b: <no posts found" in out
 
@@ -243,7 +281,12 @@ class TestOneRequestForAllSubreddits:
 @pytest.mark.unit
 def test_posts_from_an_unrequested_or_unnamed_subreddit_are_not_dropped():
     posts = [
-        {"title": "ELSEWHERE", "created_utc": None, "selftext": "", "subreddit": "options"},
+        {
+            "title": "ELSEWHERE",
+            "created_utc": None,
+            "selftext": "",
+            "subreddit": "options",
+        },
         {"title": "NO LABEL", "created_utc": None, "selftext": "", "subreddit": ""},
     ]
     with patch.object(reddit, "_fetch_subreddit_rss", return_value=posts):
@@ -254,20 +297,25 @@ def test_posts_from_an_unrequested_or_unnamed_subreddit_are_not_dropped():
 
 @pytest.mark.unit
 def test_each_subreddit_keeps_its_own_quota():
-    busy = [{"title": f"A{i}", "created_utc": None, "selftext": "", "subreddit": "a"} for i in range(9)]
+    busy = [
+        {"title": f"A{i}", "created_utc": None, "selftext": "", "subreddit": "a"}
+        for i in range(9)
+    ]
     quiet = [{"title": "B0", "created_utc": None, "selftext": "", "subreddit": "b"}]
     with patch.object(reddit, "_fetch_subreddit_rss", return_value=busy + quiet):
         out = reddit.fetch_reddit_posts("NVDA", subreddits=("a", "b"), limit_per_sub=3)
     assert "A0" in out and "A2" in out and "A3" not in out  # capped per subreddit
-    assert "B0" in out                                        # not crowded out
+    assert "B0" in out  # not crowded out
 
 
 @pytest.mark.unit
 def test_empty_subreddit_on_a_full_page_is_not_called_empty():
     # A full page may have cut a quieter subreddit's posts off, so its absence
     # from the page is not evidence of no posts.
-    full = [{"title": f"A{i}", "created_utc": None, "selftext": "", "subreddit": "a"}
-            for i in range(reddit._FEED_PAGE)]
+    full = [
+        {"title": f"A{i}", "created_utc": None, "selftext": "", "subreddit": "a"}
+        for i in range(reddit._FEED_PAGE)
+    ]
     with patch.object(reddit, "_fetch_subreddit_rss", return_value=full):
         out = reddit.fetch_reddit_posts("NVDA", subreddits=("a", "b"))
     assert "r/b: <no posts found" not in out
@@ -276,28 +324,37 @@ def test_empty_subreddit_on_a_full_page_is_not_called_empty():
 
 def _screen_out(*dropped):
     """A screen that drops posts whose text starts with one of ``dropped``."""
+
     def screen(texts):
         return [not t.startswith(dropped) for t in texts], "Screened: note"
+
     return screen
 
 
 @pytest.mark.unit
 def test_screened_out_posts_free_their_subreddit_slots():
-    posts = [{"title": t, "created_utc": None, "selftext": "", "subreddit": "a"}
-             for t in ("SPAM1", "SPAM2", "A1", "A2")]
+    posts = [
+        {"title": t, "created_utc": None, "selftext": "", "subreddit": "a"}
+        for t in ("SPAM1", "SPAM2", "A1", "A2")
+    ]
     with patch.object(reddit, "_fetch_subreddit_rss", return_value=posts):
-        out = reddit.fetch_reddit_posts("NVDA", subreddits=("a",), limit_per_sub=2,
-                                        screen=_screen_out("SPAM"))
+        out = reddit.fetch_reddit_posts(
+            "NVDA", subreddits=("a",), limit_per_sub=2, screen=_screen_out("SPAM")
+        )
     assert out.startswith("Screened: note")
     assert "A1" in out and "A2" in out and "SPAM" not in out
 
 
 @pytest.mark.unit
 def test_a_subreddit_emptied_by_screening_is_not_called_empty():
-    posts = [{"title": "SPAM", "created_utc": None, "selftext": "", "subreddit": "b"},
-             {"title": "A1", "created_utc": None, "selftext": "", "subreddit": "a"}]
+    posts = [
+        {"title": "SPAM", "created_utc": None, "selftext": "", "subreddit": "b"},
+        {"title": "A1", "created_utc": None, "selftext": "", "subreddit": "a"},
+    ]
     with patch.object(reddit, "_fetch_subreddit_rss", return_value=posts):
-        out = reddit.fetch_reddit_posts("NVDA", subreddits=("a", "b"), screen=_screen_out("SPAM"))
+        out = reddit.fetch_reddit_posts(
+            "NVDA", subreddits=("a", "b"), screen=_screen_out("SPAM")
+        )
     assert "r/b: <no posts about NVDA after screening>" in out
 
 
@@ -306,9 +363,16 @@ def test_an_unavailable_screen_keeps_every_post_and_says_so():
     posts = [{"title": "A1", "created_utc": None, "selftext": "", "subreddit": "a"}]
 
     def unavailable(texts):
-        return [True] * len(texts), "<Jev screening unavailable (HTTP 529); posts are unscreened>"
+        return [True] * len(
+            texts
+        ), "<Jev screening unavailable (HTTP 529); posts are unscreened>"
 
     with patch.object(reddit, "_fetch_subreddit_rss", return_value=posts):
-        screened = reddit.fetch_reddit_posts("NVDA", subreddits=("a", "b"), screen=unavailable)
+        screened = reddit.fetch_reddit_posts(
+            "NVDA", subreddits=("a", "b"), screen=unavailable
+        )
         plain = reddit.fetch_reddit_posts("NVDA", subreddits=("a", "b"))
-    assert screened == "<Jev screening unavailable (HTTP 529); posts are unscreened>\n\n" + plain
+    assert (
+        screened
+        == "<Jev screening unavailable (HTTP 529); posts are unscreened>\n\n" + plain
+    )

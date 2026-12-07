@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/agents/risk_mgmt/neutral_debator.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 from ..context import (
     get_instrument_context_from_state,
     get_language_instruction,
@@ -16,16 +14,20 @@ def create_neutral_debator(llm):
         neutral_history = risk_debate_state.get("neutral_history", "")
 
         current_aggressive_response = opponent_argument_or_opening(
-            risk_debate_state.get("current_aggressive_response", ""), "aggressive analyst"
+            risk_debate_state.get("current_aggressive_response", ""),
+            "aggressive analyst",
         )
         current_conservative_response = opponent_argument_or_opening(
-            risk_debate_state.get("current_conservative_response", ""), "conservative analyst"
+            risk_debate_state.get("current_conservative_response", ""),
+            "conservative analyst",
         )
 
         market_research_report = report_or_absent(state["market_report"], "market")
         sentiment_report = report_or_absent(state["sentiment_report"], "sentiment")
         news_report = report_or_absent(state["news_report"], "news")
-        fundamentals_report = report_or_absent(state["fundamentals_report"], "fundamentals")
+        fundamentals_report = report_or_absent(
+            state["fundamentals_report"], "fundamentals"
+        )
         instrument_context = get_instrument_context_from_state(state)
         portfolio_context = get_portfolio_context_from_state(state)
 
@@ -60,7 +62,9 @@ Engage actively by analyzing both sides critically, addressing weaknesses in the
             "current_aggressive_response": risk_debate_state.get(
                 "current_aggressive_response", ""
             ),
-            "current_conservative_response": risk_debate_state.get("current_conservative_response", ""),
+            "current_conservative_response": risk_debate_state.get(
+                "current_conservative_response", ""
+            ),
             "current_neutral_response": argument,
             "count": risk_debate_state["count"] + 1,
         }

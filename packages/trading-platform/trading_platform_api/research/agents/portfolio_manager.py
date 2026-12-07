@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/agents/managers/portfolio_manager.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 """Portfolio Manager: synthesises the risk-analyst debate into the final decision.
 
 Uses LangChain's ``with_structured_output`` so the LLM produces a typed

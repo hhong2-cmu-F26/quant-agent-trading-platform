@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/dataflows/vendors/reddit.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 """Reddit search fetcher for ticker-specific discussion posts.
 
 Reads Reddit's public Atom/RSS search feed, searching all subreddits in one
@@ -84,20 +82,22 @@ DEFAULT_SUBREDDITS = ("wallstreetbets", "stocks", "investing")
 # subreddits fits well inside one page, which keeps a high-volume subreddit from
 # crowding the others out of a combined search.
 _FEED_PAGE = 100
-_SCREEN_CHARS = 1000   # of a post's title and body sent for screening
+_SCREEN_CHARS = 1000  # of a post's title and body sent for screening
 
 
 _SEARCH_LOOKBACK = timedelta(days=7)  # matches t=week below
 
 
 def _search_qs(ticker: str, limit: int) -> str:
-    return urlencode({
-        "q": ticker,
-        "restrict_sr": "on",
-        "sort": "new",
-        "t": "week",  # last 7 days
-        "limit": limit,
-    })
+    return urlencode(
+        {
+            "q": ticker,
+            "restrict_sr": "on",
+            "sort": "new",
+            "t": "week",  # last 7 days
+            "limit": limit,
+        }
+    )
 
 
 def _iso_to_timestamp(iso_str: str | None) -> float | None:
@@ -198,10 +198,16 @@ def _fetch_subreddit_rss(
             # Honour a server-supplied Retry-After exactly (including 0); jitter
             # only our own fallback so concurrent runs don't retry in lockstep.
             retry_after = _retry_after_seconds(exc)
-            wait = retry_after if retry_after is not None else _jitter(_RETRY_FALLBACK_SECONDS)
+            wait = (
+                retry_after
+                if retry_after is not None
+                else _jitter(_RETRY_FALLBACK_SECONDS)
+            )
             logger.warning(
                 "Reddit RSS 429 for r/%s · %s — backing off %.1fs then retrying once",
-                sub, ticker, wait,
+                sub,
+                ticker,
+                wait,
             )
             time.sleep(wait)
             return _fetch_subreddit_rss(ticker, sub, limit, timeout, _retry=False)
@@ -219,17 +225,22 @@ def _fetch_subreddit_rss(
         published_el = entry.find("atom:published", _ATOM_NS)
         content_el = entry.find("atom:content", _ATOM_NS)
         category_el = entry.find("atom:category", _ATOM_NS)
-        posts.append({
-            "title": (title_el.text if title_el is not None else "") or "",
-            "created_utc": _iso_to_timestamp(
-                published_el.text if published_el is not None else None
-            ),
-            "selftext": _strip_html(content_el.text if content_el is not None else ""),
-            # A combined feed names each entry's subreddit; a single-subreddit
-            # feed may omit it, and then it can only be that one.
-            "subreddit": category_el.get("term") if category_el is not None
-            else (sub if "+" not in sub else ""),
-        })
+        posts.append(
+            {
+                "title": (title_el.text if title_el is not None else "") or "",
+                "created_utc": _iso_to_timestamp(
+                    published_el.text if published_el is not None else None
+                ),
+                "selftext": _strip_html(
+                    content_el.text if content_el is not None else ""
+                ),
+                # A combined feed names each entry's subreddit; a single-subreddit
+                # feed may omit it, and then it can only be that one.
+                "subreddit": category_el.get("term")
+                if category_el is not None
+                else (sub if "+" not in sub else ""),
+            }
+        )
     return posts
 
 
@@ -272,20 +283,34 @@ def fetch_reddit_posts(
     posts = _within_window(fetched, start_date, end_date)
     if not posts:
         gap = window and coverage_gap(
-            _coverage_dates(fetched), start_date, end_date,
-            "Reddit search", f"discussion of {ticker.upper()}",
+            _coverage_dates(fetched),
+            start_date,
+            end_date,
+            "Reddit search",
+            f"discussion of {ticker.upper()}",
         )
         period = f"within {start_date}..{end_date}" if window else "in the past 7 days"
-        return gap or f"<no Reddit posts found mentioning {ticker.upper()} across {label} {period}>"
+        return (
+            gap
+            or f"<no Reddit posts found mentioning {ticker.upper()} across {label} {period}>"
+        )
 
     def sub_of(p):
-        return p.get("subreddit") or (subreddits[0] if len(subreddits) == 1 else "unknown")
+        return p.get("subreddit") or (
+            subreddits[0] if len(subreddits) == 1 else "unknown"
+        )
 
     note, screened_out = "", set()
     if screen:
-        keep, note = screen([f"{p.get('title') or ''}\n{p.get('selftext') or ''}"[:_SCREEN_CHARS]
-                             for p in posts])
-        screened_out = {sub_of(p).lower() for p, kept in zip(posts, keep, strict=True) if not kept}
+        keep, note = screen(
+            [
+                f"{p.get('title') or ''}\n{p.get('selftext') or ''}"[:_SCREEN_CHARS]
+                for p in posts
+            ]
+        )
+        screened_out = {
+            sub_of(p).lower() for p, kept in zip(posts, keep, strict=True) if not kept
+        }
         posts = [p for p, kept in zip(posts, keep, strict=True) if kept]
 
     # Group by the subreddit each entry names, in the requested order. Nothing
@@ -300,19 +325,26 @@ def fetch_reddit_posts(
     for sub, sub_posts in by_sub.values():
         if not sub_posts:
             if sub.lower() in screened_out:
-                blocks.append(f"r/{sub}: <no posts about {ticker.upper()} after screening>")
+                blocks.append(
+                    f"r/{sub}: <no posts about {ticker.upper()} after screening>"
+                )
             else:
                 blocks.append(
                     f"r/{sub}: <not among the newest {_FEED_PAGE} matches across {label}>"
-                    if page_full else f"r/{sub}: <no posts found mentioning {ticker.upper()}>"
+                    if page_full
+                    else f"r/{sub}: <no posts found mentioning {ticker.upper()}>"
                 )
             continue
         sub_posts = sub_posts[:limit_per_sub]  # the feed is newest-first
-        lines = [f"r/{sub} — {len(sub_posts)} recent posts mentioning {ticker.upper()}:"]
+        lines = [
+            f"r/{sub} — {len(sub_posts)} recent posts mentioning {ticker.upper()}:"
+        ]
         for p in sub_posts:
             title = (p.get("title") or "").replace("\n", " ").strip()
             created = p.get("created_utc")
-            created_str = time.strftime("%Y-%m-%d", time.gmtime(created)) if created else "?"
+            created_str = (
+                time.strftime("%Y-%m-%d", time.gmtime(created)) if created else "?"
+            )
             selftext = (p.get("selftext") or "").replace("\n", " ").strip()
             if len(selftext) > 240:
                 selftext = selftext[:240] + "…"

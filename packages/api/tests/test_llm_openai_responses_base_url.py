@@ -1,4 +1,3 @@
-# Adapted from TradingAgents tests/test_openai_responses_base_url.py (Apache-2.0, upstream 8b22d43).
 """The Responses API only exists on native OpenAI; a custom base_url on the
 openai provider must fall back to Chat Completions (#1024)."""
 

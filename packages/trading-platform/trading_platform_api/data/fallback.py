@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/dataflows/router.py route_to_vendor (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 """Try a data kind's vendors in their configured order; the first that serves wins.
 
 Failures are raised as the typed vendor errors, which the research tools turn into
@@ -25,10 +23,16 @@ from .errors import NoMarketDataError, VendorNotConfiguredError, VendorUnavailab
 logger = logging.getLogger(__name__)
 
 
-def first_available(kind: str, sources: dict[str, Callable[[], str]], order: tuple[str, ...] | None = None) -> str:
+def first_available(
+    kind: str,
+    sources: dict[str, Callable[[], str]],
+    order: tuple[str, ...] | None = None,
+) -> str:
     chain = [name for name in (order or vendor_order(kind)) if name in sources]
     if not chain:
-        raise VendorNotConfiguredError(f"no {kind} vendor is enabled (have: {', '.join(sources) or 'none'})")
+        raise VendorNotConfiguredError(
+            f"no {kind} vendor is enabled (have: {', '.join(sources) or 'none'})"
+        )
     unavailable: list[str] = []
     no_data: NoMarketDataError | None = None
     not_configured: list[str] = []

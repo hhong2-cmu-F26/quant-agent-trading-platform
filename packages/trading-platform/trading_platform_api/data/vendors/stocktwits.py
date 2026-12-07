@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/dataflows/vendors/stocktwits.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 """StockTwits public symbol-stream fetcher.
 
 StockTwits exposes a per-symbol message stream at
@@ -112,8 +110,11 @@ def fetch_stocktwits_messages(
     if not messages:
         if start_date and end_date:
             gap = coverage_gap(
-                (_created_at(m) for m in fetched), start_date, end_date,
-                "StockTwits", f"messages about ${ticker.upper()}",
+                (_created_at(m) for m in fetched),
+                start_date,
+                end_date,
+                "StockTwits",
+                f"messages about ${ticker.upper()}",
             )
             return gap or (
                 f"<no StockTwits messages for ${ticker.upper()} within "
@@ -136,7 +137,9 @@ def fetch_stocktwits_messages(
         user = (m.get("user") or {}).get("username", "?")
         entities = m.get("entities") or {}
         sentiment_obj = entities.get("sentiment") or {}
-        sentiment = sentiment_obj.get("basic") if isinstance(sentiment_obj, dict) else None
+        sentiment = (
+            sentiment_obj.get("basic") if isinstance(sentiment_obj, dict) else None
+        )
         body = _body(m).replace("\n", " ").strip()
         if len(body) > 280:
             body = body[:280] + "…"

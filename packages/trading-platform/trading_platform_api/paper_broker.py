@@ -17,12 +17,15 @@ from __future__ import annotations
 
 import json
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from .broker import BrokerGateway, ProtectiveOrderUpdate
 from .data.date_window import market_today
+from .data.files import locked
 from .models import (
     AccountState,
     BrokerOrderSnapshot,
@@ -45,8 +48,15 @@ OPEN = {BrokerOrderStatus.SUBMITTED.value, BrokerOrderStatus.PARTIALLY_FILLED.va
 
 
 class PaperGateway(BrokerGateway):
-    def __init__(self, store: Repository, state_path: str | Path, starting_cash: float = 100_000.0,
-                 expire_after_days: int = 1, spread_bps: float = 5.0, today=market_today):
+    def __init__(
+        self,
+        store: Repository,
+        state_path: str | Path,
+        starting_cash: float = 100_000.0,
+        expire_after_days: int = 1,
+        spread_bps: float = 5.0,
+        today=market_today,
+    ):
         self.store = store
         self.state_path = Path(state_path)
         self.starting_cash = float(starting_cash)
@@ -55,6 +65,21 @@ class PaperGateway(BrokerGateway):
         self._today = today
 
     # -- state ----------------------------------------------------------------
+
+    @contextmanager
+    def _book(self) -> Iterator[None]:
+        """Hold the book for one read-change-write: across threads, and across the API
+        and worker processes that share the file."""
+        self.state_path.parent.mkdir(parents=True, exist_ok=True)
+        with _LOCK, locked(self.state_path):
+            yield
+
+    def _bar_stored(self, symbol: str, day: str) -> bool:
+        """Whether ``day``'s bar is already stored, so the session has traded."""
+        return any(
+            b.timestamp.strftime("%Y-%m-%d") == day
+            for b in self.store.list_price_bars(symbol, limit=5)
+        )
 
     def _load(self) -> dict[str, Any]:
         if self.state_path.exists():
@@ -69,7 +94,7 @@ class PaperGateway(BrokerGateway):
 
     def _settled(self) -> dict[str, Any]:
         """Load the book and fill or expire every open order the stored bars now decide."""
-        with _LOCK:
+        with self._book():
             state = self._load()
             changed = False
             for order in state["orders"].values():
@@ -82,16 +107,31 @@ class PaperGateway(BrokerGateway):
                 self._save(state)
             return state
 
-    def _bars_from(self, symbol: str, day: str):
-        return [b for b in self.store.list_price_bars(symbol, limit=400)
-                if b.timestamp.strftime("%Y-%m-%d") >= day]
+    def _bars_from(self, symbol: str, day: str, after: bool = False):
+        return [
+            b
+            for b in self.store.list_price_bars(symbol, limit=400)
+            if (
+                b.timestamp.strftime("%Y-%m-%d") > day
+                if after
+                else b.timestamp.strftime("%Y-%m-%d") >= day
+            )
+        ]
 
     def _try_fill(self, state: dict[str, Any], order: dict[str, Any]) -> bool:
-        bars = self._bars_from(order["symbol"], order["placed_date"])
+        # An order placed after its day's bar was stored can't trade on that bar: the
+        # session it describes is over.
+        bars = self._bars_from(
+            order["symbol"],
+            order["placed_date"],
+            after=bool(order.get("placed_after_bar")),
+        )
         for index, bar in enumerate(bars):
             if index >= self.expire_after_days:
                 order["status"] = BrokerOrderStatus.CANCELLED.value
-                order["note"] = f"expired unfilled after {self.expire_after_days} bar(s)"
+                order["note"] = (
+                    f"expired unfilled after {self.expire_after_days} bar(s)"
+                )
                 return True
             price = self._fill_price(order, bar)
             if price is None:
@@ -108,17 +148,36 @@ class PaperGateway(BrokerGateway):
             if day <= oco["placed_date"]:
                 continue
             if bar.low <= oco["stop_loss_price"]:
-                status, price = ProtectiveOrderStatus.STOP_LOSS_FILLED, min(bar.open, oco["stop_loss_price"])
+                status, price = (
+                    ProtectiveOrderStatus.STOP_LOSS_FILLED,
+                    min(bar.open, oco["stop_loss_price"]),
+                )
             elif bar.high >= oco["take_profit_price"]:
-                status, price = ProtectiveOrderStatus.TAKE_PROFIT_FILLED, max(bar.open, oco["take_profit_price"])
+                status, price = (
+                    ProtectiveOrderStatus.TAKE_PROFIT_FILLED,
+                    max(bar.open, oco["take_profit_price"]),
+                )
             else:
                 continue
             held = state["positions"].get(oco["symbol"], {}).get("quantity", 0.0)
             quantity = min(oco["quantity"], held)
             if quantity > 0:
-                self._apply_fill(state, {"symbol": oco["symbol"], "side": OrderSide.SELL.value,
-                                         "quantity": quantity}, price, day)
-            oco.update(status=status.value, fill_price=price, filled_date=day, filled_quantity=quantity)
+                self._apply_fill(
+                    state,
+                    {
+                        "symbol": oco["symbol"],
+                        "side": OrderSide.SELL.value,
+                        "quantity": quantity,
+                    },
+                    price,
+                    day,
+                )
+            oco.update(
+                status=status.value,
+                fill_price=price,
+                filled_date=day,
+                filled_quantity=quantity,
+            )
             return True
         return False
 
@@ -132,44 +191,75 @@ class PaperGateway(BrokerGateway):
         return max(bar.open, limit) if bar.high >= limit else None
 
     @staticmethod
-    def _apply_fill(state: dict[str, Any], order: dict[str, Any], price: float, day: str) -> None:
+    def _apply_fill(
+        state: dict[str, Any], order: dict[str, Any], price: float, day: str
+    ) -> None:
         qty = order["quantity"]
-        position = state["positions"].setdefault(order["symbol"], {"quantity": 0.0, "average_price": 0.0})
+        position = state["positions"].setdefault(
+            order["symbol"], {"quantity": 0.0, "average_price": 0.0}
+        )
         if order["side"] == OrderSide.BUY.value:
             cost = position["quantity"] * position["average_price"] + qty * price
             position["quantity"] += qty
             position["average_price"] = cost / position["quantity"]
             state["cash"] -= qty * price
         else:
+            # A long-only book: a sell never fills past the shares held, so two sells
+            # reviewed before either filled can't create cash from a short.
+            qty = min(qty, position["quantity"])
+            if qty <= 1e-9:
+                if not position["quantity"]:
+                    del state["positions"][order["symbol"]]
+                order.update(
+                    status=BrokerOrderStatus.CANCELLED.value,
+                    filled_quantity=0.0,
+                    note="no shares held when the sell would have filled",
+                )
+                return
             position["quantity"] -= qty
             state["cash"] += qty * price
             if position["quantity"] <= 1e-9:
                 del state["positions"][order["symbol"]]
-        order.update(status=BrokerOrderStatus.FILLED.value, filled_quantity=qty,
-                     average_fill_price=price, filled_date=day)
+        order.update(
+            status=BrokerOrderStatus.FILLED.value,
+            filled_quantity=qty,
+            average_fill_price=price,
+            filled_date=day,
+        )
 
     def _last_close(self, symbol: str) -> float | None:
         bars = self.store.list_price_bars(symbol, limit=1)
         return bars[-1].close if bars else None
 
     def _reserved_cash(self, state: dict[str, Any]) -> float:
-        return sum(o["quantity"] * (o.get("limit_price") or self._last_close(o["symbol"]) or 0)
-                   for o in state["orders"].values()
-                   if o["status"] in OPEN and o["side"] == OrderSide.BUY.value)
+        return sum(
+            o["quantity"] * (o.get("limit_price") or self._last_close(o["symbol"]) or 0)
+            for o in state["orders"].values()
+            if o["status"] in OPEN and o["side"] == OrderSide.BUY.value
+        )
 
     # -- BrokerGateway ----------------------------------------------------------
 
     async def get_account(self) -> AccountState:
         state = self._settled()
-        holdings = sum(p["quantity"] * (self._last_close(s) or p["average_price"])
-                       for s, p in state["positions"].items())
-        return AccountState(cash=state["cash"], equity=state["cash"] + holdings,
-                            buying_power=state["cash"] - self._reserved_cash(state))
+        holdings = sum(
+            p["quantity"] * (self._last_close(s) or p["average_price"])
+            for s, p in state["positions"].items()
+        )
+        return AccountState(
+            cash=state["cash"],
+            equity=state["cash"] + holdings,
+            buying_power=state["cash"] - self._reserved_cash(state),
+        )
 
     async def get_positions(self) -> list[PortfolioPosition]:
         state = self._settled()
-        return [PortfolioPosition(symbol=s, quantity=p["quantity"], average_price=p["average_price"])
-                for s, p in sorted(state["positions"].items())]
+        return [
+            PortfolioPosition(
+                symbol=s, quantity=p["quantity"], average_price=p["average_price"]
+            )
+            for s, p in sorted(state["positions"].items())
+        ]
 
     async def get_equity_quotes(self, symbols: list[str]) -> list[EquityQuote]:
         quotes = []
@@ -178,64 +268,113 @@ class PaperGateway(BrokerGateway):
             if not bars:
                 continue
             last, half = bars[-1].close, bars[-1].close * self.spread_bps / 20_000
-            quotes.append(EquityQuote(
-                symbol=symbol, bid_price=round(last - half, 4), ask_price=round(last + half, 4),
-                last_trade_price=last, previous_close=bars[-2].close if len(bars) > 1 else None,
-                updated_at=bars[-1].timestamp, raw={"adapter": "paper", "bar_date": bars[-1].timestamp.date().isoformat()},
-            ))
+            quotes.append(
+                EquityQuote(
+                    symbol=symbol,
+                    bid_price=round(last - half, 4),
+                    ask_price=round(last + half, 4),
+                    last_trade_price=last,
+                    previous_close=bars[-2].close if len(bars) > 1 else None,
+                    updated_at=bars[-1].timestamp,
+                    raw={
+                        "adapter": "paper",
+                        "bar_date": bars[-1].timestamp.date().isoformat(),
+                    },
+                )
+            )
         return quotes
 
-    async def get_equity_tradability(self, symbols: list[str]) -> list[EquityTradability]:
-        return [EquityTradability(
-            symbol=s,
-            state=TradabilityState.TRADABLE if self._last_close(s) is not None else TradabilityState.UNKNOWN,
-            reason=None if self._last_close(s) is not None else "no stored bars to fill against",
-            raw={"adapter": "paper"},
-        ) for s in _normalize(symbols)]
+    async def get_equity_tradability(
+        self, symbols: list[str]
+    ) -> list[EquityTradability]:
+        return [
+            EquityTradability(
+                symbol=s,
+                state=TradabilityState.TRADABLE
+                if self._last_close(s) is not None
+                else TradabilityState.UNKNOWN,
+                reason=None
+                if self._last_close(s) is not None
+                else "no stored bars to fill against",
+                raw={"adapter": "paper"},
+            )
+            for s in _normalize(symbols)
+        ]
 
     async def review_equity_order(self, proposal: OrderProposal) -> BrokerReview:
         state = self._settled()
         price = proposal.limit_price or self._last_close(proposal.symbol)
         warnings: list[str] = []
         if price is None:
-            return BrokerReview(approved=False, warnings=["no stored bars to price or fill this order"],
-                                raw={"adapter": "paper"})
+            return BrokerReview(
+                approved=False,
+                warnings=["no stored bars to price or fill this order"],
+                raw={"adapter": "paper"},
+            )
         notional = price * proposal.quantity
         approved = True
         if proposal.side == OrderSide.BUY:
             available = state["cash"] - self._reserved_cash(state)
             if notional > available:
                 approved = False
-                warnings.append(f"insufficient paper buying power: need {notional:.2f}, have {available:.2f}")
+                warnings.append(
+                    f"insufficient paper buying power: need {notional:.2f}, have {available:.2f}"
+                )
         else:
-            held = state["positions"].get(proposal.symbol.upper(), {}).get("quantity", 0.0)
-            pending = sum(o["quantity"] for o in state["orders"].values()
-                          if o["status"] in OPEN and o["side"] == OrderSide.SELL.value
-                          and o["symbol"] == proposal.symbol.upper())
+            held = (
+                state["positions"].get(proposal.symbol.upper(), {}).get("quantity", 0.0)
+            )
+            pending = sum(
+                o["quantity"]
+                for o in state["orders"].values()
+                if o["status"] in OPEN
+                and o["side"] == OrderSide.SELL.value
+                and o["symbol"] == proposal.symbol.upper()
+            )
             if proposal.quantity > held - pending:
                 approved = False
-                warnings.append(f"paper account holds {held - pending:g} sellable shares")
-        return BrokerReview(approved=approved, warnings=warnings, estimated_notional=notional,
-                            raw={"adapter": "paper"})
+                warnings.append(
+                    f"paper account holds {held - pending:g} sellable shares"
+                )
+        return BrokerReview(
+            approved=approved,
+            warnings=warnings,
+            estimated_notional=notional,
+            raw={"adapter": "paper"},
+        )
 
     async def place_equity_order(self, proposal: OrderProposal) -> ExecutionReceipt:
         broker_order_id = f"paper_{proposal.id}"
-        with _LOCK:
+        today = self._today()
+        with self._book():
             state = self._load()
             if broker_order_id not in state["orders"]:
                 state["orders"][broker_order_id] = {
-                    "proposal_id": proposal.id, "symbol": proposal.symbol.upper(), "side": proposal.side.value,
-                    "quantity": proposal.quantity, "order_type": proposal.order_type.value,
-                    "limit_price": proposal.limit_price, "placed_date": self._today(),
-                    "placed_at": datetime.now(UTC).isoformat(), "status": BrokerOrderStatus.SUBMITTED.value,
-                    "filled_quantity": 0.0, "average_fill_price": None,
+                    "proposal_id": proposal.id,
+                    "symbol": proposal.symbol.upper(),
+                    "side": proposal.side.value,
+                    "quantity": proposal.quantity,
+                    "order_type": proposal.order_type.value,
+                    "limit_price": proposal.limit_price,
+                    "placed_date": today,
+                    "placed_after_bar": self._bar_stored(
+                        proposal.symbol.upper(), today
+                    ),
+                    "placed_at": datetime.now(UTC).isoformat(),
+                    "status": BrokerOrderStatus.SUBMITTED.value,
+                    "filled_quantity": 0.0,
+                    "average_fill_price": None,
                 }
                 self._save(state)
-        return ExecutionReceipt(broker_order_id=broker_order_id, status="submitted", raw={"adapter": "paper"})
+        return ExecutionReceipt(
+            broker_order_id=broker_order_id,
+            status="submitted",
+            raw={"adapter": "paper"},
+        )
 
     async def cancel_equity_order(self, broker_order_id: str) -> ExecutionReceipt:
         self._settled()  # a fill the bars already decided wins over the cancel
-        with _LOCK:
+        with self._book():
             state = self._load()
             order = state["orders"].get(broker_order_id)
             if order is None:
@@ -243,54 +382,83 @@ class PaperGateway(BrokerGateway):
             if order["status"] in OPEN:
                 order["status"] = BrokerOrderStatus.CANCELLED.value
                 self._save(state)
-            return ExecutionReceipt(broker_order_id=broker_order_id, status=order["status"],
-                                    raw={"adapter": "paper"})
+            return ExecutionReceipt(
+                broker_order_id=broker_order_id,
+                status=order["status"],
+                raw={"adapter": "paper"},
+            )
 
     async def get_equity_order(self, proposal: OrderProposal) -> BrokerOrderSnapshot:
         if not proposal.execution:
             raise ValueError("proposal has no broker order")
         order = self._settled()["orders"].get(proposal.execution.broker_order_id)
         if order is None:
-            raise ValueError(f"unknown paper order: {proposal.execution.broker_order_id}")
+            raise ValueError(
+                f"unknown paper order: {proposal.execution.broker_order_id}"
+            )
         return BrokerOrderSnapshot(
-            broker_order_id=proposal.execution.broker_order_id, proposal_id=proposal.id,
-            symbol=order["symbol"], side=proposal.side, status=BrokerOrderStatus(order["status"]),
-            submitted_quantity=order["quantity"], filled_quantity=order["filled_quantity"],
-            average_fill_price=order["average_fill_price"], raw={"adapter": "paper", **order},
+            broker_order_id=proposal.execution.broker_order_id,
+            proposal_id=proposal.id,
+            symbol=order["symbol"],
+            side=proposal.side,
+            status=BrokerOrderStatus(order["status"]),
+            submitted_quantity=order["quantity"],
+            filled_quantity=order["filled_quantity"],
+            average_fill_price=order["average_fill_price"],
+            raw={"adapter": "paper", **order},
         )
-
 
     # -- protective (OCO) exits ---------------------------------------------------
 
     supports_protective_orders = True
 
-    async def review_protective_order(self, symbol, quantity, take_profit_price, stop_loss_price) -> BrokerReview:
+    async def review_protective_order(
+        self, symbol, quantity, take_profit_price, stop_loss_price
+    ) -> BrokerReview:
         state = self._settled()
         held = state["positions"].get(symbol.upper(), {}).get("quantity", 0.0)
-        committed = sum(o["quantity"] for o in state.get("protective", {}).values()
-                        if o["symbol"] == symbol.upper() and o["status"] == ProtectiveOrderStatus.ACTIVE.value)
+        committed = sum(
+            o["quantity"]
+            for o in state.get("protective", {}).values()
+            if o["symbol"] == symbol.upper()
+            and o["status"] == ProtectiveOrderStatus.ACTIVE.value
+        )
         if quantity > held - committed + 1e-9:
-            return BrokerReview(approved=False, warnings=[f"paper account holds {held - committed:g} unprotected "
-                                                          f"shares of {symbol.upper()}"], raw={"adapter": "paper"})
+            return BrokerReview(
+                approved=False,
+                warnings=[
+                    f"paper account holds {held - committed:g} unprotected "
+                    f"shares of {symbol.upper()}"
+                ],
+                raw={"adapter": "paper"},
+            )
         return BrokerReview(approved=True, raw={"adapter": "paper"})
 
-    async def place_protective_order(self, symbol, quantity, take_profit_price, stop_loss_price,
-                                     ref_id) -> ExecutionReceipt:
+    async def place_protective_order(
+        self, symbol, quantity, take_profit_price, stop_loss_price, ref_id
+    ) -> ExecutionReceipt:
         broker_order_id = f"paper_oco_{ref_id}"
-        with _LOCK:
+        with self._book():
             state = self._load()
             book = state.setdefault("protective", {})
             if broker_order_id not in book:
                 book[broker_order_id] = {
-                    "symbol": symbol.upper(), "quantity": quantity, "take_profit_price": take_profit_price,
-                    "stop_loss_price": stop_loss_price, "placed_date": self._today(),
-                    "status": ProtectiveOrderStatus.ACTIVE.value, "fill_price": None}
+                    "symbol": symbol.upper(),
+                    "quantity": quantity,
+                    "take_profit_price": take_profit_price,
+                    "stop_loss_price": stop_loss_price,
+                    "placed_date": self._today(),
+                    "status": ProtectiveOrderStatus.ACTIVE.value,
+                    "fill_price": None,
+                }
                 self._save(state)
-        return ExecutionReceipt(broker_order_id=broker_order_id, status="active", raw={"adapter": "paper"})
+        return ExecutionReceipt(
+            broker_order_id=broker_order_id, status="active", raw={"adapter": "paper"}
+        )
 
     async def cancel_protective_order(self, broker_order_id: str) -> ExecutionReceipt:
         self._settled()  # an exit the bars already triggered wins over the cancel
-        with _LOCK:
+        with self._book():
             state = self._load()
             oco = state.get("protective", {}).get(broker_order_id)
             if oco is None:
@@ -298,20 +466,36 @@ class PaperGateway(BrokerGateway):
             if oco["status"] == ProtectiveOrderStatus.ACTIVE.value:
                 oco["status"] = ProtectiveOrderStatus.CANCELLED.value
                 self._save(state)
-            return ExecutionReceipt(broker_order_id=broker_order_id, status=oco["status"], raw={"adapter": "paper"})
+            return ExecutionReceipt(
+                broker_order_id=broker_order_id,
+                status=oco["status"],
+                raw={"adapter": "paper"},
+            )
 
     async def get_protective_order(self, broker_order_id: str) -> ProtectiveOrderUpdate:
         oco = self._settled().get("protective", {}).get(broker_order_id)
         if oco is None:
             raise ValueError(f"unknown paper protective order: {broker_order_id}")
-        return ProtectiveOrderUpdate(ProtectiveOrderStatus(oco["status"]), fill_price=oco.get("fill_price"),
-                                     raw={"adapter": "paper", **oco})
+        return ProtectiveOrderUpdate(
+            ProtectiveOrderStatus(oco["status"]),
+            fill_price=oco.get("fill_price"),
+            raw={"adapter": "paper", **oco},
+        )
 
     async def list_agent_orders(self, since) -> list[dict[str, Any]] | None:
         stamp = since.astimezone(UTC).isoformat()
-        return [{"id": oid, "symbol": o["symbol"], "side": o["side"], "quantity": str(o["quantity"]),
-                 "state": o["status"], "created_at": o.get("placed_at")}
-                for oid, o in self._settled()["orders"].items() if (o.get("placed_at") or "") >= stamp]
+        return [
+            {
+                "id": oid,
+                "symbol": o["symbol"],
+                "side": o["side"],
+                "quantity": str(o["quantity"]),
+                "state": o["status"],
+                "created_at": o.get("placed_at"),
+            }
+            for oid, o in self._settled()["orders"].items()
+            if (o.get("placed_at") or "") >= stamp
+        ]
 
 
 def _normalize(symbols: list[str]) -> list[str]:

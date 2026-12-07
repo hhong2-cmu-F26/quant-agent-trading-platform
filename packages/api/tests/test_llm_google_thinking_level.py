@@ -1,4 +1,3 @@
-# Adapted from TradingAgents tests/test_google_thinking_level.py (Apache-2.0, upstream 8b22d43).
 """Gemini thinking_level forwarding (Gemini 3.x).
 
 The catalog is Gemini 3.x only, which takes the string ``thinking_level``
@@ -16,7 +15,9 @@ from trading_platform_api.research.llm_clients.google_client import GoogleClient
 def _captured_kwargs(model, **kwargs):
     captured = {}
     with mock.patch.object(
-        __import__("trading_platform_api.research.llm_clients.google_client", fromlist=["x"]),
+        __import__(
+            "trading_platform_api.research.llm_clients.google_client", fromlist=["x"]
+        ),
         "NormalizedChatGoogleGenerativeAI",
         lambda **kw: captured.setdefault("kw", kw),
     ):

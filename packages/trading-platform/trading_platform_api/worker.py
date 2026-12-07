@@ -563,7 +563,7 @@ class ResearchTaskHandlers:
             [str(s) for s in symbols],
             str(payload["start_date"]),
             str(payload["end_date"]),
-            every_n_days=int(payload.get("every_n_days", 5)),
+            every_n_days=int(payload.get("every_n_days") or 5),
             analysts=list(analysts) if analysts else None,
         )
         return backtest_summary(record)

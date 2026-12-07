@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/agents/tools.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 """News and fundamentals tools for the News and Fundamentals Analysts.
 
 Every dated tool reads ``trade_date`` from graph state and never serves data

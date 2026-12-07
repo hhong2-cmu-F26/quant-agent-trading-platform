@@ -1,8 +1,3 @@
-# Adapted from TradingAgents tradingagents/agents/tools.py and
-# tradingagents/dataflows/vendors/yahoo/{market,snapshot}.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform: reads the platform's stored bars
-# (fetching through the vendor chain only when the store lacks them) instead of
-# a CSV cache. See third_party/README.md.
 """Market data tools for the Market Analyst, served point-in-time from the store."""
 
 from __future__ import annotations
@@ -36,14 +31,26 @@ INDICATOR_DESCRIPTIONS = {
     "atr": "ATR: average true range, for volatility-based stops and sizing.",
     "vwma": "VWMA: volume-weighted moving average.",
 }
-SNAPSHOT_INDICATORS = ("close_10_ema", "close_50_sma", "close_200_sma", "rsi", "macd", "macds",
-                       "boll", "boll_ub", "boll_lb", "atr")
+SNAPSHOT_INDICATORS = (
+    "close_10_ema",
+    "close_50_sma",
+    "close_200_sma",
+    "rsi",
+    "macd",
+    "macds",
+    "boll",
+    "boll_ub",
+    "boll_lb",
+    "atr",
+)
 # Indicators need history before the window they are reported for (200 SMA).
 WARMUP_DAYS = 400
 
 
 def _day_end(day: str) -> datetime:
-    return datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=UTC) + timedelta(days=1, microseconds=-1)
+    return datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=UTC) + timedelta(
+        days=1, microseconds=-1
+    )
 
 
 def _fmt(value) -> str:
@@ -55,7 +62,12 @@ def _fmt(value) -> str:
 
 
 class MarketDataToolkit:
-    def __init__(self, store: Repository, ingestion: BarIngestionService | None = None, auto_fetch: bool = True):
+    def __init__(
+        self,
+        store: Repository,
+        ingestion: BarIngestionService | None = None,
+        auto_fetch: bool = True,
+    ):
         self.store = store
         self.ingestion = ingestion
         self.auto_fetch = auto_fetch and ingestion is not None
@@ -70,12 +82,21 @@ class MarketDataToolkit:
             day = bar.timestamp.date().isoformat()
             if day < start:
                 break
-            rows.append({"Date": day, "Open": bar.open / split_factor, "High": bar.high / split_factor,
-                         "Low": bar.low / split_factor, "Close": bar.close / split_factor,
-                         "Volume": bar.volume * split_factor})
+            rows.append(
+                {
+                    "Date": day,
+                    "Open": bar.open / split_factor,
+                    "High": bar.high / split_factor,
+                    "Low": bar.low / split_factor,
+                    "Close": bar.close / split_factor,
+                    "Volume": bar.volume * split_factor,
+                }
+            )
             if bar.price_basis == "as_traded" and bar.split_ratio is not None:
                 split_factor *= bar.split_ratio
-        return pd.DataFrame(reversed(rows), columns=["Date", "Open", "High", "Low", "Close", "Volume"])
+        return pd.DataFrame(
+            reversed(rows), columns=["Date", "Open", "High", "Low", "Close", "Volume"]
+        )
 
     def _bars(self, symbol: str, start: str, end: str):
         bars = self.store.list_price_bars(symbol, limit=5_000, as_of=_day_end(end))
@@ -101,24 +122,34 @@ class MarketDataToolkit:
         df = self.frame(symbol, start_date, end_date)
         if df.empty:
             return f"<no stored price data for {symbol} between {start_date} and {end_date}: unavailable, not flat>"
-        header = (f"# Daily OHLCV for {symbol.upper()} from {start_date} to {end_date}\n"
-                  f"# Rows: {len(df)}; adjusted for known splits through {end_date}\n\n")
+        header = (
+            f"# Daily OHLCV for {symbol.upper()} from {start_date} to {end_date}\n"
+            f"# Rows: {len(df)}; adjusted for known splits through {end_date}\n\n"
+        )
         return header + df.to_csv(index=False)
 
-    def indicators(self, symbol: str, indicator: str, curr_date: str, look_back_days: int = 30) -> str:
+    def indicators(
+        self, symbol: str, indicator: str, curr_date: str, look_back_days: int = 30
+    ) -> str:
         from stockstats import wrap
 
         names = [i.strip().lower() for i in indicator.split(",") if i.strip()]
         unknown = [n for n in names if n not in INDICATOR_DESCRIPTIONS]
         if unknown or not names:
-            return (f"Unsupported indicator(s) {unknown or indicator!r}. "
-                    f"Choose from: {', '.join(INDICATOR_DESCRIPTIONS)}")
-        warm_start = (datetime.strptime(curr_date, "%Y-%m-%d") - timedelta(days=WARMUP_DAYS)).strftime("%Y-%m-%d")
+            return (
+                f"Unsupported indicator(s) {unknown or indicator!r}. "
+                f"Choose from: {', '.join(INDICATOR_DESCRIPTIONS)}"
+            )
+        warm_start = (
+            datetime.strptime(curr_date, "%Y-%m-%d") - timedelta(days=WARMUP_DAYS)
+        ).strftime("%Y-%m-%d")
         df = self.frame(symbol, warm_start, curr_date)
         if df.empty:
             return f"<no stored price data for {symbol} up to {curr_date}: indicators unavailable>"
         stats = wrap(df.copy())
-        window_start = (datetime.strptime(curr_date, "%Y-%m-%d") - timedelta(days=look_back_days)).strftime("%Y-%m-%d")
+        window_start = (
+            datetime.strptime(curr_date, "%Y-%m-%d") - timedelta(days=look_back_days)
+        ).strftime("%Y-%m-%d")
         sections = []
         for name in names:
             values = stats[name]
@@ -133,28 +164,59 @@ class MarketDataToolkit:
     def snapshot(self, symbol: str, curr_date: str, look_back_days: int = 30) -> str:
         from stockstats import wrap
 
-        warm_start = (datetime.strptime(curr_date, "%Y-%m-%d") - timedelta(days=WARMUP_DAYS)).strftime("%Y-%m-%d")
+        warm_start = (
+            datetime.strptime(curr_date, "%Y-%m-%d") - timedelta(days=WARMUP_DAYS)
+        ).strftime("%Y-%m-%d")
         df = self.frame(symbol, warm_start, curr_date)
         if df.empty:
             return f"<no stored price data for {symbol} up to {curr_date}: snapshot unavailable>"
         stats = wrap(df.copy())
         latest = df.iloc[-1]
-        lines = [f"## Verified market data snapshot for {symbol.upper()}", "",
-                 f"- Requested analysis date: {curr_date}", f"- Latest trading row used: {latest['Date']}",
-                 "- Rows after the requested analysis date are excluded.", "",
-                 "### Latest verified OHLCV row", "", "| Field | Value |", "|---|---:|"]
-        lines += [f"| {f} | {_fmt(float(latest[f]))} |" for f in ("Open", "High", "Low", "Close", "Volume")]
-        lines += ["", "### Verified technical indicators (latest row)", "", "| Indicator | Value |", "|---|---:|"]
+        lines = [
+            f"## Verified market data snapshot for {symbol.upper()}",
+            "",
+            f"- Requested analysis date: {curr_date}",
+            f"- Latest trading row used: {latest['Date']}",
+            "- Rows after the requested analysis date are excluded.",
+            "",
+            "### Latest verified OHLCV row",
+            "",
+            "| Field | Value |",
+            "|---|---:|",
+        ]
+        lines += [
+            f"| {f} | {_fmt(float(latest[f]))} |"
+            for f in ("Open", "High", "Low", "Close", "Volume")
+        ]
+        lines += [
+            "",
+            "### Verified technical indicators (latest row)",
+            "",
+            "| Indicator | Value |",
+            "|---|---:|",
+        ]
         for name in SNAPSHOT_INDICATORS:
             try:
                 lines.append(f"| {name} | {_fmt(float(stats[name].iloc[-1]))} |")
             except Exception as exc:  # noqa: BLE001 - one bad indicator must not sink the snapshot
                 lines.append(f"| {name} | N/A ({type(exc).__name__}) |")
         recent = df.tail(max(1, min(int(look_back_days), 30)))
-        lines += ["", f"### Recent verified closes (last {len(recent)} rows)", "", "| Date | Close |", "|---|---:|"]
-        lines += [f"| {d} | {_fmt(float(c))} |" for d, c in zip(recent["Date"], recent["Close"])]
-        lines += ["", "Use this snapshot as the source of truth for exact price and indicator claims; "
-                      "flag conflicts with other tool output rather than reconciling them."]
+        lines += [
+            "",
+            f"### Recent verified closes (last {len(recent)} rows)",
+            "",
+            "| Date | Close |",
+            "|---|---:|",
+        ]
+        lines += [
+            f"| {d} | {_fmt(float(c))} |"
+            for d, c in zip(recent["Date"], recent["Close"])
+        ]
+        lines += [
+            "",
+            "Use this snapshot as the source of truth for exact price and indicator claims; "
+            "flag conflicts with other tool output rather than reconciling them.",
+        ]
         return "\n".join(lines)
 
     # -- LangChain tools ------------------------------------------------------------
@@ -175,14 +237,21 @@ class MarketDataToolkit:
 
         @tool
         def get_indicators(
-            indicator: Annotated[str, "A technical indicator name such as 'rsi' or 'macd'"],
+            indicator: Annotated[
+                str, "A technical indicator name such as 'rsi' or 'macd'"
+            ],
             curr_date: Annotated[str, "The current trading date, yyyy-mm-dd"],
             look_back_days: Annotated[int, "How many days of values to return"] = 30,
             symbol: Annotated[str, InjectedState("company_of_interest")] = "",
             trade_date: Annotated[str, InjectedState("trade_date")] = "",
         ) -> str:
             """Retrieve values of one technical indicator for the instrument under analysis."""
-            return toolkit.indicators(symbol, indicator, as_of(curr_date, trade_date) or trade_date, look_back_days)
+            return toolkit.indicators(
+                symbol,
+                indicator,
+                as_of(curr_date, trade_date) or trade_date,
+                look_back_days,
+            )
 
         @tool
         def get_verified_market_snapshot(
@@ -193,6 +262,8 @@ class MarketDataToolkit:
         ) -> str:
             """Ground-truth snapshot: latest OHLCV row, common indicators and recent closes.
             Call it before making exact price or indicator claims."""
-            return toolkit.snapshot(symbol, as_of(curr_date, trade_date) or trade_date, look_back_days)
+            return toolkit.snapshot(
+                symbol, as_of(curr_date, trade_date) or trade_date, look_back_days
+            )
 
         return (get_stock_data, get_indicators, get_verified_market_snapshot)

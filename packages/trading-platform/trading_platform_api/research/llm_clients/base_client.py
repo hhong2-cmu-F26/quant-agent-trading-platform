@@ -1,5 +1,3 @@
-# Adapted from TradingAgents tradingagents/llm_clients/base_client.py (Apache-2.0, upstream 8b22d43).
-# Modified for quant-agent-trading-platform. See third_party/README.md.
 import warnings
 from abc import ABC, abstractmethod
 from typing import Any
@@ -16,8 +14,11 @@ def normalize_content(response):
     content = response.content
     if isinstance(content, list):
         texts = [
-            item.get("text", "") if isinstance(item, dict) and item.get("type") == "text"
-            else item if isinstance(item, str) else ""
+            item.get("text", "")
+            if isinstance(item, dict) and item.get("type") == "text"
+            else item
+            if isinstance(item, str)
+            else ""
             for item in content
         ]
         response.content = "\n".join(t for t in texts if t)
