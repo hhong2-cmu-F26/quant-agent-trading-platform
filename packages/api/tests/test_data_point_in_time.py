@@ -2,8 +2,17 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from trading_platform_api.data.date_window import as_of, as_of_window, in_window, is_historical
-from trading_platform_api.data.errors import NoMarketDataError, VendorError, VendorUnavailableError
+from trading_platform_api.data.date_window import (
+    as_of,
+    as_of_window,
+    in_window,
+    is_historical,
+)
+from trading_platform_api.data.errors import (
+    NoMarketDataError,
+    VendorError,
+    VendorUnavailableError,
+)
 from trading_platform_api.data.symbols import normalize_symbol, safe_ticker_component
 
 
@@ -15,8 +24,14 @@ def test_as_of_clamps_future_dates_to_trade_date():
 
 
 def test_as_of_window_moves_future_window_back_keeping_length():
-    assert as_of_window("2025-03-10", "2025-03-20", "2025-03-05") == ("2025-02-23", "2025-03-05")
-    assert as_of_window("2025-02-01", "2025-03-20", "2025-03-05") == ("2025-02-01", "2025-03-05")
+    assert as_of_window("2025-03-10", "2025-03-20", "2025-03-05") == (
+        "2025-02-23",
+        "2025-03-05",
+    )
+    assert as_of_window("2025-02-01", "2025-03-20", "2025-03-05") == (
+        "2025-02-01",
+        "2025-03-05",
+    )
 
 
 def test_in_window_is_half_open_and_drops_undated_items_from_past_windows():
@@ -30,7 +45,9 @@ def test_in_window_is_half_open_and_drops_undated_items_from_past_windows():
 
 def test_is_historical():
     assert is_historical("2000-01-01")
-    assert not is_historical((datetime.now(UTC) + timedelta(days=2)).strftime("%Y-%m-%d"))
+    assert not is_historical(
+        (datetime.now(UTC) + timedelta(days=2)).strftime("%Y-%m-%d")
+    )
 
 
 def test_error_hierarchy():
@@ -46,3 +63,13 @@ def test_symbol_normalization_and_safety():
     for bad in ("../etc", "a/b", ""):
         with pytest.raises(ValueError):
             safe_ticker_component(bad)
+
+
+def test_today_is_the_market_date_not_the_host_date(monkeypatch):
+    # 7:30 PM in New York is already the next day in UTC; today's run must not look historical.
+    from trading_platform_api.data import date_window
+
+    monkeypatch.setattr(date_window, "market_today", lambda: "2026-12-06")
+    assert date_window.get_current_date() == "2026-12-06"
+    assert not date_window.is_historical("2026-12-06")
+    assert date_window.is_historical("2026-12-05")
