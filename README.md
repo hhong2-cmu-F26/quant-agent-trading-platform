@@ -516,8 +516,13 @@ Robinhood sign-in folder in your home directory is mounted into the API and
 worker, read-write because refresh tokens rotate; the keychain option doesn't
 reach into containers, so use the file there. The dashboard's API address is
 fixed when the image is built (`NEXT_PUBLIC_API_BASE_URL`, default
-`http://localhost:8000`). Paste the API token into the dashboard as
-`localStorage.tradingPlatformApiToken`.
+`http://localhost:8000`), and so is its API token: Compose builds it with
+`TRADING_PLATFORM_API_TOKEN` from `.env`, so it signs requests with no manual step.
+Rebuild (`docker compose up --build`) after changing the token. Anyone who can load
+the dashboard can read that token, so Compose binds the API and dashboard ports to
+`127.0.0.1`. To reach them from other machines, set `PLATFORM_BIND_ADDRESS=0.0.0.0`
+and `DASHBOARD_API_TOKEN=` (empty) in `.env`, rebuild, and paste the token into each
+browser as `localStorage.tradingPlatformApiToken` instead.
 
 On Linux, create the sign-in folder yourself before the first `docker compose up`
 and give it to the containers' user (uid 10001). If it is missing, Docker creates

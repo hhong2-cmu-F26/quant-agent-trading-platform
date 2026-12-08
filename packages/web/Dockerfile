@@ -4,9 +4,12 @@ COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
 # The browser calls the API directly, so its public address is baked in at build time.
-# The API token is not: paste it into the dashboard (localStorage.tradingPlatformApiToken).
+# The API token is baked in too when given (Compose passes TRADING_PLATFORM_API_TOKEN), so
+# anyone who can load the dashboard can read it; leave it empty to paste it into the
+# browser instead (localStorage.tradingPlatformApiToken), which takes precedence.
 ARG NEXT_PUBLIC_API_BASE_URL=http://localhost:8000
-ENV NEXT_PUBLIC_API_BASE_URL=$NEXT_PUBLIC_API_BASE_URL
+ARG NEXT_PUBLIC_API_TOKEN=
+ENV NEXT_PUBLIC_API_BASE_URL=$NEXT_PUBLIC_API_BASE_URL     NEXT_PUBLIC_API_TOKEN=$NEXT_PUBLIC_API_TOKEN
 RUN npm run build
 
 FROM node:22-alpine
