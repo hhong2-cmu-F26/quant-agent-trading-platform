@@ -553,19 +553,21 @@ machine only), and rebuilds on every saved change until Ctrl+C, which also remov
 the deployment. `deploy/k8s/dev.ps1 run` deploys once and leaves it running;
 `deploy/k8s/dev.ps1 delete` removes it.
 
-`.env` becomes the `platform-env` Secret on every deploy, so write each value on its
-own line without a trailing comment, and set `TRADING_PLATFORM_API_TOKEN` (the
-dashboard is built with it) and `TRADING_PLATFORM_BROKER_GATEWAY` (the code's default
-is `mock`). The database, data cache and Robinhood sign-in file live on the
-`platform-data` volume, which stays when the deployment is removed (delete it with
-`kubectl delete namespace quant-platform`). To use Robinhood,
-sign in on this machine first (`python -m trading_platform_api.broker.mcp.login`,
-with the default file store rather than the keychain),
-then copy the file onto the volume once; rotated refresh tokens are saved there:
+Each time it starts, the script turns `.env` into the `platform-env` Secret, reading
+it as Compose does (the last value of a key wins, trailing comments are dropped), so
+rerun it after changing `.env`. Set `TRADING_PLATFORM_API_TOKEN` (the dashboard is
+built with it) and `TRADING_PLATFORM_BROKER_GATEWAY` (the code's default is `mock`).
 
-```powershell
-kubectl -n quant-platform cp "$HOME/.quant-agent-trading-platform/robinhood_mcp.json" "$(kubectl -n quant-platform get pod -l app=api -o name | ForEach-Object { $_ -replace 'pod/', '' }):/data/robinhood_mcp.json"
-```
+The database, data cache and Robinhood sign-in file live on the `platform-data`
+volume, which stays when the deployment is removed (delete it with
+`kubectl delete namespace quant-platform`). With
+`TRADING_PLATFORM_BROKER_GATEWAY=robinhood_mcp`, the script copies your sign-in
+(`~/.quant-agent-trading-platform/robinhood_mcp.json`, from
+`python -m trading_platform_api.broker.mcp.login` with the default file store) onto
+the volume when it isn't there yet. Robinhood rotates the refresh token on every
+use, so don't run Compose and Kubernetes against Robinhood at the same time: the
+first to refresh leaves the other with a dead token, and you have to sign in again.
+`deploy/k8s/dev.ps1 -Paper` runs the cluster on the paper broker whatever `.env` says.
 
 ## Continuous integration
 

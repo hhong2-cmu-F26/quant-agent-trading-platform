@@ -2,15 +2,17 @@
 #   deploy/k8s/dev.ps1          rebuild and redeploy on every change, until Ctrl+C
 #   deploy/k8s/dev.ps1 run      build and deploy once, then exit
 #   deploy/k8s/dev.ps1 delete   remove it from the cluster (the data volume stays)
+#   -Paper                      use the paper broker whatever .env says
 # Rerun it after changing .env: the settings are loaded when it starts.
-param([ValidateSet("dev", "run", "delete")][string]$Mode = "dev")
+param([ValidateSet("dev", "run", "delete")][string]$Mode = "dev", [switch]$Paper)
 $ErrorActionPreference = "Stop"
 Set-Location (Resolve-Path "$PSScriptRoot/../..")
 $kube = @("--context", "docker-desktop", "-n", "quant-platform")
 
 function Read-DotEnv([string]$Path) {
     # Read the way Docker Compose does: the last value of a key wins, quotes are
-    # removed, and an unquoted value ends at " #".
+    # removed, and an unquoted value ends at " #". Empty values are left out, so
+    # the code's defaults apply.
     $settings = [ordered]@{}
     foreach ($line in Get-Content $Path) {
         if ($line -notmatch '^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$') { continue }
@@ -19,6 +21,7 @@ function Read-DotEnv([string]$Path) {
         else { $value = ($value -replace '\s+#.*$', '').Trim() }
         $settings[$Matches[1]] = $value
     }
+    foreach ($key in @($settings.Keys)) { if (-not $settings[$key]) { $settings.Remove($key) } }
     $settings
 }
 
@@ -26,6 +29,10 @@ if ($Mode -eq "delete") { skaffold delete; exit $LASTEXITCODE }
 if (-not (Test-Path .env)) { throw ".env is missing in $(Get-Location); see README.md, 'Run on Kubernetes'." }
 $settings = Read-DotEnv .env
 if (-not $settings["TRADING_PLATFORM_API_TOKEN"]) { throw "Set TRADING_PLATFORM_API_TOKEN in .env." }
+if ($Paper) { $settings["TRADING_PLATFORM_BROKER_GATEWAY"] = "paper" }
+$robinhood = $settings["TRADING_PLATFORM_BROKER_GATEWAY"] -in @("robinhood_mcp", "mcp", "robinhood")
+# Set only for Robinhood: with a sign-in path set, market data tries Robinhood too.
+if ($robinhood) { $settings["ROBINHOOD_MCP_REFRESH_TOKEN_PATH"] = "/data/robinhood_mcp.json" }
 # Skaffold builds the dashboard with the token from the environment.
 $env:TRADING_PLATFORM_API_TOKEN = $settings["TRADING_PLATFORM_API_TOKEN"]
 
@@ -42,6 +49,41 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Couldn't save the settings from .env as a Secret." }
 } finally { Remove-Item $envFile }
 Write-Host $result
+
+function Copy-RobinhoodSignIn {
+    # The API and worker read the sign-in from the data volume. Copy it there only
+    # when it is missing: Robinhood rotates the refresh token on every use, so the
+    # copy on the volume is the newer one once the cluster has used it.
+    $local = Join-Path $HOME ".quant-agent-trading-platform/robinhood_mcp.json"
+    if (-not (Test-Path $local)) {
+        Write-Warning "No Robinhood sign-in at $local; run python -m trading_platform_api.broker.mcp.login first."
+        return
+    }
+    @"
+apiVersion: v1
+kind: Pod
+metadata: {name: copy-signin, namespace: quant-platform}
+spec:
+  restartPolicy: Never
+  containers:
+    - {name: copy, image: busybox:1.37, command: [sleep, "300"], volumeMounts: [{name: data, mountPath: /data}]}
+  volumes:
+    - {name: data, persistentVolumeClaim: {claimName: platform-data}}
+"@ | kubectl --context docker-desktop apply -f - | Out-Null
+    try {
+        kubectl @kube wait --for=condition=Ready pod/copy-signin --timeout=120s | Out-Null
+        kubectl @kube exec copy-signin -- test -f /data/robinhood_mcp.json
+        if ($LASTEXITCODE -eq 0) { return }
+        # kubectl cp reads "C:" as a pod name, so copy from inside the folder.
+        Push-Location (Split-Path $local)
+        try { kubectl @kube cp robinhood_mcp.json copy-signin:/data/robinhood_mcp.json }
+        finally { Pop-Location }
+        kubectl @kube exec copy-signin -- sh -c "chown 10001 /data/robinhood_mcp.json && chmod 600 /data/robinhood_mcp.json"
+        Write-Host "Copied the Robinhood sign-in onto the data volume."
+    } finally { kubectl @kube delete pod copy-signin --wait=false | Out-Null }
+}
+if ($robinhood) { Copy-RobinhoodSignIn }
+
 # Running pods read the Secret only when they start.
 if ($result -match 'configured') { kubectl @kube rollout restart deployment *> $null }
 

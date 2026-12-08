@@ -26,7 +26,6 @@ spec:
           env:
             - {name: TRADING_PLATFORM_DB_PATH, value: /data/platform.db}
             - {name: TRADING_PLATFORM_DATA_CACHE_DIR, value: /data/cache}
-            - {name: ROBINHOOD_MCP_REFRESH_TOKEN_PATH, value: /data/robinhood_mcp.json}
           volumeMounts: [{name: data, mountPath: /data}]
           readinessProbe:
             httpGet: {path: /dashboard/summary, port: 8000}
