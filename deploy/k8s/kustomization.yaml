@@ -3,8 +3,8 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: quant-platform
-# namespace.yaml and storage.yaml are applied by Skaffold's deploy hook instead, so
-# removing the deployment (Ctrl+C, `skaffold delete`) keeps the namespace and data.
+# dev.ps1 applies namespace.yaml and storage.yaml instead, so removing the
+# deployment (Ctrl+C, `skaffold delete`) keeps the namespace and data.
 resources:
   - api.yaml
   - worker.yaml

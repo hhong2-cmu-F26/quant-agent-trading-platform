@@ -1,5 +1,6 @@
 # Local Kubernetes: builds the three images and redeploys them on each change.
-# Start it with deploy/k8s/dev.ps1 (it loads .env first); see README.md,
+# Start it with deploy/k8s/dev.ps1, which also creates the namespace, the data
+# volume and the settings Secret from .env; see README.md,
 # "Run on Kubernetes". Images stay in the local Docker engine; nothing is pushed.
 apiVersion: skaffold/v4beta11
 kind: Config
@@ -37,16 +38,6 @@ deploy:
   kubeContext: docker-desktop
   kubectl:
     defaultNamespace: quant-platform
-    hooks:
-      before:
-        # The namespace and data volume outlive the deployment, and the settings
-        # come from .env as a Secret, rebuilt on every deploy.
-        - host:
-            command: ["kubectl", "--context", "docker-desktop", "apply", "-f", "deploy/k8s/namespace.yaml", "-f", "deploy/k8s/storage.yaml"]
-        - host:
-            command: ["kubectl", "--context", "docker-desktop", "-n", "quant-platform", "delete", "secret", "platform-env", "--ignore-not-found"]
-        - host:
-            command: ["kubectl", "--context", "docker-desktop", "-n", "quant-platform", "create", "secret", "generic", "platform-env", "--from-env-file=.env"]
 portForward:
   # Bound to this machine only: the dashboard carries the API token.
   - resourceType: service
