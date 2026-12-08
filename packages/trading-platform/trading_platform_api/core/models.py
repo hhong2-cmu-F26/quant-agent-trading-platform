@@ -445,6 +445,10 @@ class DecisionOutcome(BaseModel):
     benchmark_return: float
     alpha_return: float
     resolution_date: str
+    # The close the position was entered at: the trade date's own for a run that
+    # finished before the close, else the next one. None for outcomes settled
+    # before the entry was recorded, which all entered at the trade date's close.
+    entry_date: str | None = None
     reflection: str = ""
     settled_at: datetime = Field(default_factory=utc_now)
 

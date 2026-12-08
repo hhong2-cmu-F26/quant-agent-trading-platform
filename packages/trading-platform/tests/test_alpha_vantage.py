@@ -171,6 +171,37 @@ def test_request_error_message_carries_no_key(monkeypatch):
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    "body",
+    [
+        '{"Note": "Thank you for using key k-secret. API call frequency is 5 calls per minute."}',
+        '{"Information": "the apikey k-secret is invalid or missing."}',
+    ],
+)
+def test_a_notice_echoing_the_key_never_carries_it(monkeypatch, body):
+    """Alpha Vantage can echo the key in its notices; error text reaches logs."""
+    monkeypatch.setenv("ALPHA_VANTAGE_API_KEY", "k-secret")
+    monkeypatch.setattr(net.requests, "get", _patched_get(body))
+    with pytest.raises(
+        (av.AlphaVantageRateLimitError, av.AlphaVantageNotConfiguredError)
+    ) as raised:
+        av._make_api_request("TIME_SERIES_DAILY", {"symbol": "AAPL"})
+    assert "k-secret" not in str(raised.value)
+
+
+@pytest.mark.unit
+def test_a_rejected_request_is_unavailable_not_data(monkeypatch):
+    from trading_platform_api.data.errors import VendorUnavailableError
+
+    monkeypatch.setenv("ALPHA_VANTAGE_API_KEY", "k-secret")
+    body = '{"Error Message": "Invalid API call for apikey k-secret."}'
+    monkeypatch.setattr(net.requests, "get", _patched_get(body))
+    with pytest.raises(VendorUnavailableError) as raised:
+        av._make_api_request("TIME_SERIES_DAILY", {"symbol": "NOPE"})
+    assert "k-secret" not in str(raised.value)
+
+
+@pytest.mark.unit
 def test_the_news_window_includes_the_analysis_day(monkeypatch):
     """time_to was midnight at the start of the end date, so everything
     published during the analysis day, the most decision-relevant day, was

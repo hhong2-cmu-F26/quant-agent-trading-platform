@@ -16,7 +16,7 @@ from typing import Annotated, Any
 from langchain_core.tools import tool
 from langgraph.prebuilt import InjectedState
 
-from ...data.date_window import DateRange, as_of, as_of_window, is_historical
+from ...data.date_window import DateRange, as_of, is_historical, serve_window
 from ...data.documents import stored_fundamentals, stored_news
 from ...data.errors import NoMarketDataError, VendorError
 from ...data.fallback import first_available
@@ -147,6 +147,29 @@ def guarded(name: str, call: Callable[[], str]) -> str:
         return f"<{name}: data vendor unavailable ({exc}); do not infer anything from its absence>"
 
 
+def _news(
+    store: Repository | None, sources: DataSources, ticker: str, window: tuple
+) -> str:
+    """Stored articles for ``ticker`` in ``window`` first, else the news vendors."""
+    start, end = window
+    stored = stored_news(store, ticker, start, end) if store is not None else None
+    if stored:
+        return stored
+    return guarded(
+        "get_news",
+        lambda: sources.call(
+            "news",
+            {
+                "yfinance": lambda: sources.yahoo.news(ticker, start, end),
+                "alpha_vantage": lambda: sources.alpha_vantage.get_news(
+                    ticker, start, end
+                ),
+            },
+            sources.news_order("news", end),
+        ),
+    )
+
+
 def build_news_tools(
     vendor: YahooResearchVendor,
     sources: DataSources | None = None,
@@ -163,22 +186,11 @@ def build_news_tools(
         trade_date: Annotated[str, InjectedState("trade_date")] = "",
     ) -> str:
         """Retrieve recent news articles about the instrument under analysis."""
-        start, end = as_of_window(start_date, end_date, trade_date)
-        stored = stored_news(store, ticker, start, end) if store is not None else None
-        if stored:
-            return stored
-        return guarded(
+        return serve_window(
             "get_news",
-            lambda: sources.call(
-                "news",
-                {
-                    "yfinance": lambda: sources.yahoo.news(ticker, start, end),
-                    "alpha_vantage": lambda: sources.alpha_vantage.get_news(
-                        ticker, start, end
-                    ),
-                },
-                sources.news_order("news", end),
-            ),
+            (start_date, end_date),
+            trade_date,
+            lambda start, end: _news(store, sources, ticker, (start, end)),
         )
 
     @tool

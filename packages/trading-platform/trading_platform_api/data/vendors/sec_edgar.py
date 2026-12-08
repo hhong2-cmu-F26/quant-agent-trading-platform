@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import time
 from dataclasses import dataclass
@@ -306,11 +307,23 @@ def _row(label: str, line: tuple[dict, str], chosen: dict, periods: list) -> str
         cells.append(
             ""
             if value is None
-            else f"{value / 1e6:.0f}"
+            else _millions(value)
             if unit == "USD"
             else f"{value:.2f}"
         )
     return ",".join([name] + cells)
+
+
+def _millions(value: float) -> str:
+    """USD in millions; under a million, three significant digits, so it isn't 0.
+
+    Plain numbers: a thousands separator would split the CSV field (upstream
+    TradingAgents #1589).
+    """
+    millions = value / 1e6
+    if not math.isfinite(millions) or millions == 0 or abs(millions) >= 1:
+        return f"{millions:.0f}"
+    return f"{millions:.{2 - math.floor(math.log10(abs(millions)))}f}"
 
 
 def get_balance_sheet(

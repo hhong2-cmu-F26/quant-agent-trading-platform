@@ -111,6 +111,10 @@ def _make_api_request(function_name: str, params: dict) -> dict | str:
     # "API key" ("your API key ... 25 requests per day").
     notice = response_json.get("Information") or response_json.get("Note")
     if notice:
+        # Alpha Vantage can echo the key in its notices, and error text reaches
+        # logs and reports (upstream TradingAgents 97b79e0).
+        if api_key:
+            notice = notice.replace(api_key, "***")
         low = notice.lower()
         if any(
             m in low
@@ -125,6 +129,14 @@ def _make_api_request(function_name: str, params: dict) -> dict | str:
             raise AlphaVantageNotConfiguredError(
                 f"Alpha Vantage API key invalid or missing: {notice}"
             )
+
+    # A request Alpha Vantage rejects (an unknown symbol or function) is no data,
+    # not a payload to serve (upstream TradingAgents #1442).
+    rejection = response_json.get("Error Message")
+    if rejection:
+        if api_key:
+            rejection = rejection.replace(api_key, "***")
+        raise VendorUnavailableError(f"Alpha Vantage rejected the request: {rejection}")
 
     return response_text
 

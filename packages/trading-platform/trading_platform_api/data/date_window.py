@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -103,14 +104,18 @@ def as_of(requested: str | None, trade_date: str) -> str | None:
     """The date a tool serves: the model's date, but never later than the run's.
 
     A model can omit the date or pass today's instead of the analysis date, which
-    would walk past every point-in-time guard behind the tool. An empty
-    ``trade_date`` (a direct call outside a graph run) passes the request through.
+    would walk past every point-in-time guard behind the tool. A date is served in
+    its canonical form, since "2026-7-3" compares as later than "2026-07-23"
+    (upstream TradingAgents #1488). An empty ``trade_date`` (a direct call outside
+    a graph run) passes the request through.
     """
-    if not trade_date:
-        return requested
     parsed = _parse(requested)
+    if not trade_date:
+        return requested if parsed is None else f"{parsed:%Y-%m-%d}"
     return (
-        requested if parsed is not None and parsed <= _parse(trade_date) else trade_date
+        f"{parsed:%Y-%m-%d}"
+        if parsed is not None and parsed <= _parse(trade_date)
+        else trade_date
     )
 
 
@@ -118,15 +123,46 @@ def as_of_window(start_date: str, end_date: str, trade_date: str) -> tuple[str, 
     """``[start, end]`` with its end clamped to the run date.
 
     A window wholly after the run date keeps its length and moves back to end there.
+    An unreadable end reads as the run date, but no window can be guessed from an
+    unreadable start or from a start after the end, so those raise ValueError for
+    the tool to send back to the model (upstream TradingAgents #1476, #1595).
     """
-    end = as_of(end_date, trade_date)
     start, old_end = _parse(start_date), _parse(end_date)
-    if end == end_date or start is None or start <= _parse(end):
-        return start_date, end
+    if start is None:
+        raise ValueError(
+            f"start_date {start_date!r} is not a date; give it as YYYY-MM-DD"
+        )
+    if old_end is not None and start > old_end:
+        raise ValueError(
+            f"start_date {start_date} is after end_date {end_date}; "
+            "give the earlier date first"
+        )
+    end = as_of(end_date, trade_date)
+    end_dt = _parse(end)
+    if end_dt is None or end_dt == old_end or start <= end_dt:
+        return f"{start:%Y-%m-%d}", end
     span = (
         (old_end - start) if old_end is not None and old_end >= start else timedelta(0)
     )
-    return f"{_parse(end) - span:%Y-%m-%d}", end
+    return f"{end_dt - span:%Y-%m-%d}", end
+
+
+def serve_window(
+    name: str,
+    window: tuple[str, str],
+    trade_date: str,
+    serve: Callable[[str, str], str],
+) -> str:
+    """``serve`` over the clamped ``(start, end)`` window, or a note the tool sends back to the model.
+
+    An exception out of a tool would end the run, so a window ``as_of_window``
+    can't read is answered in text, for the model to correct and ask again.
+    """
+    try:
+        start, end = as_of_window(*window, trade_date)
+    except ValueError as exc:
+        return f"<{name}: {exc}>"
+    return serve(start, end)
 
 
 def withhold_live_profile(as_of_date: str | None, label: str) -> str | None:
