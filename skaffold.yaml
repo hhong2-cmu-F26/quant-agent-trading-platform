@@ -1,0 +1,63 @@
+# Local Kubernetes: builds the three images and redeploys them on each change.
+# Start it with deploy/k8s/dev.ps1 (it loads .env first); see README.md,
+# "Run on Kubernetes". Images stay in the local Docker engine; nothing is pushed.
+apiVersion: skaffold/v4beta11
+kind: Config
+metadata:
+  name: quant-agent-trading-platform
+build:
+  local:
+    push: false
+    useBuildkit: true
+  artifacts:
+    - image: platform-api
+      context: .
+      docker:
+        dockerfile: packages/trading-platform/Dockerfile
+        target: api
+        buildArgs: &python-args
+          INSTALL_PROVIDERS: "1"
+    - image: platform-worker
+      context: .
+      docker:
+        dockerfile: packages/trading-platform/Dockerfile
+        target: worker
+        buildArgs: *python-args
+    - image: platform-web
+      context: packages/web
+      docker:
+        buildArgs:
+          NEXT_PUBLIC_API_BASE_URL: http://localhost:8000
+          # From the shell (dev.ps1 loads .env); see packages/web/Dockerfile.
+          NEXT_PUBLIC_API_TOKEN: "{{.TRADING_PLATFORM_API_TOKEN}}"
+manifests:
+  kustomize:
+    paths: [deploy/k8s]
+deploy:
+  kubeContext: docker-desktop
+  kubectl:
+    defaultNamespace: quant-platform
+    hooks:
+      before:
+        # The namespace and data volume outlive the deployment, and the settings
+        # come from .env as a Secret, rebuilt on every deploy.
+        - host:
+            command: ["kubectl", "--context", "docker-desktop", "apply", "-f", "deploy/k8s/namespace.yaml", "-f", "deploy/k8s/storage.yaml"]
+        - host:
+            command: ["kubectl", "--context", "docker-desktop", "-n", "quant-platform", "delete", "secret", "platform-env", "--ignore-not-found"]
+        - host:
+            command: ["kubectl", "--context", "docker-desktop", "-n", "quant-platform", "create", "secret", "generic", "platform-env", "--from-env-file=.env"]
+portForward:
+  # Bound to this machine only: the dashboard carries the API token.
+  - resourceType: service
+    resourceName: api
+    namespace: quant-platform
+    port: 8000
+    localPort: 8000
+    address: 127.0.0.1
+  - resourceType: service
+    resourceName: web
+    namespace: quant-platform
+    port: 3000
+    localPort: 3000
+    address: 127.0.0.1

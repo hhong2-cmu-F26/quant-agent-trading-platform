@@ -535,6 +535,38 @@ mkdir -p ~/.quant-agent-trading-platform
 sudo chown 10001 ~/.quant-agent-trading-platform
 ```
 
+## Run on Kubernetes
+
+`skaffold.yaml` and `deploy/k8s/` run the same three services on Docker Desktop's
+local Kubernetes cluster, rebuilding and redeploying whichever image you change.
+Once, turn on Kubernetes in Docker Desktop's settings and install Skaffold
+(`winget install Google.ContainerTools.Skaffold`). Then, from the repository root:
+
+```powershell
+deploy/k8s/dev.ps1
+```
+
+It loads `.env`, builds the API, worker and dashboard images into the local Docker
+engine (nothing is pushed), deploys them to the `quant-platform` namespace, forwards
+the dashboard to http://localhost:3000 and the API to http://localhost:8000 (this
+machine only), and rebuilds on every saved change until Ctrl+C, which also removes
+the deployment. `deploy/k8s/dev.ps1 run` deploys once and leaves it running;
+`deploy/k8s/dev.ps1 delete` removes it.
+
+`.env` becomes the `platform-env` Secret on every deploy, so write each value on its
+own line without a trailing comment, and set `TRADING_PLATFORM_API_TOKEN` (the
+dashboard is built with it) and `TRADING_PLATFORM_BROKER_GATEWAY` (the code's default
+is `mock`). The database, data cache and Robinhood sign-in file live on the
+`platform-data` volume, which stays when the deployment is removed (delete it with
+`kubectl delete namespace quant-platform`). To use Robinhood,
+sign in on this machine first (`python -m trading_platform_api.broker.mcp.login`,
+with the default file store rather than the keychain),
+then copy the file onto the volume once; rotated refresh tokens are saved there:
+
+```powershell
+kubectl -n quant-platform cp "$HOME/.quant-agent-trading-platform/robinhood_mcp.json" "$(kubectl -n quant-platform get pod -l app=api -o name | ForEach-Object { $_ -replace 'pod/', '' }):/data/robinhood_mcp.json"
+```
+
 ## Continuous integration
 
 GitHub Actions runs the `ci` workflow on pull requests and pushes to `main`.

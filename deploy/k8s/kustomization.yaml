@@ -1,0 +1,11 @@
+# Local cluster deployment of the API, worker and dashboard. Run it with Skaffold
+# from the repository root (deploy/k8s/dev.ps1); see README.md, "Run on Kubernetes".
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: quant-platform
+# namespace.yaml and storage.yaml are applied by Skaffold's deploy hook instead, so
+# removing the deployment (Ctrl+C, `skaffold delete`) keeps the namespace and data.
+resources:
+  - api.yaml
+  - worker.yaml
+  - web.yaml

@@ -1,0 +1,48 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: api}
+  template:
+    metadata:
+      labels: {app: api}
+    spec:
+      securityContext: {runAsUser: 10001, runAsNonRoot: true}
+      initContainers:
+        # A fresh volume belongs to root; give it to the image's user (uid 10001).
+        - name: own-data
+          image: busybox:1.37
+          command: ["chown", "10001", "/data"]
+          securityContext: {runAsUser: 0, runAsNonRoot: false}
+          volumeMounts: [{name: data, mountPath: /data}]
+      containers:
+        - name: api
+          image: platform-api
+          ports: [{containerPort: 8000}]
+          envFrom: [{secretRef: {name: platform-env}}]
+          env:
+            - {name: TRADING_PLATFORM_DB_PATH, value: /data/platform.db}
+            - {name: TRADING_PLATFORM_DATA_CACHE_DIR, value: /data/cache}
+            - {name: ROBINHOOD_MCP_REFRESH_TOKEN_PATH, value: /data/robinhood_mcp.json}
+          volumeMounts: [{name: data, mountPath: /data}]
+          readinessProbe:
+            httpGet: {path: /dashboard/summary, port: 8000}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /dashboard/summary, port: 8000}
+            initialDelaySeconds: 20
+            periodSeconds: 30
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: platform-data}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+spec:
+  selector: {app: api}
+  ports: [{port: 8000, targetPort: 8000}]
