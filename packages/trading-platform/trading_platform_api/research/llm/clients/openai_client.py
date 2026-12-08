@@ -191,6 +191,18 @@ def _supports_reasoning_effort(model: str) -> bool:
     return bool(_OPENAI_REASONING_MODEL.match(model.lower().strip()))
 
 
+def _accepts_reasoning_effort(provider: str, model: str) -> bool:
+    """Whether ``model`` on ``provider`` takes the ``reasoning_effort`` field.
+
+    DeepSeek's thinking models take it under their own IDs (``deepseek-flash``,
+    ``deepseek-v4-pro``), which the OpenAI name pattern doesn't match; every
+    other provider keeps the OpenAI rule.
+    """
+    if provider == "deepseek":
+        return get_capabilities(model).supports_reasoning_effort
+    return _supports_reasoning_effort(model)
+
+
 @dataclass(frozen=True)
 class ProviderSpec:
     """Declarative config for one OpenAI-compatible provider.
@@ -322,7 +334,9 @@ class OpenAIClient(BaseLLMClient):
         for key in _PASSTHROUGH_KWARGS:
             if key not in self.kwargs:
                 continue
-            if key == "reasoning_effort" and not _supports_reasoning_effort(self.model):
+            if key == "reasoning_effort" and not _accepts_reasoning_effort(
+                self.provider, self.model
+            ):
                 continue
             llm_kwargs[key] = self.kwargs[key]
 

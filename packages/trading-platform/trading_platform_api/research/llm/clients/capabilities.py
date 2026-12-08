@@ -43,6 +43,11 @@ class ModelCapabilities:
     # (Coding Plan, MiniMax-Text-01, etc.), so we only set it where the
     # model actually consumes it. (#826)
     requires_reasoning_split: bool = False
+    # Accepts the Chat Completions ``reasoning_effort`` field. Native OpenAI
+    # models are gated by name in openai_client instead; this covers the
+    # OpenAI-compatible hosts whose thinking models take it (DeepSeek: low,
+    # high, max per api-docs.deepseek.com/guides/thinking_mode).
+    supports_reasoning_effort: bool = False
 
 
 # DeepSeek's thinking models accept the ``tools`` array but reject the
@@ -57,6 +62,7 @@ _DEEPSEEK_THINKING = ModelCapabilities(
     supports_json_schema=False,
     preferred_structured_method="function_calling",
     requires_reasoning_content_roundtrip=True,
+    supports_reasoning_effort=True,
 )
 
 _DEEPSEEK_CHAT = ModelCapabilities(
@@ -110,9 +116,10 @@ _BY_ID: dict[str, ModelCapabilities] = {
 
 # Forward-compat patterns. New ``deepseek-v5-*`` / ``deepseek-reasoner-*``
 # / ``deepseek-flash-*`` or ``MiniMax-M3*`` variants inherit the thinking-mode
-# quirks automatically. ``deepseek-flash`` is the unversioned alias the model
-# picker offers for V4.1 Flash; it serves thinking mode and so rejects
-# ``tool_choice`` exactly like the versioned ``deepseek-v4-flash`` ID does.
+# quirks automatically. ``deepseek-flash`` is DeepSeek's alias for its latest
+# Flash model (V4.1 Flash, ``DeepSeek-V4.1-Flash-1017``, since 2026-10-17). It
+# runs in thinking mode by default, so it gets the same quirks as the retired
+# ``deepseek-v4-flash`` ID, which DeepSeek now routes to V4.1 Flash.
 _BY_PATTERN: list[tuple[re.Pattern[str], ModelCapabilities]] = [
     (re.compile(r"^deepseek-v\d"), _DEEPSEEK_THINKING),
     (re.compile(r"^deepseek-reasoner"), _DEEPSEEK_THINKING),

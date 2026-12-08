@@ -108,6 +108,18 @@ def create_chat_model(settings: LLMSettings, model: str) -> Any:
         ) from exc
 
 
+# DeepSeek's thinking models take reasoning_effort low, high or max; its docs
+# map the other common levels onto those (api-docs.deepseek.com/guides/thinking_mode).
+_DEEPSEEK_EFFORT = {
+    "minimal": "low",
+    "low": "low",
+    "medium": "high",
+    "high": "high",
+    "xhigh": "high",
+    "max": "max",
+}
+
+
 def provider_kwargs(settings: LLMSettings) -> dict[str, Any]:
     """Settings in the keyword names the upstream clients take, per provider."""
     provider = settings.provider
@@ -128,6 +140,9 @@ def provider_kwargs(settings: LLMSettings) -> dict[str, Any]:
             kwargs["thinking_level"] = settings.effort
         elif provider in {"openai", "azure"}:
             kwargs["reasoning_effort"] = settings.effort
+        elif provider == "deepseek":
+            effort = settings.effort.lower()
+            kwargs["reasoning_effort"] = _DEEPSEEK_EFFORT.get(effort, effort)
     kwargs.update(settings.extra)
     return kwargs
 

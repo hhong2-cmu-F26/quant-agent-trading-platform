@@ -30,3 +30,32 @@ def test_other_providers_build_through_the_vendored_clients():
         "ChatOpenAI" in type(deepseek).__mro__[1].__name__
         or "OpenAI" in type(deepseek).__name__
     )
+
+
+def test_deepseek_effort_maps_onto_its_three_levels():
+    def effort(level):
+        return provider_kwargs(LLMSettings(provider="deepseek", effort=level))[
+            "reasoning_effort"
+        ]
+
+    assert [
+        effort(x) for x in ("minimal", "low", "medium", "high", "xhigh", "max")
+    ] == [
+        "low",
+        "low",
+        "high",
+        "high",
+        "high",
+        "max",
+    ]
+    assert effort("HIGH") == "high"
+
+
+def test_deepseek_flash_builds_with_effort(monkeypatch):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    model = create_chat_model(
+        LLMSettings(provider="deepseek", effort="medium"), "deepseek-flash"
+    )
+    assert type(model).__name__ == "DeepSeekChatOpenAI"
+    assert model.model_name == "deepseek-flash"
+    assert model.reasoning_effort == "high"
