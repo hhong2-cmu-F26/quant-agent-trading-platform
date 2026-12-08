@@ -118,8 +118,10 @@ _BY_ID: dict[str, ModelCapabilities] = {
 # / ``deepseek-flash-*`` or ``MiniMax-M3*`` variants inherit the thinking-mode
 # quirks automatically. ``deepseek-flash`` is DeepSeek's alias for its latest
 # Flash model (V4.1 Flash, ``DeepSeek-V4.1-Flash-1017``, since 2026-10-17). It
-# runs in thinking mode by default, so it gets the same quirks as the retired
-# ``deepseek-v4-flash`` ID, which DeepSeek now routes to V4.1 Flash.
+# runs in thinking mode by default and gets the same capabilities as the retired
+# ``deepseek-v4-flash`` ID, which DeepSeek now routes to V4.1 Flash. A live check
+# (2026-12-07) showed V4.1 Flash accepts a forced ``tool_choice``; it is still
+# left out, which works for Flash and for the older thinking models that reject it.
 _BY_PATTERN: list[tuple[re.Pattern[str], ModelCapabilities]] = [
     (re.compile(r"^deepseek-v\d"), _DEEPSEEK_THINKING),
     (re.compile(r"^deepseek-reasoner"), _DEEPSEEK_THINKING),

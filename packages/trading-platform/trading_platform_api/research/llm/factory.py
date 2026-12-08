@@ -147,7 +147,7 @@ def provider_kwargs(settings: LLMSettings) -> dict[str, Any]:
         elif provider == "deepseek":
             # Anything else fails every call with a 422, so leave it out and let
             # the model run at its default effort.
-            effort = settings.effort.lower()
+            effort = settings.effort.strip().lower()
             if effort in _DEEPSEEK_EFFORTS:
                 kwargs["reasoning_effort"] = effort
             else:

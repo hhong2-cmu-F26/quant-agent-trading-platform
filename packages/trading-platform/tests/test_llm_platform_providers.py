@@ -43,6 +43,7 @@ def test_deepseek_takes_its_effort_values_as_given():
     levels = ("none", "minimal", "low", "medium", "high", "xhigh", "ultra", "max")
     assert [effort(x) for x in levels] == list(levels)
     assert effort("HIGH") == "high"
+    assert effort(" high ") == "high"
 
 
 def test_deepseek_flash_builds_with_effort(monkeypatch):
