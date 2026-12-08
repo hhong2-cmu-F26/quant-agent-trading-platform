@@ -1,0 +1,12 @@
+# The SQLite database, the data cache and the Robinhood sign-in file, shared by the
+# API and the worker. A single-node local cluster lets both pods mount it.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: platform-data
+  namespace: quant-platform
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 2Gi
