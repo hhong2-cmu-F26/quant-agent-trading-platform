@@ -9,6 +9,7 @@ import pytest
 
 from trading_platform_api.research.llm.clients.openai_client import (
     OpenAIClient,
+    _accepts_reasoning_effort,
     _supports_reasoning_effort,
 )
 
@@ -51,3 +52,41 @@ def test_reasoning_model_receives_effort(monkeypatch):
 def test_non_reasoning_model_drops_effort(monkeypatch):
     # gpt-4.1 would 400 with reasoning_effort — it must be dropped.
     assert _effort_on("gpt-4.1", monkeypatch) is None
+
+
+# DeepSeek's thinking models take reasoning_effort under their own IDs, which
+# the OpenAI name pattern doesn't match (api-docs.deepseek.com/guides/thinking_mode).
+@pytest.mark.parametrize(
+    "provider,model,expected",
+    [
+        ("deepseek", "deepseek-flash", True),
+        ("deepseek", "deepseek-v4-flash", True),
+        ("deepseek", "deepseek-v4-pro", True),
+        ("deepseek", "deepseek-chat", False),
+        ("openai", "deepseek-flash", False),
+        ("openai", "gpt-5.4-mini", True),
+    ],
+)
+def test_accepts_reasoning_effort(provider, model, expected):
+    assert _accepts_reasoning_effort(provider, model) is expected
+
+
+def test_deepseek_flash_sends_effort(monkeypatch):
+    from langchain_core.messages import HumanMessage
+
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    llm = OpenAIClient(
+        "deepseek-flash", provider="deepseek", reasoning_effort="max"
+    ).get_llm()
+    payload = llm._get_request_payload([HumanMessage("hi")])
+    assert payload["model"] == "deepseek-flash"
+    assert payload["reasoning_effort"] == "max"
+
+
+def test_deepseek_chat_drops_effort(monkeypatch):
+    # The retired non-thinking alias has no reasoning_effort to take.
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    llm = OpenAIClient(
+        "deepseek-chat", provider="deepseek", reasoning_effort="high"
+    ).get_llm()
+    assert getattr(llm, "reasoning_effort", None) is None

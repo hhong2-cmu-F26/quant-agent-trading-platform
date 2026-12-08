@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import warnings
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -108,6 +109,21 @@ def create_chat_model(settings: LLMSettings, model: str) -> Any:
         ) from exc
 
 
+# The reasoning_effort values DeepSeek's API accepts, as listed in its 422 reply
+# to any other value (checked against deepseek-flash, 2026-12-07). It maps them
+# onto its own levels itself; ``none`` turns thinking off.
+_DEEPSEEK_EFFORTS = (
+    "none",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "ultra",
+    "max",
+)
+
+
 def provider_kwargs(settings: LLMSettings) -> dict[str, Any]:
     """Settings in the keyword names the upstream clients take, per provider."""
     provider = settings.provider
@@ -128,6 +144,19 @@ def provider_kwargs(settings: LLMSettings) -> dict[str, Any]:
             kwargs["thinking_level"] = settings.effort
         elif provider in {"openai", "azure"}:
             kwargs["reasoning_effort"] = settings.effort
+        elif provider == "deepseek":
+            # Anything else fails every call with a 422, so leave it out and let
+            # the model run at its default effort.
+            effort = settings.effort.strip().lower()
+            if effort in _DEEPSEEK_EFFORTS:
+                kwargs["reasoning_effort"] = effort
+            else:
+                warnings.warn(
+                    f"effort {settings.effort!r} isn't a DeepSeek level "
+                    f"({', '.join(_DEEPSEEK_EFFORTS)}); using the model's default",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
     kwargs.update(settings.extra)
     return kwargs
 

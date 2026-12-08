@@ -182,10 +182,12 @@ MODEL_OPTIONS: ProviderModeOptions = {
             ("Custom model ID", "custom"),
         ],
     },
-    # DeepSeek: the deepseek-chat / deepseek-reasoner aliases are deprecated
-    # (2026-07-24) and now map to V4 Flash; expose the V4 IDs directly. V4 Flash
-    # serves both non-thinking and thinking modes (the DeepSeekChatOpenAI client
-    # handles the reasoning_content round-trip).
+    # DeepSeek: deepseek-chat / deepseek-reasoner were retired on 2026-07-24.
+    # ``deepseek-flash`` is the alias for the latest Flash model, V4.1 Flash
+    # (DeepSeek-V4.1-Flash-1017); the older ``deepseek-v4-flash`` name is still
+    # accepted but routed to it. Flash serves both non-thinking and thinking
+    # modes (the DeepSeekChatOpenAI client handles the reasoning_content
+    # round-trip).
     "deepseek": {
         "quick": [
             ("DeepSeek Flash - V4.1 Flash, fast, 1M ctx", "deepseek-flash"),
