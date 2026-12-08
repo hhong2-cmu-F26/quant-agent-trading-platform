@@ -98,7 +98,7 @@ Mapping from the prompt document to modules:
 - Monitoring
 - The research graph's roles: analysts, researchers, trader, risk debaters, portfolio manager
 - Triage
-- Options (later)
+- Options strategist (Phase O)
 
 ## 4. Phases
 
@@ -366,6 +366,156 @@ listens to them. The full design is in [agent-credit.md](agent-credit.md).
 - a run's prompt shows the records as they stood on its trade date
 - a key on probation keeps being scored but makes no proposals, and leaves probation only with an approval
 
+### Phase N: Alpha model for China A-shares
+
+The platform will trade China A-shares beside US equities. Phase N adds a learned,
+cross-sectional alpha model for A-shares, built with qlib, which was made for that
+market. The US alpha model is left open. The full design is in
+[qlib-alpha-model.md](qlib-alpha-model.md).
+
+- **Markets:** symbols, bars, orders, positions and parameters get a market. US
+  rows default to `US` and the US path doesn't change. China gets its own
+  calendar, CNY, the CSI300 benchmark, A-share rules (100-share lots, T+1, price
+  limits, stamp duty) and its own broker.
+- **Where it runs:** its own Python 3.12 package (`packages/alpha-model`). The
+  platform never imports qlib. It reads bars and posts score sets through the API.
+- **The model:** qlib's standard CSI300 workflow: Alpha158 features, LightGBM,
+  retrained monthly. The spike must reproduce qlib's published results first.
+- **What it changes:** a deterministic strategy, `qlib_alpha_cn_v1`, turns the
+  scores into proposals that pass the A-share checks and every gate. Shadow first,
+  then paper, then live, each step an approved change.
+- **Broker:** Robinhood doesn't trade A-shares. The paper broker gets the A-share
+  rules; a live CN broker is an open decision.
+- **Steps:**
+  - **N.0** Spike: reproduce qlib's CSI300 benchmark, then decide.
+  - **N.1** Markets and CN data.
+  - **N.2** The alpha-model package.
+  - **N.3** Score sets in the platform.
+  - **N.4** Shadow observations, score cards and the CN paper broker.
+  - **N.5** Proposals on the paper broker; live waits for the broker decision.
+  - **N.6** Later: more models, CSI500, CN symbols in the LLM research.
+
+**Done when:**
+
+- a score set that could have seen the trade date's bars is refused
+- every `qlib_alpha_cn_v1` proposal is in 100-share lots and passes the price-limit, T+1 and other gates
+- the US cycle runs exactly as before, with or without the CN market configured
+
+### Phase O: Options trading
+
+US equity options, from the broker gateway to the LLM agents. The full design is
+in [options-trading.md](options-trading.md).
+
+- **Rules:** the LLM picks intent (structure, horizon, target delta); code picks the
+  contract, sizes it and computes its max loss. Nothing with undefined risk, and no
+  position is held into expiration. Shares and options count as one book.
+- **Allowed:** long calls and puts, covered calls, cash-secured puts; vertical
+  spreads later. Never naked short options or 0DTE.
+- **Broker:** option methods on `BrokerGateway`, the mock and paper brokers. The
+  Robinhood adapter gets them only if Robinhood's agent server offers option tools;
+  otherwise options stay on paper.
+- **Risk and exits:** payoff in code, `OptionRiskLimits`, share locks for covered
+  calls, cash reservations for puts, an in-hours `options.manage_positions` job, and
+  reconciliation of exercises, assignments and expirations.
+- **LLM:** an Options Strategist after the Portfolio Manager outputs an
+  `OptionsIntent`; read-only chain, IV and expected-move tools; the evidence gate,
+  a golden-set eval and its own credit key.
+- **Switch:** `TRADING_PLATFORM_OPTIONS_MODE` off, shadow, paper, live; option orders
+  always need a person's approval.
+- **Steps:**
+  - **O.0** Broker capabilities: what Robinhood's agent server offers for options.
+  - **O.1** Contracts, data and pricing.
+  - **O.2** Gateway and paper broker.
+  - **O.3** Risk, exits and lifecycle.
+  - **O.4** Rule-based covered calls and cash-secured puts, shadow then paper.
+  - **O.5** LLM support and long calls and puts.
+  - **O.6** Vertical spreads.
+
+**Done when:**
+
+- every option proposal has a max loss computed in code and passes every gate
+- no option position reaches its last trading day open
+- with options off, every equity test and cycle behaves exactly as before
+
+### Phase P: Validation and safety hardening
+
+Platform-wide improvements found by reviewing HKUDS/Vibe-Trading. The full design is
+in [validation-and-safety.md](validation-and-safety.md). Items specific to Phases N
+and O are folded into their designs.
+
+- **Safety:** a kill switch on the broker gateway that blocks every order call but
+  never a stop; a mandate with trades per day, total exposure, allowed instruments
+  and an expiring consent; a worker heartbeat with reconciliation before restart.
+- **Validation:** a permutation test, a bootstrap Sharpe interval and walk-forward
+  windows on every backtest; a strategy that fails them is `unproven` and can't be promoted.
+- **Agents:** eval cases for known data mistakes (lookahead, splits, units, FX,
+  window edges, train-only selection, filing dates); the evidence gate extended to
+  every number in the summary and thesis.
+- **Operations:** notifications for approvals, halts and the daily review; risk
+  contributions, drawdown episodes and a correlation regime flag in the daily review;
+  per-field data availability; declared broker capabilities.
+- **Steps:** P.1 kill switch, P.2 mandate, P.3 backtest validation, P.4 data-mistake
+  evals, P.5 grounding every number, P.6 worker liveness, P.7 notifications, P.8 risk
+  context, P.9 data availability, P.10 broker capabilities.
+
+**Done when:**
+
+- with the halt set, no order reaches any broker, and every stop stays
+- every score card shows its validation, and an unproven strategy can't be promoted
+- an expired consent stops live submissions without a code change
+
+### Phase Q: Backtest realism and ranked momentum (US)
+
+Found by reviewing zipline, vnpy and quant-trading against the US strategy layer. The
+full design is in [backtest-realism.md](backtest-realism.md).
+
+- **Realism:** orders fill on the bar after the signal; basis-point and volume-share
+  costs, with results after costs on every score card; features on split-adjusted bars;
+  NYSE early closes in the calendar and in decision settlement.
+- **Strategy:** `ranked_momentum_us_v1` ranks the most liquid US stocks by 12-1 momentum
+  and holds the top decile, long only, rebalanced monthly. It runs beside
+  `long_momentum_v1` and is compared with it and SPY.
+- **Controls:** a restricted list and a leverage cap of 1.0 in the risk gate.
+- **Steps:** Q.1 next-bar fills, Q.2 costs, Q.3 adjusted prices, Q.4 early closes,
+  Q.5 ranked momentum, Q.6 controls.
+
+**Done when:**
+
+- no backtest fills at the price of the bar that made its signal
+- every score card shows results after costs
+- `ranked_momentum_us_v1` has enough trades for Phase P.3's tests and a score card
+  against SPY and `long_momentum_v1`
+
+### Phase R: Strategy registry and capital split
+
+How quant and agentic strategies, in US and CN markets, run side by side. The full
+design is in [strategy-registry.md](strategy-registry.md).
+
+- **Registry:** each strategy is an entry with its market, mode (`off`, `shadow`,
+  `paper`, `live`), schedule, universe and budget. Raising a mode is an approved change
+  that meets its phase's promotion bar. Phase N's and Phase O's modes become registry
+  entries.
+- **Shared path:** strategies differ only in how they produce order intents. The order
+  workflow and its gates, the broker gateway and Robinhood MCP client, live safety,
+  reconciliation, the kill switch and mandate, scoring, credit and the scheduler are
+  shared by every strategy and market.
+- **Sleeves and budgets:** every position belongs to one strategy's sleeve (or the
+  `manual` sleeve); a strategy sells only its own shares and spends only its budget,
+  under the account limits and the mandate.
+- **Netting:** intents are collected per cycle and processed by priority, exits first;
+  crossed orders on one symbol are flagged, not netted.
+- **Combined strategies:** a quant strategy's candidates reviewed by the research graph,
+  which may only veto. `ranked_momentum_llm_review_v1` is scored next to its source.
+- **Steps:** R.1 registry, R.2 sleeves, R.3 budgets, R.4 netting, R.5 combined
+  strategies, R.6 scheduler and dashboard from the registry.
+
+**Done when:**
+
+- turning a strategy on, off or up a mode is an audited registry change
+- every share belongs to exactly one sleeve, and no strategy sells another's shares
+- a strategy can't spend beyond its budget
+- `ranked_momentum_llm_review_v1` has a score card next to `ranked_momentum_us_v1`
+
 ## 5. Order
 
 | Phase | Depends on |
@@ -384,13 +534,19 @@ listens to them. The full design is in [agent-credit.md](agent-credit.md).
 | K Trusting the reasoning | J |
 | L Live rollout | G, I, K.1 |
 | M Agent credit | F, I, K.2; M.1–M.3 can run during L, M.4 needs L |
+| N Alpha model (China) | 0, A, F; independent of L; N.5 live needs a CN broker |
+| O Options | D, G, K.1; O.0–O.4 can run during L; live needs L and the broker's option tools; O.5 needs M |
+| P Validation and safety | none; P.1 before L goes live; P.3 before any promotion in N or O |
+| Q Backtest realism (US) | 0, F; Q.1 before P.3's results count; Q.5 needs P.2 for its limits |
+| R Strategy registry | G, M; R.1–R.2 before a second strategy goes to paper (Q.5, N.4, O.4); R.3–R.4 before two are live; R.5 needs Q.5 |
 
 Phase D is the most important code: it is where a model's opinion becomes a bounded,
 reviewable order.
 
 ## 6. Left out on purpose
 
-- Options, crypto, extended-hours and dollar-amount orders: each needs its own risk rules.
+- Crypto, extended-hours and dollar-amount orders: each needs its own risk rules.
+  (Options moved to Phase O.)
 - Robinhood banking and credit-card tools: no trading use.
 - Posting research to social media.
 - Localisation of prompts.

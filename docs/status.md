@@ -186,6 +186,66 @@ history. What is left is running Phase L and M.5.
   - turning sizing on needs 40 trading days of credit history (and Phase L, the approver's call)
 - [ ] **M.5 Later:** the risk debaters scored against a sizing counterfactual; the planner reads analysts' sector records.
 
+Phase N, the qlib alpha model for China A-shares
+([qlib-alpha-model.md](qlib-alpha-model.md)), is designed and not started. The US
+alpha model is left open.
+
+- [ ] **N.0 Spike:** reproduce qlib's CSI300 Alpha158 + LightGBM benchmark outside the platform
+- [ ] **N.1 Markets and CN data:** market field, CN calendar, CNY, CSI300 benchmark, CN data vendor, dated CSI300 membership, `GET /alpha/bars`
+- [ ] **N.2 Alpha-model package:** Python 3.12 package and Dockerfile, export to qlib's format, model versions
+- [ ] **N.3 Score sets:** `AlphaScoreSet`, `POST /alpha/scores` with its lookahead checks, CN scheduler jobs
+- [ ] **N.4 Shadow and CN paper broker:** `qlib_alpha_cn_v1` observations, settlement, score cards; A-share rules in the paper broker
+- [ ] **N.5 Proposals:** through every gate on the paper broker; live waits for a CN broker decision
+- [ ] **N.6 Later:** more models, CSI500, CN symbols in the LLM research
+
+Phase O, options trading ([options-trading.md](options-trading.md)), is designed
+and not started.
+
+- [ ] **O.0 Broker capabilities:** run the MCP tool check; record Robinhood's option tools, levels and reply shapes, or decide paper-only
+- [ ] **O.1 Contracts, data and pricing:** option types, OCC symbols, chain snapshots, Black-Scholes pricing and Greeks, IV rank, earnings dates
+- [ ] **O.2 Gateway and paper broker:** option methods, mock and paper implementations with expiration and assignment
+- [ ] **O.3 Risk, exits and lifecycle:** payoff, `OptionRiskLimits`, share locks and cash reservations, `options.manage_positions`, option events in reconciliation
+- [ ] **O.4 Rule-based:** covered calls and cash-secured puts, shadow then paper
+- [ ] **O.5 LLM support:** tools, Options Strategist, `OptionsIntent`, evidence gate, golden-set eval, credit; long calls and puts
+- [ ] **O.6 Spreads:** multi-leg orders, vertical spreads
+
+Phase P, validation and safety hardening
+([validation-and-safety.md](validation-and-safety.md)), is designed and not started.
+P.1 is needed before Phase L goes live, and P.3 before any promotion in N or O.
+
+- [ ] **P.1 Kill switch:** `HaltGuard` on the gateway, `HALT` sentinel files, `POST /live/halt` and `/live/resume`, automatic halt on reconciliation mismatches
+- [ ] **P.2 Mandate:** trades per day, total exposure, allowed instruments, universe filters, expiring consent
+- [ ] **P.3 Backtest validation:** permutation test, bootstrap Sharpe interval, walk-forward; `unproven` on score cards
+- [ ] **P.4 Data-mistake evals:** lookahead, splits, share units, FX, window edges, train-only selection, missing prices, filing dates
+- [ ] **P.5 Grounding every number:** the evidence gate covers the summary and thesis
+- [ ] **P.6 Worker liveness:** worker heartbeat; reconcile before a restarted worker runs a cycle
+- [ ] **P.7 Notifications:** approvals, safety failures, halts and the daily review to a channel
+- [ ] **P.8 Risk context:** risk contributions, drawdown episodes, correlation regime in the daily review
+- [ ] **P.9 Data availability:** per-field `verified` / `assumed` / `unknown`
+- [ ] **P.10 Broker capabilities:** declared per gateway and instrument, checked before review
+
+Phase Q, backtest realism and ranked momentum for the US
+([backtest-realism.md](backtest-realism.md)), is designed and not started. Q.1 is
+needed before P.3's results count.
+
+- [ ] **Q.1 Next-bar fills:** a signal fills on the next bar, in backtests and the paper broker
+- [ ] **Q.2 Costs:** basis-point and volume-share models; results after costs on score cards
+- [ ] **Q.3 Adjusted prices:** split-adjusted features, as-traded fills
+- [ ] **Q.4 Early closes:** NYSE 1 p.m. closes in the calendar and in decision settlement
+- [ ] **Q.5 Ranked momentum:** `ranked_momentum_us_v1` over a liquid universe, monthly, shadow then paper
+- [ ] **Q.6 Controls:** restricted list and leverage cap in the risk gate
+
+Phase R, the strategy registry and capital split
+([strategy-registry.md](strategy-registry.md)), is designed and not started. R.1 and
+R.2 are needed before a second strategy goes to paper.
+
+- [ ] **R.1 Registry:** markets, strategies, modes, approved raises, seeded from today's settings
+- [ ] **R.2 Sleeves:** positions owned per strategy, a `manual` sleeve, sells and stops per sleeve, reconciliation across sleeves
+- [ ] **R.3 Budgets:** per-strategy capital in the risk gate, under the account limits and the mandate
+- [ ] **R.4 Netting:** intents per cycle, priority order, exits first, crossed orders flagged
+- [ ] **R.5 Combined strategies:** `ranked_momentum_llm_review_v1`, the LLM may only veto
+- [ ] **R.6 Scheduler and dashboard:** jobs and views from the registry
+
 ### Phase L: Live rollout
 
 The tooling is built (PR #27; manual approval and the protection gate in #29). Running it is an operator step against the
@@ -283,5 +343,5 @@ These were checked once on this machine. CI runs neither.
 ### Left out on purpose
 
 See [implementation-plan.md §6](implementation-plan.md#6-left-out-on-purpose):
-options, crypto, extended-hours and dollar-amount orders; Robinhood banking and
+crypto, extended-hours and dollar-amount orders (options are now Phase O); Robinhood banking and
 credit-card tools; social posting; prompt localisation.
