@@ -1,0 +1,54 @@
+# Local Kubernetes: builds the three images and redeploys them on each change.
+# Start it with deploy/k8s/dev.ps1, which also creates the namespace, the data
+# volume and the settings Secret from .env; see README.md,
+# "Run on Kubernetes". Images stay in the local Docker engine; nothing is pushed.
+apiVersion: skaffold/v4beta11
+kind: Config
+metadata:
+  name: quant-agent-trading-platform
+build:
+  local:
+    push: false
+    useBuildkit: true
+  artifacts:
+    - image: platform-api
+      context: .
+      docker:
+        dockerfile: packages/trading-platform/Dockerfile
+        target: api
+        buildArgs: &python-args
+          INSTALL_PROVIDERS: "1"
+    - image: platform-worker
+      context: .
+      docker:
+        dockerfile: packages/trading-platform/Dockerfile
+        target: worker
+        buildArgs: *python-args
+    - image: platform-web
+      context: packages/web
+      docker:
+        buildArgs:
+          NEXT_PUBLIC_API_BASE_URL: http://localhost:8000
+          # From the shell (dev.ps1 loads .env); see packages/web/Dockerfile.
+          NEXT_PUBLIC_API_TOKEN: "{{.TRADING_PLATFORM_API_TOKEN}}"
+manifests:
+  kustomize:
+    paths: [deploy/k8s]
+deploy:
+  kubeContext: docker-desktop
+  kubectl:
+    defaultNamespace: quant-platform
+portForward:
+  # Bound to this machine only: the dashboard carries the API token.
+  - resourceType: service
+    resourceName: api
+    namespace: quant-platform
+    port: 8000
+    localPort: 8000
+    address: 127.0.0.1
+  - resourceType: service
+    resourceName: web
+    namespace: quant-platform
+    port: 3000
+    localPort: 3000
+    address: 127.0.0.1

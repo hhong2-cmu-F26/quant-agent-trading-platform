@@ -542,6 +542,44 @@ mkdir -p ~/.quant-agent-trading-platform
 sudo chown 10001 ~/.quant-agent-trading-platform
 ```
 
+## Run on Kubernetes
+
+`skaffold.yaml` and `deploy/k8s/` run the same three services on Docker Desktop's
+local Kubernetes cluster, rebuilding and redeploying whichever image you change.
+Once, turn on Kubernetes in Docker Desktop's settings with the **Kubeadm** cluster
+type (the kind type can't see images built locally) and install Skaffold
+(`winget install Google.ContainerTools.Skaffold`). Stop the Compose stack first
+(`docker compose down`): it holds ports 8000 and 3000, and the dashboard always calls
+the API on localhost:8000. Then, from the repository root:
+
+```powershell
+deploy/k8s/dev.ps1
+```
+
+It loads `.env`, builds the API, worker and dashboard images into the local Docker
+engine (nothing is pushed), deploys them to the `quant-platform` namespace, forwards
+the dashboard to http://localhost:3000 and the API to http://localhost:8000 (this
+machine only), and rebuilds on every saved change until Ctrl+C, which also removes
+the deployment. `deploy/k8s/dev.ps1 run` deploys once and leaves it running;
+`deploy/k8s/dev.ps1 delete` removes it.
+
+Each time it starts, the script turns `.env` into the `platform-env` Secret, reading
+it as Compose does (the last value of a key wins, trailing comments are dropped), so
+rerun it after changing `.env`. Set `TRADING_PLATFORM_API_TOKEN` (the dashboard is
+built with it) and `TRADING_PLATFORM_BROKER_GATEWAY` (the code's default is `mock`).
+
+The database, data cache and Robinhood sign-in file live on the `platform-data`
+volume, which stays when the deployment is removed (delete it with
+`kubectl delete namespace quant-platform`). With
+`TRADING_PLATFORM_BROKER_GATEWAY=robinhood_mcp`, the script copies your sign-in
+(`~/.quant-agent-trading-platform/robinhood_mcp.json`, from
+`python -m trading_platform_api.broker.mcp.login` with the default file store) onto
+the volume when it isn't there yet; after signing in again, `-NewSignIn` replaces
+it. Robinhood rotates the refresh token on every
+use, so don't run Compose and Kubernetes against Robinhood at the same time: the
+first to refresh leaves the other with a dead token, and you have to sign in again.
+`deploy/k8s/dev.ps1 -Paper` runs the cluster on the paper broker whatever `.env` says.
+
 ## Continuous integration
 
 GitHub Actions runs the `ci` workflow on pull requests and pushes to `main`.
