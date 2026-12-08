@@ -4,7 +4,9 @@
 #   docker compose up --build
 #
 # Defaults to the paper broker. Settings come from .env next to this file (see
-# README.md); the Robinhood sign-in is mounted read-write from your home folder
+# README.md); the dashboard is built with the API token from it and both ports bind
+# to 127.0.0.1 (set PLATFORM_BIND_ADDRESS=0.0.0.0 to expose them, and
+# DASHBOARD_API_TOKEN= to leave the token out of the dashboard); the Robinhood sign-in is mounted read-write from your home folder
 # because refresh tokens rotate. On Linux, create that folder and chown it to
 # uid 10001 first (README.md, "Run with Docker"), or Docker creates it as root.
 name: quant-agent-trading-platform
@@ -31,7 +33,7 @@ services:
       dockerfile: packages/trading-platform/Dockerfile
       target: api
     ports:
-      - "8000:8000"
+      - "${PLATFORM_BIND_ADDRESS:-127.0.0.1}:8000:8000"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/dashboard/summary')"]
       interval: 30s
@@ -52,8 +54,11 @@ services:
       context: ./packages/web
       args:
         NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
+        # Baked into the dashboard so it signs requests without a manual step. The ports
+        # bind to this machine only, so only you can load it and read the token.
+        NEXT_PUBLIC_API_TOKEN: ${DASHBOARD_API_TOKEN-${TRADING_PLATFORM_API_TOKEN:-}}
     ports:
-      - "3000:3000"
+      - "${PLATFORM_BIND_ADDRESS:-127.0.0.1}:3000:3000"
     depends_on:
       - api
     restart: unless-stopped
