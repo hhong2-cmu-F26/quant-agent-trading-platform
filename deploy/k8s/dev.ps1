@@ -3,8 +3,9 @@
 #   deploy/k8s/dev.ps1 run      build and deploy once, then exit
 #   deploy/k8s/dev.ps1 delete   remove it from the cluster (the data volume stays)
 #   -Paper                      use the paper broker whatever .env says
+#   -NewSignIn                  replace the Robinhood sign-in on the volume with yours
 # Rerun it after changing .env: the settings are loaded when it starts.
-param([ValidateSet("dev", "run", "delete")][string]$Mode = "dev", [switch]$Paper)
+param([ValidateSet("dev", "run", "delete")][string]$Mode = "dev", [switch]$Paper, [switch]$NewSignIn)
 $ErrorActionPreference = "Stop"
 Set-Location (Resolve-Path "$PSScriptRoot/../..")
 $kube = @("--context", "docker-desktop", "-n", "quant-platform")
@@ -53,7 +54,8 @@ Write-Host $result
 function Copy-RobinhoodSignIn {
     # The API and worker read the sign-in from the data volume. Copy it there only
     # when it is missing: Robinhood rotates the refresh token on every use, so the
-    # copy on the volume is the newer one once the cluster has used it.
+    # copy on the volume is the newer one once the cluster has used it. -NewSignIn
+    # replaces it, after signing in again.
     $local = Join-Path $HOME ".quant-agent-trading-platform/robinhood_mcp.json"
     if (-not (Test-Path $local)) {
         Write-Warning "No Robinhood sign-in at $local; run python -m trading_platform_api.broker.mcp.login first."
@@ -72,13 +74,20 @@ spec:
 "@ | kubectl --context docker-desktop apply -f - | Out-Null
     try {
         kubectl @kube wait --for=condition=Ready pod/copy-signin --timeout=120s | Out-Null
-        kubectl @kube exec copy-signin -- test -f /data/robinhood_mcp.json
-        if ($LASTEXITCODE -eq 0) { return }
+        if (-not $NewSignIn) {
+            kubectl @kube exec copy-signin -- test -f /data/robinhood_mcp.json
+            if ($LASTEXITCODE -eq 0) { return }
+        }
         # kubectl cp reads "C:" as a pod name, so copy from inside the folder.
         Push-Location (Split-Path $local)
         try { kubectl @kube cp robinhood_mcp.json copy-signin:/data/robinhood_mcp.json }
         finally { Pop-Location }
-        kubectl @kube exec copy-signin -- sh -c "chown 10001 /data/robinhood_mcp.json && chmod 600 /data/robinhood_mcp.json"
+        if ($LASTEXITCODE -eq 0) {
+            kubectl @kube exec copy-signin -- sh -c "chown 10001 /data/robinhood_mcp.json && chmod 600 /data/robinhood_mcp.json"
+        }
+        if ($LASTEXITCODE -ne 0) { throw "Couldn't copy the Robinhood sign-in onto the data volume." }
+        # Running pods keep the old sign-in in memory until they restart.
+        if ($NewSignIn) { kubectl @kube rollout restart deployment *> $null }
         Write-Host "Copied the Robinhood sign-in onto the data volume."
     } finally { kubectl @kube delete pod copy-signin --wait=false | Out-Null }
 }

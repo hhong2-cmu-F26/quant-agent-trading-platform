@@ -539,8 +539,11 @@ sudo chown 10001 ~/.quant-agent-trading-platform
 
 `skaffold.yaml` and `deploy/k8s/` run the same three services on Docker Desktop's
 local Kubernetes cluster, rebuilding and redeploying whichever image you change.
-Once, turn on Kubernetes in Docker Desktop's settings and install Skaffold
-(`winget install Google.ContainerTools.Skaffold`). Then, from the repository root:
+Once, turn on Kubernetes in Docker Desktop's settings with the **Kubeadm** cluster
+type (the kind type can't see images built locally) and install Skaffold
+(`winget install Google.ContainerTools.Skaffold`). Stop the Compose stack first
+(`docker compose down`): it holds ports 8000 and 3000, and the dashboard always calls
+the API on localhost:8000. Then, from the repository root:
 
 ```powershell
 deploy/k8s/dev.ps1
@@ -564,7 +567,8 @@ volume, which stays when the deployment is removed (delete it with
 `TRADING_PLATFORM_BROKER_GATEWAY=robinhood_mcp`, the script copies your sign-in
 (`~/.quant-agent-trading-platform/robinhood_mcp.json`, from
 `python -m trading_platform_api.broker.mcp.login` with the default file store) onto
-the volume when it isn't there yet. Robinhood rotates the refresh token on every
+the volume when it isn't there yet; after signing in again, `-NewSignIn` replaces
+it. Robinhood rotates the refresh token on every
 use, so don't run Compose and Kubernetes against Robinhood at the same time: the
 first to refresh leaves the other with a dead token, and you have to sign in again.
 `deploy/k8s/dev.ps1 -Paper` runs the cluster on the paper broker whatever `.env` says.
