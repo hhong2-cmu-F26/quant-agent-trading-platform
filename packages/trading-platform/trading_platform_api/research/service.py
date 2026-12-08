@@ -315,8 +315,11 @@ class _Analysis:
         self.options = options
         self.symbol = normalize_symbol(symbol)
         today = market_today()
-        self.trade_date = trade_date or today
-        datetime.strptime(self.trade_date, "%Y-%m-%d")  # validate
+        # Validated and stored canonically: dates are compared as ISO strings, and
+        # "2025-1-2" would sort after "2025-01-03".
+        self.trade_date = (
+            f"{datetime.strptime(trade_date or today, '%Y-%m-%d'):%Y-%m-%d}"
+        )
         self.portfolio_context = options.portfolio_context
         if self.portfolio_context is None:
             self.portfolio_context = (

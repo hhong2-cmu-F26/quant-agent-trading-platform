@@ -7,8 +7,9 @@ import logging
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from ...data.symbols import normalize_symbol
 from ...core.models import (
@@ -37,6 +38,24 @@ class Performance:
     holding_days: int
 
 
+NEW_YORK = ZoneInfo("America/New_York")
+MARKET_CLOSE = time(16, 0)
+
+
+def read_after_close(run: ResearchRun) -> bool:
+    """Whether ``run`` could have read news published after its trade date's close.
+
+    A run reads its tools until it completes. Without a completion time, nothing
+    proves it finished before the close, so it is treated as having read past it.
+    """
+    close = datetime.combine(
+        datetime.strptime(run.trade_date, "%Y-%m-%d").date(),
+        MARKET_CLOSE,
+        tzinfo=NEW_YORK,
+    )
+    return run.completed_at is None or run.completed_at >= close
+
+
 class Reflector:
     def __init__(self, llm: Any):
         self.llm = llm
@@ -45,7 +64,7 @@ class Reflector:
     def system_prompt(holding_days: int) -> str:
         return (
             "You are a trading analyst reviewing your own past decision now that the outcome is known.\n"
-            f"The outcome covers {holding_days} trading days from the first close after the analysis date, "
+            f"The outcome covers {holding_days} trading days after the close the position was entered at, "
             "which may be shorter than the horizon the decision was written for.\n"
             "Write exactly 2-4 sentences of plain prose (no bullets, no headers, no markdown).\n\n"
             "Cover in order:\n"
@@ -175,12 +194,18 @@ class DecisionMemory:
 
     # -- settle -------------------------------------------------------------------
 
-    def returns(self, symbol: str, trade_date: str) -> tuple[float, float, str] | None:
-        """(raw return, benchmark return, resolution date) once the window has traded, else None.
+    def returns(
+        self, symbol: str, trade_date: str, *, after_close: bool = True
+    ) -> tuple[float, float, str, str] | None:
+        """(raw return, benchmark return, resolution date, entry date) once the window
+        has traded, else None.
 
-        The position is entered at the first close after ``trade_date``: a run dated
-        ``trade_date`` may read news published after that day's close, so scoring it
-        from that close would reward lookahead (upstream TradingAgents #1518).
+        A run that could have read news published after ``trade_date``'s close (a
+        replay, or a run finished after the close) is entered at the first close
+        after ``trade_date``: scoring it from that day's close would reward lookahead
+        (upstream TradingAgents #1518). A run finished before the close, such as the
+        pre-open cycle, is entered at ``trade_date``'s own close, the session its
+        order trades in (``after_close=False``).
         """
         start = datetime.strptime(trade_date, "%Y-%m-%d")
         # holding_days counts sessions after the entry session: ask for the calendar
@@ -189,7 +214,8 @@ class DecisionMemory:
             start + timedelta(days=round((self.holding_days + 1) * 7 / 5) + 7)
         ).strftime("%Y-%m-%d")
         stock = self.toolkit.frame(symbol, trade_date, end)
-        stock = stock[stock["Date"] > trade_date].reset_index(drop=True)
+        if after_close:
+            stock = stock[stock["Date"] > trade_date].reset_index(drop=True)
         if len(stock) <= self.holding_days:
             return None  # the full holding window has not traded yet
         entry_date, exit_date = (
@@ -213,7 +239,7 @@ class DecisionMemory:
 
         raw = float(stock["Close"].iloc[self.holding_days] / stock["Close"].iloc[0] - 1)
         bench_ret = close_asof(bench, exit_date) / close_asof(bench, entry_date) - 1
-        return raw, bench_ret, exit_date
+        return raw, bench_ret, exit_date, entry_date
 
     def pending_runs(self, symbol: str | None = None) -> list[ResearchRun]:
         runs = [
@@ -251,10 +277,12 @@ class DecisionMemory:
             try:
                 if guard:
                     guard.check()
-                result = self.returns(run.symbol, run.trade_date)
+                result = self.returns(
+                    run.symbol, run.trade_date, after_close=read_after_close(run)
+                )
                 if result is None:
                     continue
-                raw, bench_ret, resolution_date = result
+                raw, bench_ret, resolution_date, entry_date = result
                 alpha = raw - bench_ret
                 benchmark = self.benchmark_for(run.symbol)
                 reflection = self.reflector.reflect(
@@ -281,6 +309,7 @@ class DecisionMemory:
                     benchmark_return=bench_ret,
                     alpha_return=alpha,
                     resolution_date=resolution_date,
+                    entry_date=entry_date,
                     reflection=reflection,
                 )
             )

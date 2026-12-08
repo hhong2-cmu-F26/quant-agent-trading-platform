@@ -53,6 +53,9 @@ def test_another_partys_rating_is_not_the_decision():
         "Overweight"
     )
     assert extract_rating("## Final Rating - Hold") == "Hold"
+    assert extract_rating(
+        "**Portfolio Manager Rating**: Sell\nanalyst rating: Buy"
+    ) == ("Sell")
     # Ratings that differ, with nothing marking which is the call, are no call.
     assert extract_rating("Consensus rating: Buy\nTrader's rating: Sell") is None
 

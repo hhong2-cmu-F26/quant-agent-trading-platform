@@ -51,7 +51,8 @@ _RATING_LABEL_RE = re.compile(
 # decision itself before "rating". "Consensus rating: Buy" or "Trader's rating:
 # Buy" is someone else's rating (upstream TradingAgents #1466).
 _OWN_QUALIFIER = (
-    r"(?:(?:final|our|overall|my|recommended|updated|revised|new|current)\s+)*"
+    r"(?:(?:final|our|overall|my|recommended|updated|revised|new|current"
+    r"|portfolio|manager|pm)\s+)*"
 )
 _RATING_LINE_RE = re.compile(
     r"\s*(?P<item>(?:[-+*\u2022]|\d+[.)])\s+)?[\s*_#]*"

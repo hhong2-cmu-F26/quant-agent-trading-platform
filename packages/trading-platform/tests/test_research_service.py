@@ -117,6 +117,12 @@ def test_bad_trade_date_is_rejected():
         make_service(InMemoryStore()).analyze("AAPL", trade_date="01/02/2025")
 
 
+def test_trade_date_is_stored_canonically():
+    # Dates are compared as ISO strings downstream: "2025-1-2" never settles.
+    run = make_service(InMemoryStore()).analyze("AAPL", trade_date="2025-1-2")
+    assert run.trade_date == "2025-01-02"
+
+
 def test_research_analyze_worker_task():
     store = InMemoryStore()
     service = make_service(store)

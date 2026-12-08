@@ -321,7 +321,7 @@ def _millions(value: float) -> str:
     TradingAgents #1589).
     """
     millions = value / 1e6
-    if millions == 0 or abs(millions) >= 1:
+    if not math.isfinite(millions) or millions == 0 or abs(millions) >= 1:
         return f"{millions:.0f}"
     return f"{millions:.{2 - math.floor(math.log10(abs(millions)))}f}"
 

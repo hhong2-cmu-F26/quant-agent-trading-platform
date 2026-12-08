@@ -84,6 +84,41 @@ def test_settles_once_window_has_traded_and_computes_alpha():
     assert store.get_decision_outcome(run.id).alpha_return == o.alpha_return
 
 
+def test_a_run_finished_before_the_close_enters_at_the_trade_date_close():
+    """The pre-open cycle read nothing published after the close; its order traded
+    on the trade date, so that session's close is its entry."""
+    store = InMemoryStore()
+    start = datetime(2025, 1, 2, tzinfo=UTC)
+    seed(store, "AAPL", start, [100, 101, 102, 103, 104, 110, 111])
+    seed(store, "SPY", start - timedelta(days=3), [500] * 12)
+    run = completed_run(store)
+    # 09:20 New York on the trade date.
+    store.save_research_run(
+        run.model_copy(
+            update={"completed_at": datetime(2025, 1, 2, 14, 20, tzinfo=UTC)}
+        )
+    )
+    (o,) = make_memory(store).settle_pending()
+    assert o.entry_date == "2025-01-02" and o.resolution_date == "2025-01-07"
+    assert round(o.raw_return, 4) == 0.10
+
+
+def test_a_run_finished_after_the_close_enters_at_the_next_close():
+    store = InMemoryStore()
+    start = datetime(2025, 1, 2, tzinfo=UTC)
+    seed(store, "AAPL", start, [90, 100, 101, 102, 103, 104, 110])
+    seed(store, "SPY", start - timedelta(days=3), [500] * 12)
+    run = completed_run(store)
+    # 16:30 New York: news after the close was readable.
+    store.save_research_run(
+        run.model_copy(
+            update={"completed_at": datetime(2025, 1, 2, 21, 30, tzinfo=UTC)}
+        )
+    )
+    (o,) = make_memory(store).settle_pending()
+    assert o.entry_date == "2025-01-03" and round(o.raw_return, 4) == 0.10
+
+
 def test_window_needs_sessions_after_the_trade_date():
     """Bars through the trade date plus holding_days are one session short."""
     store = InMemoryStore()

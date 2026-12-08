@@ -77,7 +77,11 @@ def test_run_charges_reflection_before_starting_the_graph(monkeypatch):
     store = InMemoryStore()
     earlier = completed_run(store)
     svc = service(store, daily_token_budget=110)
-    monkeypatch.setattr(svc.memory, "returns", lambda *args: (0.1, 0.02, "2025-01-09"))
+    monkeypatch.setattr(
+        svc.memory,
+        "returns",
+        lambda *args, **kwargs: (0.1, 0.02, "2025-01-09", "2025-01-03"),
+    )
 
     with pytest.raises(BudgetExceeded):
         svc.analyze("AAPL", "2025-01-10", RunOptions(analysts=["market"]))
@@ -93,7 +97,11 @@ def test_standalone_reflection_spend_persists_and_blocks_new_runs(monkeypatch):
     completed_run(store, symbol="AAPL")
     completed_run(store, symbol="MSFT")
     svc = service(store, daily_token_budget=110)
-    monkeypatch.setattr(svc.memory, "returns", lambda *args: (0.1, 0.02, "2025-01-09"))
+    monkeypatch.setattr(
+        svc.memory,
+        "returns",
+        lambda *args, **kwargs: (0.1, 0.02, "2025-01-09", "2025-01-03"),
+    )
 
     assert len(svc.memory.settle_pending()) == 1
     assert tokens_spent_today(store) == 110

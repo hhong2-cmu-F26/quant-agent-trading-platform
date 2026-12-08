@@ -583,3 +583,7 @@ def test_a_row_filed_only_year_to_date_keeps_its_figure_beside_a_row_filed_by_qu
 )
 def test_usd_under_a_million_is_not_printed_as_zero(value, shown):
     assert sec_edgar._millions(value) == shown
+
+
+def test_a_figure_that_is_not_finite_does_not_break_the_statement():
+    assert sec_edgar._millions(float("nan")) == "nan"

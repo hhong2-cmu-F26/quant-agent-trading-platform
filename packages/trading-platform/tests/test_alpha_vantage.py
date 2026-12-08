@@ -190,6 +190,18 @@ def test_a_notice_echoing_the_key_never_carries_it(monkeypatch, body):
 
 
 @pytest.mark.unit
+def test_a_rejected_request_is_unavailable_not_data(monkeypatch):
+    from trading_platform_api.data.errors import VendorUnavailableError
+
+    monkeypatch.setenv("ALPHA_VANTAGE_API_KEY", "k-secret")
+    body = '{"Error Message": "Invalid API call for apikey k-secret."}'
+    monkeypatch.setattr(net.requests, "get", _patched_get(body))
+    with pytest.raises(VendorUnavailableError) as raised:
+        av._make_api_request("TIME_SERIES_DAILY", {"symbol": "NOPE"})
+    assert "k-secret" not in str(raised.value)
+
+
+@pytest.mark.unit
 def test_the_news_window_includes_the_analysis_day(monkeypatch):
     """time_to was midnight at the start of the end date, so everything
     published during the analysis day, the most decision-relevant day, was
