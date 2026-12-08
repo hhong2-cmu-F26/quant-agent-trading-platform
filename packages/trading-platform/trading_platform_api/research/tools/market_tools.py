@@ -10,7 +10,7 @@ import pandas as pd
 from langchain_core.tools import tool
 from langgraph.prebuilt import InjectedState
 
-from ...data.date_window import as_of, as_of_window
+from ...data.date_window import as_of, serve_window
 from ...data.errors import VendorError
 from ...data.ingestion import BarIngestionService
 from ...core.store import Repository
@@ -232,8 +232,12 @@ class MarketDataToolkit:
             trade_date: Annotated[str, InjectedState("trade_date")] = "",
         ) -> str:
             """Retrieve daily OHLCV price data for the instrument under analysis, as CSV."""
-            start, end = as_of_window(start_date, end_date, trade_date)
-            return toolkit.stock_data(symbol, start, end)
+            return serve_window(
+                "get_stock_data",
+                (start_date, end_date),
+                trade_date,
+                lambda start, end: toolkit.stock_data(symbol, start, end),
+            )
 
         @tool
         def get_indicators(  # noqa: PLR0913 - the tool's schema args plus the two injected state fields

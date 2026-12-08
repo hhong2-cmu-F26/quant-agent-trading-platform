@@ -45,7 +45,7 @@ class Reflector:
     def system_prompt(holding_days: int) -> str:
         return (
             "You are a trading analyst reviewing your own past decision now that the outcome is known.\n"
-            f"The outcome covers {holding_days} trading days after the analysis date, "
+            f"The outcome covers {holding_days} trading days from the first close after the analysis date, "
             "which may be shorter than the horizon the decision was written for.\n"
             "Write exactly 2-4 sentences of plain prose (no bullets, no headers, no markdown).\n\n"
             "Cover in order:\n"
@@ -176,12 +176,20 @@ class DecisionMemory:
     # -- settle -------------------------------------------------------------------
 
     def returns(self, symbol: str, trade_date: str) -> tuple[float, float, str] | None:
-        """(raw return, benchmark return, resolution date) once the window has traded, else None."""
+        """(raw return, benchmark return, resolution date) once the window has traded, else None.
+
+        The position is entered at the first close after ``trade_date``: a run dated
+        ``trade_date`` may read news published after that day's close, so scoring it
+        from that close would reward lookahead (upstream TradingAgents #1518).
+        """
         start = datetime.strptime(trade_date, "%Y-%m-%d")
-        end = (start + timedelta(days=round(self.holding_days * 7 / 5) + 7)).strftime(
-            "%Y-%m-%d"
-        )
+        # holding_days counts sessions after the entry session: ask for the calendar
+        # span they occupy (about 7 for every 5) plus a week for holidays.
+        end = (
+            start + timedelta(days=round((self.holding_days + 1) * 7 / 5) + 7)
+        ).strftime("%Y-%m-%d")
         stock = self.toolkit.frame(symbol, trade_date, end)
+        stock = stock[stock["Date"] > trade_date].reset_index(drop=True)
         if len(stock) <= self.holding_days:
             return None  # the full holding window has not traded yet
         entry_date, exit_date = (

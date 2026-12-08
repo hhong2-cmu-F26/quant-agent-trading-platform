@@ -122,3 +122,17 @@ class PolymarketResilienceTests(unittest.TestCase):
             out = polymarket.get_prediction_markets("Fed rate cut")
         self.assertIn("unavailable", out.lower())
         self.assertIn("Fed rate cut", out)
+
+
+@pytest.mark.parametrize(
+    ("prob", "shown"),
+    [
+        (0.0005, "0.05%"),
+        (0.004, "0.4%"),
+        (0.5, "50%"),
+        (0.9995, "99.95%"),
+        (1.0, "100%"),
+    ],
+)
+def test_long_shot_odds_are_not_rounded_to_certainty(prob, shown):
+    assert polymarket._odds(prob) == shown

@@ -42,6 +42,21 @@ def test_explicit_review_rating_takes_precedence_over_later_consensus():
     assert run_rating({"final_trade_decision": decision}) == RATING_REVIEW
 
 
+def test_another_partys_rating_is_not_the_decision():
+    # A quoted rating opening the text is someone else's, not the call.
+    assert extract_rating("Consensus rating: Buy\n\n**Rating**: Sell") == "Sell"
+    assert extract_rating("Trader's rating: Buy\nOur rating: Underweight") == (
+        "Underweight"
+    )
+    # The decision's own opening line may be the list item the prompt asks for.
+    assert extract_rating("- **Rating**: Overweight\n\nThesis follows.") == (
+        "Overweight"
+    )
+    assert extract_rating("## Final Rating - Hold") == "Hold"
+    # Ratings that differ, with nothing marking which is the call, are no call.
+    assert extract_rating("Consensus rating: Buy\nTrader's rating: Sell") is None
+
+
 def test_trader_proposal_drops_unusable_prices_instead_of_failing():
     proposal = TraderProposal(
         action="Buy", reasoning="r", entry_price="$1,234.50", stop_loss="15%"

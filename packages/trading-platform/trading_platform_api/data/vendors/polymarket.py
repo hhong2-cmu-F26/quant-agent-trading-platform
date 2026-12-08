@@ -12,6 +12,7 @@ outcomes (a "Yes" at 0.76 means the market prices a 76% chance).
 
 import json
 import logging
+import math
 from datetime import UTC, datetime
 
 import requests
@@ -66,6 +67,23 @@ def _is_forward_looking(market: dict, now: datetime) -> bool:
     return bool(_parse_json_list(market.get("outcomePrices"))) and bool(
         _parse_json_list(market.get("outcomes"))
     )
+
+
+def _odds(prob: float) -> str:
+    """A probability as a percentage. Within 1% of 0 or 100, its distance from
+    there keeps two significant digits, so 0.05% isn't 0% and 99.95% isn't 100%
+    (upstream TradingAgents #1598)."""
+
+    def decimals(distance: float) -> int:
+        return 1 - math.floor(math.log10(distance))
+
+    if 0 < prob < 0.01:
+        percent = prob * 100
+        return f"{percent:.{decimals(percent)}f}".rstrip("0").rstrip(".") + "%"
+    if 0.99 < prob < 1:
+        distance = (1 - prob) * 100
+        return f"{100 - distance:.{decimals(distance)}f}".rstrip("0").rstrip(".") + "%"
+    return f"{prob:.0%}"
 
 
 def get_prediction_markets(
@@ -143,7 +161,7 @@ def get_prediction_markets(
             f", 1-week {wk * 100:+.1f}pp" if isinstance(wk, (int, float)) and wk else ""
         )
         lines.append(
-            f"- **{m.get('question')}** — {label} {prob:.0%} "
+            f"- **{m.get('question')}** — {label} {_odds(prob)} "
             f"(${volume:,.0f} volume, resolves {end_date}{wk_str})"
         )
 

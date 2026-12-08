@@ -569,3 +569,17 @@ def test_a_row_filed_only_year_to_date_keeps_its_figure_beside_a_row_filed_by_qu
     rows = {r.split(",")[0]: r.split(",")[1:] for r in out.splitlines()[3:]}
     assert rows["Operating Cash Flow"] == ["", "120"]
     assert rows["Capital Expenditure"] == ["10", ""]
+
+
+@pytest.mark.parametrize(
+    ("value", "shown"),
+    [
+        (450_000, "0.450"),
+        (12_345, "0.0123"),
+        (-75_000, "-0.0750"),
+        (2_500_000, "2"),
+        (0, "0"),
+    ],
+)
+def test_usd_under_a_million_is_not_printed_as_zero(value, shown):
+    assert sec_edgar._millions(value) == shown

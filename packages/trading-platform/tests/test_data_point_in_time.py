@@ -34,6 +34,40 @@ def test_as_of_window_moves_future_window_back_keeping_length():
     )
 
 
+def test_as_of_serves_canonical_dates():
+    # "2025-3-4" would compare as later than "2025-03-10" as a string.
+    assert as_of("2025-3-4", "2025-03-10") == "2025-03-04"
+    assert as_of_window("2025-3-1", "2025-3-4", "2025-03-10") == (
+        "2025-03-01",
+        "2025-03-04",
+    )
+
+
+def test_as_of_window_refuses_a_window_it_cannot_read():
+    with pytest.raises(ValueError, match="is not a date"):
+        as_of_window("last week", "2025-03-04", "2025-03-10")
+    with pytest.raises(ValueError, match="is after end_date"):
+        as_of_window("2025-03-04", "2025-03-01", "2025-03-10")
+    # An unreadable end still reads as the run date.
+    assert as_of_window("2025-03-01", "today", "2025-03-10") == (
+        "2025-03-01",
+        "2025-03-10",
+    )
+
+
+def test_tools_send_a_bad_window_back_to_the_model():
+    from trading_platform_api.research.tools.research_tools import build_news_tools
+
+    get_news = next(t for t in build_news_tools(vendor=None) if t.name == "get_news")
+    reply = get_news.func(
+        start_date="2025-03-04",
+        end_date="2025-03-01",
+        ticker="AAPL",
+        trade_date="2025-03-10",
+    )
+    assert reply.startswith("<get_news:") and "earlier date first" in reply
+
+
 def test_in_window_is_half_open_and_drops_undated_items_from_past_windows():
     start = datetime(2025, 3, 1, tzinfo=UTC)
     end = datetime(2025, 3, 5, tzinfo=UTC)
