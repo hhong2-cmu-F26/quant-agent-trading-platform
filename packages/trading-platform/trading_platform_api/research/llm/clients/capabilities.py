@@ -45,8 +45,8 @@ class ModelCapabilities:
     requires_reasoning_split: bool = False
     # Accepts the Chat Completions ``reasoning_effort`` field. Native OpenAI
     # models are gated by name in openai_client instead; this covers the
-    # OpenAI-compatible hosts whose thinking models take it (DeepSeek: low,
-    # high, max per api-docs.deepseek.com/guides/thinking_mode).
+    # OpenAI-compatible hosts whose thinking models take it (DeepSeek; the
+    # accepted values are in research/llm/factory.py).
     supports_reasoning_effort: bool = False
 
 

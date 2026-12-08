@@ -109,16 +109,19 @@ def create_chat_model(settings: LLMSettings, model: str) -> Any:
         ) from exc
 
 
-# DeepSeek's thinking models take reasoning_effort low, high or max; its docs
-# map the other common levels onto those (api-docs.deepseek.com/guides/thinking_mode).
-_DEEPSEEK_EFFORT = {
-    "minimal": "low",
-    "low": "low",
-    "medium": "high",
-    "high": "high",
-    "xhigh": "high",
-    "max": "max",
-}
+# The reasoning_effort values DeepSeek's API accepts, as listed in its 422 reply
+# to any other value (checked against deepseek-flash, 2026-12-07). It maps them
+# onto its own levels itself; ``none`` turns thinking off.
+_DEEPSEEK_EFFORTS = (
+    "none",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "ultra",
+    "max",
+)
 
 
 def provider_kwargs(settings: LLMSettings) -> dict[str, Any]:
@@ -142,15 +145,15 @@ def provider_kwargs(settings: LLMSettings) -> dict[str, Any]:
         elif provider in {"openai", "azure"}:
             kwargs["reasoning_effort"] = settings.effort
         elif provider == "deepseek":
-            # Anything else would 400 on every call, so leave it out and let
+            # Anything else fails every call with a 422, so leave it out and let
             # the model run at its default effort.
-            effort = _DEEPSEEK_EFFORT.get(settings.effort.lower())
-            if effort:
+            effort = settings.effort.lower()
+            if effort in _DEEPSEEK_EFFORTS:
                 kwargs["reasoning_effort"] = effort
             else:
                 warnings.warn(
                     f"effort {settings.effort!r} isn't a DeepSeek level "
-                    f"({', '.join(_DEEPSEEK_EFFORT)}); using the model's default",
+                    f"({', '.join(_DEEPSEEK_EFFORTS)}); using the model's default",
                     RuntimeWarning,
                     stacklevel=2,
                 )

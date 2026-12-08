@@ -218,8 +218,9 @@ Other supported providers include `google`, `azure`,
 `openai_compatible`). Install their LangChain packages with
 `python -m pip install -e "./packages/trading-platform[providers]"` and set the provider's key
 (for example `GOOGLE_API_KEY`). `..._EFFORT` maps to Google's thinking level and
-OpenAI's and DeepSeek's reasoning effort. DeepSeek takes `low`, `high` and `max`;
-`minimal` becomes `low`, and `medium` and `xhigh` become `high`.
+OpenAI's and DeepSeek's reasoning effort. DeepSeek takes `none` (thinking off),
+`minimal`, `low`, `medium`, `high`, `xhigh`, `ultra` and `max`; any other value is
+left out with a warning.
 
 For DeepSeek V4.1 Flash, set `TRADING_PLATFORM_LLM_PROVIDER=deepseek`,
 `DEEPSEEK_API_KEY`, and `deepseek-flash` as the deep and quick models. That name

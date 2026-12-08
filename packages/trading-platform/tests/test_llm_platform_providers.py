@@ -34,22 +34,14 @@ def test_other_providers_build_through_the_vendored_clients():
     )
 
 
-def test_deepseek_effort_maps_onto_its_three_levels():
+def test_deepseek_takes_its_effort_values_as_given():
     def effort(level):
         return provider_kwargs(LLMSettings(provider="deepseek", effort=level))[
             "reasoning_effort"
         ]
 
-    assert [
-        effort(x) for x in ("minimal", "low", "medium", "high", "xhigh", "max")
-    ] == [
-        "low",
-        "low",
-        "high",
-        "high",
-        "high",
-        "max",
-    ]
+    levels = ("none", "minimal", "low", "medium", "high", "xhigh", "ultra", "max")
+    assert [effort(x) for x in levels] == list(levels)
     assert effort("HIGH") == "high"
 
 
@@ -60,12 +52,12 @@ def test_deepseek_flash_builds_with_effort(monkeypatch):
     )
     assert type(model).__name__ == "DeepSeekChatOpenAI"
     assert model.model_name == "deepseek-flash"
-    assert model.reasoning_effort == "high"
+    assert model.reasoning_effort == "medium"
 
 
 def test_unknown_deepseek_effort_is_left_out():
-    # DeepSeek's Chat Completions API takes only low, high and max; an unknown
-    # value would fail every call, so it is dropped with a warning instead.
+    # DeepSeek answers an unknown value with a 422 on every call, so it is
+    # dropped with a warning instead.
     with pytest.warns(RuntimeWarning, match="isn't a DeepSeek level"):
-        kwargs = provider_kwargs(LLMSettings(provider="deepseek", effort="none"))
+        kwargs = provider_kwargs(LLMSettings(provider="deepseek", effort="hgih"))
     assert "reasoning_effort" not in kwargs
