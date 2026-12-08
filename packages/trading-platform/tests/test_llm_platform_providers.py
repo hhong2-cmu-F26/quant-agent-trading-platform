@@ -1,3 +1,5 @@
+import pytest
+
 from trading_platform_api.research.llm.factory import (
     LLMSettings,
     create_chat_model,
@@ -59,3 +61,11 @@ def test_deepseek_flash_builds_with_effort(monkeypatch):
     assert type(model).__name__ == "DeepSeekChatOpenAI"
     assert model.model_name == "deepseek-flash"
     assert model.reasoning_effort == "high"
+
+
+def test_unknown_deepseek_effort_is_left_out():
+    # DeepSeek's Chat Completions API takes only low, high and max; an unknown
+    # value would fail every call, so it is dropped with a warning instead.
+    with pytest.warns(RuntimeWarning, match="isn't a DeepSeek level"):
+        kwargs = provider_kwargs(LLMSettings(provider="deepseek", effort="none"))
+    assert "reasoning_effort" not in kwargs

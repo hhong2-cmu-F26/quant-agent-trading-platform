@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import warnings
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -141,8 +142,18 @@ def provider_kwargs(settings: LLMSettings) -> dict[str, Any]:
         elif provider in {"openai", "azure"}:
             kwargs["reasoning_effort"] = settings.effort
         elif provider == "deepseek":
-            effort = settings.effort.lower()
-            kwargs["reasoning_effort"] = _DEEPSEEK_EFFORT.get(effort, effort)
+            # Anything else would 400 on every call, so leave it out and let
+            # the model run at its default effort.
+            effort = _DEEPSEEK_EFFORT.get(settings.effort.lower())
+            if effort:
+                kwargs["reasoning_effort"] = effort
+            else:
+                warnings.warn(
+                    f"effort {settings.effort!r} isn't a DeepSeek level "
+                    f"({', '.join(_DEEPSEEK_EFFORT)}); using the model's default",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
     kwargs.update(settings.extra)
     return kwargs
 
