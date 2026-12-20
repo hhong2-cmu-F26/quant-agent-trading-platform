@@ -118,11 +118,15 @@ export default function DashboardPage() {
   const [submittingProposalId, setSubmittingProposalId] = useState<string | null>(null);
   const [cancellingProposalId, setCancellingProposalId] = useState<string | null>(null);
 
+  const livenessRequest = useRef(0);
   const [liveness, setLiveness] = useState<WorkerLiveness | null>(null);
   const [haltFlags, setHaltFlags] = useState<string[] | null>(null);
 
   async function refresh() {
-    loadWorkerLiveness().then(setLiveness).catch(() => setLiveness(null));
+    const requestId = ++livenessRequest.current;
+    void loadWorkerLiveness().catch(() => null).then(status => {
+      if (requestId === livenessRequest.current) setLiveness(status);
+    });
     setLoading(true);
     setError(null);
     try {

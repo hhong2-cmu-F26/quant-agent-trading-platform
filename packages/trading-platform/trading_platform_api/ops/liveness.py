@@ -38,6 +38,7 @@ def worker_status(store: Repository) -> dict:
         **beat.model_dump(mode="json"),
         "age_seconds": int(age),
         "state": state,
+        "reconciliation_required": state != "healthy",
         "cycles_blocked": state != "healthy",
     }
 

@@ -53,7 +53,9 @@ def test_heartbeat_on_every_poll_and_stale_reporting(tmp_path, monkeypatch):
     client = TestClient(app)
     assert client.get("/worker/liveness").json()["state"] == "healthy"
     now += timedelta(seconds=10)
-    assert client.get("/worker/liveness").json()["state"] == "stale"
+    stale = client.get("/worker/liveness").json()
+    assert stale["state"] == "stale"
+    assert stale["reconciliation_required"]
     report = DailyReviewService(reader).generate()
     assert report.risk_summary["worker_liveness"]["cycles_blocked"]
     assert any("Worker stale" in a for a in report.anomalies)
