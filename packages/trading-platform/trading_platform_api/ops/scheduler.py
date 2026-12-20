@@ -101,7 +101,10 @@ class ScheduleConfig:
 
     def _prepare(self, close):
         at = time(8, 30)
-        jobs = [ScheduledJob("prepare.safety", at, "live.safety_check", until=close)]
+        jobs = [
+            ScheduledJob("prepare.liveness", at, "worker.liveness", until=close),
+            ScheduledJob("prepare.safety", at, "live.safety_check", until=close),
+        ]
         for symbol in dict.fromkeys(self.watchlist):
             jobs.append(
                 ScheduledJob(

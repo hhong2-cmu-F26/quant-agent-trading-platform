@@ -33,6 +33,7 @@ from .models import (
     DeskQuestion,
     CreditEntry,
     CreditTierState,
+    WorkerHeartbeat,
 )
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
@@ -121,6 +122,8 @@ def prepare_price_bar_batch(
 class Repository(Protocol):
     def add_agent(self, agent: Agent) -> Agent: ...
     def add_agent_once(self, agent: Agent) -> bool: ...
+    def get_worker_heartbeat(self) -> WorkerHeartbeat | None: ...
+    def save_worker_heartbeat(self, heartbeat: WorkerHeartbeat) -> None: ...
     def get_agent(self, agent_id: str) -> Agent | None: ...
     def list_agents(self) -> list[Agent]: ...
     def add_task(self, task: AgentTask) -> AgentTask: ...
@@ -328,6 +331,12 @@ class RecordStore(ABC):
     def add_agent(self, agent: Agent) -> Agent:
         self._put("agent", agent.id, agent)
         return agent
+
+    def get_worker_heartbeat(self) -> WorkerHeartbeat | None:
+        return self._get("worker_heartbeat", "worker", WorkerHeartbeat)
+
+    def save_worker_heartbeat(self, heartbeat: WorkerHeartbeat) -> None:
+        self._put("worker_heartbeat", "worker", heartbeat)
 
     def get_agent(self, agent_id: str) -> Agent | None:
         return self._get("agent", agent_id, Agent)

@@ -21,7 +21,7 @@ class BrokerOrderSyncService:
             store, broker, ProtectiveOrderConfig.from_env()
         )
 
-    async def sync_submitted(self, limit: int = 50) -> dict:
+    async def sync_submitted(self, limit: int | None = 50) -> dict:
         proposals = self.store.list_proposals(
             status=ProposalStatus.SUBMITTED.value, limit=limit
         )

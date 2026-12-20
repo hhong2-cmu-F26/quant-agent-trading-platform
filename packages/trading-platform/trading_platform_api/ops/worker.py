@@ -18,6 +18,7 @@ from ..trading.order_sync import BrokerOrderSyncService
 from ..data.documents import DocumentIngestionService, DocumentSources
 from ..data.ingestion import BarIngestionService
 from .daily_review import DailyReviewService
+from .liveness import worker_status
 from ..trading.live_safety import LiveSafetyConfig, LiveSafetyService
 from ..core.market_data import DataQualityChecker, FeatureEngine, PriceBar
 from ..core.models import (
@@ -113,6 +114,7 @@ class AgentTaskWorker:
     def __init__(self, store: Repository):
         self.store = store
         self.handlers: dict[str, TaskHandler] = {}
+        self.reconcile_on_restart: Callable[[], dict] | None = None
         # Runs after each batch that processed a task (the triage scan); errors are logged.
         self.after_batch: Callable[[TaskRunSummary], None] | None = None
 
@@ -124,12 +126,24 @@ class AgentTaskWorker:
             self.register(kind, handler)
 
     def run_once(self, limit: int = 10) -> TaskRunSummary:
-        pending = self.store.list_tasks(status="pending", limit=limit)
-        succeeded = sum(self._run(task) for task in pending)
+        # Recheck before each cycle, including one-off API batches. A blocked
+        # cycle must not starve later monitoring or protective work.
+        pending = self.store.list_tasks(status="pending", limit=None)
+        processed = succeeded = 0
+        for task in pending:
+            if processed >= limit:
+                break
+            if (
+                task.kind == "pipeline.run_cycle"
+                and worker_status(self.store)["cycles_blocked"]
+            ):
+                continue
+            succeeded += self._run(task)
+            processed += 1
         summary = TaskRunSummary(
-            processed=len(pending), succeeded=succeeded, failed=len(pending) - succeeded
+            processed=processed, succeeded=succeeded, failed=processed - succeeded
         )
-        if pending and self.after_batch is not None:
+        if processed and self.after_batch is not None:
             try:
                 self.after_batch(summary)
             except Exception:  # noqa: BLE001 - a hook must not stop the worker
@@ -921,6 +935,8 @@ def build_default_worker(
     research: "ResearchService | None" = None,
 ) -> AgentTaskWorker:
     worker = AgentTaskWorker(store)
+    sync = BrokerOrderSyncService(store, workflow.broker)
+    worker.reconcile_on_restart = lambda: asyncio.run(sync.sync_submitted(limit=None))
     market_data = MarketDataTaskHandlers(store, workflow, ingestion)
     worker.register_all(_operations_routes(store, workflow, market_data))
     if research is None:
@@ -987,6 +1003,7 @@ def _operations_routes(
         "observation.record": observation.record,
         "observation.update": observation.update,
         "live.safety_check": live_safety.check,
+        "worker.liveness": lambda task: worker_status(store),
         "daily_review.generate": daily_review.generate,
         "parameters.propose_change": parameters.propose,
         "parameters.approve_change": parameters.approve,

@@ -23,12 +23,13 @@ def test_jobs_queue_once_after_their_time():
     prepare = scheduler.tick(at(3, 8, 30))
     assert [t.kind for t in prepare] == [
         "credit.review_tiers",
+        "worker.liveness",
         "live.safety_check",
         "market_data.quality_check",
         "market_data.quality_check",
         "broker.decline_stale_approvals",
     ]
-    assert [t.payload["symbol"] for t in prepare[2:4]] == ["AAPL", "MSFT"]
+    assert [t.payload["symbol"] for t in prepare[3:5]] == ["AAPL", "MSFT"]
     assert scheduler.tick(at(3, 8, 59)) == []
     first = scheduler.tick(at(3, 9, 1))
     assert [t.kind for t in first] == ["pipeline.run_cycle"]
@@ -87,7 +88,10 @@ def test_weekend_and_empty_watchlist():
     assert scheduler.tick(at(8, 11, 0)) == []
     assert scheduler.tick(at(9, 12, 0)) == []
     store, scheduler = make(watchlist=())
-    assert [t.kind for t in scheduler.tick(at(4, 9, 30))] == ["live.safety_check"]
+    assert [t.kind for t in scheduler.tick(at(4, 9, 30))] == [
+        "worker.liveness",
+        "live.safety_check",
+    ]
 
 
 def test_scheduler_reuses_its_agent():
@@ -213,7 +217,7 @@ def test_concurrent_ticks_do_not_reset_tasks(tmp_path):
         )
     assert len(store.list_agents()) == 1
     tasks = [t for batch in batches for t in batch]
-    assert len(tasks) == len({t.payload["schedule_job"] for t in tasks}) == 8
+    assert len(tasks) == len({t.payload["schedule_job"] for t in tasks}) == 9
     tasks[0].status = "completed"
     store.save_task(tasks[0])
     assert Scheduler(store, config).tick(at(4, 10, 1)) == []

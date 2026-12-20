@@ -13,6 +13,7 @@ from ..trading.orders import OrderWorkflow
 from ..core.env import env_flag
 from ..core.paths import default_data_dir
 from ..trading.risk import PortfolioRiskEngine
+from .liveness import WorkerLiveness
 from .scheduler import Scheduler
 from ..core.sqlite_store import SQLiteStore
 from ..core.store import Repository
@@ -62,7 +63,9 @@ class WorkerService:
 
     def run(self) -> WorkerServiceStats:
         stats = WorkerServiceStats()
+        liveness = WorkerLiveness(self.worker.store)
         while not self.stop_requested:
+            liveness.poll(self.worker.reconcile_on_restart)
             if self.scheduler is not None:
                 try:
                     self.scheduler.tick()

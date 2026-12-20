@@ -90,6 +90,15 @@ class Agent(BaseModel):
     created_at: datetime = Field(default_factory=utc_now)
 
 
+class WorkerHeartbeat(BaseModel):
+    instance_id: str
+    heartbeat_at: datetime
+    stale_after_seconds: int
+    reconciliation_required: bool = False
+    last_reconciled_at: datetime | None = None
+    recovery_error: str | None = None
+
+
 class AgentTask(BaseModel):
     id: str = Field(default_factory=lambda: new_id("task"))
     agent_id: str
