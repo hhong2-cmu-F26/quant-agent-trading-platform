@@ -181,6 +181,23 @@ class SQLiteStore(RecordStore):
                 (event_type, json.dumps(payload, default=str), utc_now().isoformat()),
             )
 
+    def audit_since(self, cursor: int, since: datetime) -> list[dict]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """SELECT id, event_type, payload_json, created_at FROM audit_events
+                   WHERE id > ? AND created_at >= ? ORDER BY id""",
+                (cursor, since.isoformat()),
+            )
+            return [
+                {
+                    "id": row["id"],
+                    "event_type": row["event_type"],
+                    "payload": json.loads(row["payload_json"]),
+                    "created_at": row["created_at"],
+                }
+                for row in rows
+            ]
+
     def list_audit_events(self) -> list[dict]:
         with self._connect() as conn:
             rows = conn.execute(

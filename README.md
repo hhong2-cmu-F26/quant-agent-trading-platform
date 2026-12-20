@@ -428,6 +428,38 @@ and `TRADING_PLATFORM_EARLY_CLOSE_DATES` for additional 13:00 closes
 Expired intraday tasks are skipped. An empty watchlist leaves monitoring and
 reviews enabled. Weekly and monthly reviews make no changes to parameters or tiers.
 
+### Operator email notifications
+
+Notifications are off by default. To enable outbound email, set the following
+in the polling worker environment and restart the worker. Supply the SMTP
+password through your secret manager. Use an SMTP server with implicit TLS.
+
+| Worker variable | Value |
+|---|---|
+| `TRADING_PLATFORM_NOTIFICATIONS` | `email` or `off` |
+| `TRADING_PLATFORM_DASHBOARD_URL` | HTTPS origin only, e.g. `https://dashboard.example.org` |
+| `TRADING_PLATFORM_SMTP_HOST` | SMTP hostname |
+| `TRADING_PLATFORM_SMTP_PORT` | Defaults to `465` |
+| `TRADING_PLATFORM_SMTP_USER` | SMTP login |
+| `TRADING_PLATFORM_SMTP_PASSWORD` | SMTP password |
+| `TRADING_PLATFORM_EMAIL_FROM` | Sender address |
+| `TRADING_PLATFORM_EMAIL_TO` | One operator address |
+
+Separate background loops check every 30 seconds for dashboard and broker
+approvals, failed safety checks, halt changes and daily reviews. Broker
+deadlines use the earlier of the reported expiry and the stale-approval
+cutoff. Dashboard order deadlines follow the review age limit. A missing
+deadline is reported explicitly. Only the dashboard and broker app handle
+approvals. Messages exclude account identifiers, raw replies, notes and
+credentials. The dashboard link does not include a token.
+
+Run one polling worker per database. Current approvals and halt state are
+checked on startup. Audit events have a 24-hour catch-up window. Delivery
+progress persists in SQLite. A failed send retries on the next poll while
+the alert is still relevant. A crash after SMTP acceptance but before saving
+progress can duplicate a message. The worker log reports configuration and
+delivery failures. Email is unavailable when the worker is down.
+
 ### Worker heartbeat and recovery
 
 Run one polling worker per database. The worker records its heartbeat on each

@@ -14,6 +14,7 @@ from ..core.env import env_flag
 from ..core.paths import default_data_dir
 from ..trading.risk import PortfolioRiskEngine
 from .liveness import WorkerLiveness
+from .notifications import Notifications
 from .scheduler import Scheduler
 from ..core.sqlite_store import SQLiteStore
 from ..core.store import Repository
@@ -48,6 +49,7 @@ class WorkerService:
         worker: AgentTaskWorker,
         config: WorkerServiceConfig | None = None,
         scheduler: Scheduler | None = None,
+        notifications: Notifications | None = None,
     ):
         self.worker = worker
         self.config = config or WorkerServiceConfig()
@@ -56,12 +58,22 @@ class WorkerService:
             if scheduler is not None
             else (Scheduler(worker.store) if self.config.schedule else None)
         )
+        self.notifications = notifications
         self.stop_requested = False
 
     def stop(self) -> None:
         self.stop_requested = True
 
     def run(self) -> WorkerServiceStats:
+        if self.notifications is None:
+            return self._poll()
+        self.notifications.start()
+        try:
+            return self._poll()
+        finally:
+            self.notifications.stop()
+
+    def _poll(self) -> WorkerServiceStats:
         stats = WorkerServiceStats()
         liveness = WorkerLiveness(self.worker.store)
         while not self.stop_requested:
@@ -95,13 +107,16 @@ class WorkerService:
 
 
 def build_worker_from_repository(repository: Repository) -> AgentTaskWorker:
-    workflow = OrderWorkflow(
+    return build_default_worker(repository, _workflow(repository))
+
+
+def _workflow(repository):
+    return OrderWorkflow(
         repository,
         PortfolioRiskEngine(repository),
         build_broker_gateway_from_env(repository),
         ExecutionPolicy(ExecutionPolicyConfig.from_env()),
     )
-    return build_default_worker(repository, workflow)
 
 
 def default_db_path() -> Path:
@@ -111,7 +126,17 @@ def default_db_path() -> Path:
 def build_service_from_env(config: WorkerServiceConfig) -> WorkerService:
     db_path = os.getenv("TRADING_PLATFORM_DB_PATH", str(default_db_path()))
     repository = SQLiteStore(db_path)
-    return WorkerService(build_worker_from_repository(repository), config)
+    workflow = _workflow(repository)
+    try:
+        notifications = Notifications.from_env(workflow)
+    except Exception:  # Invalid transport settings must not stop broker monitoring.
+        logger.error(
+            "Operator notifications disabled. Check email and dashboard settings."
+        )
+        notifications = None
+    return WorkerService(
+        build_default_worker(repository, workflow), config, notifications=notifications
+    )
 
 
 def tick_from_env() -> int:
