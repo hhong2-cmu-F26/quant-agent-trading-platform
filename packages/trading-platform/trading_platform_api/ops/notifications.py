@@ -104,30 +104,43 @@ def _transition(state, halted, lines):
         state.halted = halted
 
 
+def _event_lines(store, state, event, lines):
+    kind, payload = event["event_type"], event["payload"]
+    if not isinstance(payload, dict):
+        raise ValueError("invalid payload")
+    if kind == "trading_halted":
+        _transition(state, True, lines)
+    elif kind == "trading_resumed":
+        if payload.get("halted"):
+            lines.append("One halt cleared. Trading remains halted.")
+        _transition(state, bool(payload.get("halted")), lines)
+    elif kind == "live_safety_checked":
+        errors = payload["error_count"]
+        if type(errors) is not int or errors < 0:
+            raise ValueError("invalid error count")
+        fingerprint = _key(errors, payload.get("error_codes")) if errors else None
+        if errors and fingerprint != state.safety_fingerprint:
+            lines.append(f"Live safety check failed. Errors: {errors}.")
+        state.safety_fingerprint = fingerprint
+        state.safety_checked_at = datetime.fromisoformat(event["created_at"])
+    elif kind == "daily_review_generated":
+        if not isinstance(payload["report_id"], str):
+            raise ValueError("invalid report id")
+        report = store.get_daily_report(payload["report_id"])
+        if report:
+            lines.append(_daily(report))
+
+
 def _events(store, state, now):
     lines = []
     cutoff = now - timedelta(days=1)
     if not state.safety_checked_at or state.safety_checked_at < cutoff:
         state.safety_fingerprint = None
     for event in store.audit_since(state.cursor, cutoff):
-        kind, payload = event["event_type"], event["payload"]
-        if kind == "trading_halted":
-            _transition(state, True, lines)
-        elif kind == "trading_resumed":
-            if payload.get("halted"):
-                lines.append("One halt cleared. Trading remains halted.")
-            _transition(state, bool(payload.get("halted")), lines)
-        elif kind == "live_safety_checked":
-            errors = int(payload.get("error_count", 0))
-            fingerprint = _key(errors, payload.get("error_codes")) if errors else None
-            if errors and fingerprint != state.safety_fingerprint:
-                lines.append(f"Live safety check failed. Errors: {errors}.")
-            state.safety_fingerprint = fingerprint
-            state.safety_checked_at = datetime.fromisoformat(event["created_at"])
-        elif kind == "daily_review_generated":
-            report = store.get_daily_report(payload["report_id"])
-            if report:
-                lines.append(_daily(report))
+        try:
+            _event_lines(store, state, event, lines)
+        except (KeyError, ValueError, TypeError, OverflowError):
+            logger.warning("Skipped malformed notification audit event")
         state.cursor = event["id"]
     # Include sentinel changes made by hand without an audit event.
     _transition(state, HaltGuard(store).status()["halted"], lines)
@@ -140,6 +153,7 @@ class Notifications:
         self.channel = channel
         self.dashboard = dashboard_origin(dashboard)
         self.stopped = Event()
+        self.threads: list[Thread] = []
 
     @classmethod
     def from_env(cls, workflow):
@@ -201,6 +215,12 @@ class Notifications:
             self.channel.send("\n".join(lines))
 
     def start(self):
+        if any(thread.is_alive() for thread in self.threads):
+            logger.warning(
+                "Notification threads still running. Skipping duplicate start."
+            )
+            return
+        self.stopped.clear()
         self.threads = [
             Thread(target=self._run, args=(poll,), name=name, daemon=True)
             for name, poll in (

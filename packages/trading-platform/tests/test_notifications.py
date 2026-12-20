@@ -307,3 +307,37 @@ def test_stalled_broker_does_not_stall_subsequent_local_alerts(tmp_path, monkeyp
     finally:
         release.set()
         service.stop()
+
+
+def test_bad_events_do_not_block_later_halt(tmp_path, caplog):
+    channel = Mock()
+    service = pump(tmp_path, channel)
+    store = service.workflow.store
+    store.audit("daily_review_generated", notes=SECRET)
+    store.audit("live_safety_checked", error_count=SECRET)
+    HaltGuard(store).halt("operator", SECRET)
+    service.poll()
+    service.poll()
+    assert channel.send.call_count == 1
+    assert "Trading halted" in channel.send.call_args.args[0]
+    assert caplog.text.count("Skipped malformed") == 2
+    assert SECRET not in caplog.text
+
+
+def test_background_delivery_can_restart(tmp_path):
+    from threading import Event
+
+    channel = Mock()
+    service = pump(tmp_path, channel)
+    sent = Event()
+    channel.send.side_effect = lambda text: sent.set()
+    for count in [1, 2]:
+        sent.clear()
+        service.workflow.store.audit("live_safety_checked", error_count=count)
+        service.start()
+        try:
+            assert sent.wait(timeout=3)
+        finally:
+            service.stop()
+        assert not any(thread.is_alive() for thread in service.threads)
+    assert channel.send.call_count == 2
