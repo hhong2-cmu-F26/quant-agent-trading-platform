@@ -191,12 +191,7 @@ class Scheduler:
         agent_id = self.agent_id()
         if day != self._day:
             # Honor pre-upgrade tasks with random IDs. Avoid a history scan on every poll.
-            self._queued = {
-                task.payload["schedule_job"]
-                for task in self.store.list_tasks_for_agent(agent_id, limit=None)
-                if task.payload.get("schedule_date") == day
-                and task.payload.get("schedule_job")
-            }
+            self._queued = self.store.scheduled_jobs(agent_id, day)
             self._day = day
         created = []
         for job in jobs:

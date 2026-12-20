@@ -139,7 +139,14 @@ class AgentTaskWorker:
     def _dispatch(self, task, handler):
         from .scheduler import NEW_YORK
 
-        if until := task.payload.get("schedule_until"):
+        until = task.payload.get("schedule_until")
+        if not until and task.payload.get("schedule_job") == "pre_open_cycle":
+            # Older scheduled cycles had a trade date but no explicit deadline.
+            from ..data.market_calendar import close_hour
+
+            day = datetime.fromisoformat(task.payload["schedule_date"]).date()
+            until = f"{day.isoformat()}T{close_hour(day):02d}:00:00"
+        if until:
             deadline = datetime.fromisoformat(until).replace(tzinfo=NEW_YORK)
             if task.started_at >= deadline:
                 self.store.audit(

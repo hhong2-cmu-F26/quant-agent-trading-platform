@@ -251,3 +251,28 @@ def test_explicit_regular_settlement_time_on_half_day(monkeypatch):
     assert scheduler.tick(half_day) == []
     tasks = scheduler.tick(half_day.replace(hour=16))
     assert tasks[-1].kind == "daily_review.generate"
+
+
+def test_legacy_cycle_is_deduplicated_then_expires_at_half_day_close(
+    tmp_path, monkeypatch
+):
+    from trading_platform_api.core.models import AgentTask
+    from trading_platform_api.core.sqlite_store import SQLiteStore
+
+    store = SQLiteStore(tmp_path / "upgrade.db")
+    scheduler = Scheduler(store, ScheduleConfig(watchlist=("X",)))
+    legacy = AgentTask(
+        agent_id=scheduler.agent_id(),
+        kind="pipeline.run_cycle",
+        payload={"schedule_date": "2025-11-28", "schedule_job": "pre_open_cycle"},
+    )
+    store.add_task(legacy)
+    now = datetime(2025, 11, 28, 12, 0, tzinfo=NEW_YORK)
+    assert "pipeline.run_cycle" not in {job.kind for job in scheduler.tick(now)}
+    worker = AgentTaskWorker(store)
+    worker.register("pipeline.run_cycle", lambda task: {"ran": True})
+    monkeypatch.setattr(
+        "trading_platform_api.ops.worker.utc_now", lambda: now.replace(hour=13)
+    )
+    assert worker.run_once(limit=1).failed == 0
+    assert store.get_task(legacy.id).result == {"skipped": "expired in queue"}

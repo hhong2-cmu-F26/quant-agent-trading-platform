@@ -125,6 +125,7 @@ class Repository(Protocol):
     def list_agents(self) -> list[Agent]: ...
     def add_task(self, task: AgentTask) -> AgentTask: ...
     def add_task_once(self, task: AgentTask) -> bool: ...
+    def scheduled_jobs(self, agent_id: str, day: str) -> set[str]: ...
     def get_task(self, task_id: str) -> AgentTask | None: ...
     def list_tasks(
         self, status: str | None = None, limit: int = 20
@@ -336,6 +337,15 @@ class RecordStore(ABC):
 
     def add_task(self, task: AgentTask) -> AgentTask:
         return self.save_task(task)
+
+    def scheduled_jobs(self, agent_id: str, day: str) -> set[str]:
+        return {
+            task.payload["schedule_job"]
+            for task in self._list("task", AgentTask)
+            if task.agent_id == agent_id
+            and task.payload.get("schedule_date") == day
+            and isinstance(task.payload.get("schedule_job"), str)
+        }
 
     def add_task_once(self, task: AgentTask) -> bool:
         """Claim a deterministic schedule slot without resetting existing work."""
