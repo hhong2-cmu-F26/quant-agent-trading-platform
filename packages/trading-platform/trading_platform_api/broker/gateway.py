@@ -10,6 +10,7 @@ from decimal import Decimal
 from itertools import count
 from typing import Any, Protocol
 
+from .halt import HaltGuard
 from ..core.models import (
     AccountState,
     BrokerOrderSnapshot,
@@ -78,6 +79,12 @@ def advanced_order_is_open(group: dict) -> bool:
 
 
 class BrokerGateway(ABC):
+    broker_name = "mock"
+    halt_guard: HaltGuard | None = None
+
+    def check_halt(self):
+        (self.halt_guard or HaltGuard(broker=self.broker_name)).check()
+
     @abstractmethod
     async def get_account(self) -> AccountState:
         raise NotImplementedError
@@ -100,8 +107,12 @@ class BrokerGateway(ABC):
     async def review_equity_order(self, proposal: OrderProposal) -> BrokerReview:
         raise NotImplementedError
 
-    @abstractmethod
     async def place_equity_order(self, proposal: OrderProposal) -> ExecutionReceipt:
+        self.check_halt()
+        return await self._place_equity_order(proposal)
+
+    @abstractmethod
+    async def _place_equity_order(self, proposal: OrderProposal) -> ExecutionReceipt:
         raise NotImplementedError
 
     @abstractmethod
@@ -228,7 +239,7 @@ class MockRobinhoodGateway(BrokerGateway):
             raw={"adapter": "mock_robinhood"},
         )
 
-    async def place_equity_order(self, proposal: OrderProposal) -> ExecutionReceipt:
+    async def _place_equity_order(self, proposal: OrderProposal) -> ExecutionReceipt:
         self.placed.append(
             {
                 "id": f"mock_{proposal.id}",
@@ -615,6 +626,7 @@ class RobinhoodMCPGateway(BrokerGateway):
     Robinhood app (``customer_approval_required``) rather than placing it at once.
     """
 
+    broker_name = "robinhood_mcp"
     MCP_ENDPOINT = "https://agent.robinhood.com/mcp/trading"
     # Every tool this adapter calls; ``python -m trading_platform_api.broker.mcp.check`` compares
     # it with the server's tools/list before the adapter is trusted with orders.
@@ -838,11 +850,13 @@ class RobinhoodMCPGateway(BrokerGateway):
             raw=data,
         )
 
-    async def place_equity_order(self, proposal: OrderProposal) -> ExecutionReceipt:
+    async def _place_equity_order(self, proposal: OrderProposal) -> ExecutionReceipt:
         # ref_id makes a retried call idempotent: one proposal can never place twice.
+        args = await self._equity_order_args(proposal)
+        self.check_halt()
         data = await self._call(
             "place_equity_order",
-            {**await self._equity_order_args(proposal), "ref_id": proposal.id},
+            {**args, "ref_id": proposal.id},
         )
         order = data.get("order") if isinstance(data.get("order"), dict) else data
         broker_order_id = str(

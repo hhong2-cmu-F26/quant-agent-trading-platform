@@ -519,3 +519,33 @@ def test_unknown_agent_orders_block_live_safety():
         any(i.code == "unknown_agent_orders" for i in report.issues)
         and not report.passed
     )
+
+
+@pytest.mark.parametrize("during_cancel", [False, True])
+def test_halt_preserves_or_restores_broker_exit(during_cancel):
+    class InterruptingBroker(MockRobinhoodGateway):
+        async def cancel_protective_order(self, broker_order_id):
+            receipt = await super().cancel_protective_order(broker_order_id)
+            self.halt_guard.halt("operator", "during cancel")
+            return receipt
+
+    broker = InterruptingBroker()
+    store, workflow, agent = filled_workflow(broker)
+    entry = buy()
+    entry.status = ProposalStatus.FILLED
+    store.add_proposal(entry)
+    hold(store)
+    original = run(workflow.protective.protect(entry))
+    if not during_cancel:
+        broker.halt_guard.halt("operator", "before cancel")
+    with pytest.raises(ValueError, match="trading_halted"):
+        submit(workflow, agent, OrderSide.SELL, qty=3, limit=101.0)
+    assert not broker.placed
+    current = store.get_proposal(entry.id).protective_order
+    assert current.status == ProtectiveOrderStatus.ACTIVE
+    assert current.quantity == 3
+    assert (current.broker_order_id != original.broker_order_id) == during_cancel
+    assert (
+        broker.protective[current.broker_order_id].status
+        == ProtectiveOrderStatus.ACTIVE
+    )

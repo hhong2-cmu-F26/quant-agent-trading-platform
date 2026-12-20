@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from ..broker.gateway import BrokerGateway
+from ..broker.halt import HaltGuard, TradingHalted
 from .execution_policy import ExecutionPolicy
 from ..core.models import (
     OrderProposal,
@@ -25,6 +26,7 @@ class OrderWorkflow:
         self.store = store
         self.risk = risk
         self.broker = broker
+        broker.halt_guard = HaltGuard(store, broker.broker_name)
         self.execution_policy = execution_policy or ExecutionPolicy()
         self.protection = ProtectionService(store)
         from .protective_orders import ProtectiveOrderConfig, ProtectiveOrderService
@@ -171,16 +173,7 @@ class OrderWorkflow:
         if not proposal.protection or not proposal.protection.approved:
             # approvals from before the policy checked protection
             raise ValueError("proposal must have an approved protection review")
-        if proposal.side == OrderSide.SELL and self.broker.supports_protective_orders:
-            # The broker would reserve the shares for the exit, and both could execute.
-            cancelled = await self.protective.cancel_for_exit(proposal)
-            if cancelled:
-                self.store.audit(
-                    "exits_cancelled_for_sell",
-                    proposal_id=proposal.id,
-                    cancelled=cancelled,
-                )
-        receipt = await self.broker.place_equity_order(proposal)
+        receipt = await self._dispatch(proposal)
         proposal.execution = receipt
         proposal.status = ProposalStatus.SUBMITTED
         proposal.updated_at = utc_now()
@@ -192,6 +185,32 @@ class OrderWorkflow:
             broker_status=receipt.status,
         )
         return proposal
+
+    async def _dispatch(self, proposal):
+        self.broker.check_halt()
+        interrupted = []
+        try:
+            if (
+                proposal.side == OrderSide.SELL
+                and self.broker.supports_protective_orders
+            ):
+                cancelled = await self.protective.cancel_for_exit(proposal, interrupted)
+                if cancelled:
+                    self.store.audit(
+                        "exits_cancelled_for_sell",
+                        proposal_id=proposal.id,
+                        cancelled=cancelled,
+                    )
+            return await self.broker.place_equity_order(proposal)
+        except TradingHalted:
+            # Only a definite pre-dispatch refusal is safe to compensate.
+            if interrupted:
+                proposal.status = ProposalStatus.FAILED
+                proposal.updated_at = utc_now()
+                self.store.save_proposal(proposal)
+                await self.protective.restore_after_halt(interrupted)
+            self.store.audit("submission_halted", proposal_id=proposal.id)
+            raise
 
     async def cancel(self, proposal_id: str) -> OrderProposal:
         proposal = self._get(proposal_id)

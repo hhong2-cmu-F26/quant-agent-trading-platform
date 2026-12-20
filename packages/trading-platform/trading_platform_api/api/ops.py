@@ -3,10 +3,12 @@ the audit log and the live-run checks."""
 
 from __future__ import annotations
 
+from ..broker.halt import HaltGuard
+
 import asyncio
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from ..assistants.triage.incidents import IncidentService
@@ -15,6 +17,36 @@ from . import wiring
 from .errors import bad_request, day_param
 
 router = APIRouter()
+
+
+class HaltRequest(BaseModel):
+    reason: str = Field(min_length=1, max_length=500, pattern=r"\S")
+    broker_only: bool = False
+
+
+def _operator(request: Request):
+    if not getattr(request.state, "token_verified", False):
+        raise HTTPException(403, "configure and supply the API token")
+    return "api:" + (request.client.host if request.client else "operator")
+
+
+@router.get("/live/halt")
+def halt_status():
+    return HaltGuard(wiring.repository).status()
+
+
+@router.post("/live/halt")
+def halt(request: Request, body: HaltRequest):
+    return HaltGuard(wiring.repository).halt(
+        _operator(request), body.reason, body.broker_only
+    )
+
+
+@router.post("/live/resume")
+def resume(request: Request, body: HaltRequest):
+    return HaltGuard(wiring.repository).resume(
+        _operator(request), body.reason, body.broker_only
+    )
 
 
 class ObservationUpdateRequest(BaseModel):

@@ -53,6 +53,8 @@ class PaperGateway(BrokerGateway):
     # The simulated bid/ask spread around the last close.
     SPREAD_BPS = 5.0
 
+    broker_name = "paper"
+
     def __init__(
         self,
         store: Repository,
@@ -60,6 +62,9 @@ class PaperGateway(BrokerGateway):
         starting_cash: float = 100_000.0,
         today=market_today,
     ):
+        from .halt import HaltGuard
+
+        self.halt_guard = HaltGuard(store, self.broker_name)
         self.store = store
         self.state_path = Path(state_path)
         self.starting_cash = float(starting_cash)
@@ -346,10 +351,11 @@ class PaperGateway(BrokerGateway):
             raw={"adapter": "paper"},
         )
 
-    async def place_equity_order(self, proposal: OrderProposal) -> ExecutionReceipt:
+    async def _place_equity_order(self, proposal: OrderProposal) -> ExecutionReceipt:
         broker_order_id = f"paper_{proposal.id}"
         today = self._today()
         with self._book():
+            self.check_halt()
             state = self._load()
             if broker_order_id not in state["orders"]:
                 state["orders"][broker_order_id] = {
