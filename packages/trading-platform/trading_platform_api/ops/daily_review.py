@@ -6,6 +6,7 @@ from datetime import date
 from typing import Any
 
 from ..broker.halt import HaltGuard
+from .liveness import worker_status
 from ..broker.results import realized_on
 from ..core.models import BrokerOrderStatus, DailyReviewReport, ObservationStatus
 from ..research.bridge.plan import STRATEGY_ID as RESEARCH_STRATEGY_ID
@@ -58,6 +59,7 @@ class DailyReviewService:
 
         report_day = report_date or date.today()
         halt = HaltGuard(self.store).status()
+        worker = worker_status(self.store)
         report = DailyReviewReport(
             report_date=report_day,
             account_summary={
@@ -91,6 +93,7 @@ class DailyReviewService:
             },
             risk_summary={
                 "trading_halt": halt,
+                "worker_liveness": worker,
                 "pending_task_count": len(pending_tasks),
                 "running_task_count": len(running_tasks),
                 "failed_task_count": len(failed_tasks),
@@ -108,6 +111,11 @@ class DailyReviewService:
                 *(
                     ["Trading halted: " + ", ".join(halt["flags"])]
                     if halt["halted"]
+                    else []
+                ),
+                *(
+                    [f"Worker {worker['state']}: cycles blocked pending reconciliation"]
+                    if worker["cycles_blocked"]
                     else []
                 ),
                 *(["account state has not been synced"] if account is None else []),

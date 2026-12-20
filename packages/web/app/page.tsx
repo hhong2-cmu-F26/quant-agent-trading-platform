@@ -53,6 +53,8 @@ import {
   type BrokerData,
   loadDashboardData,
   loadHaltStatus,
+  loadWorkerLiveness,
+  type WorkerLiveness,
   approveOrderProposal,
   cancelOrderProposal,
   createParameterSnapshot,
@@ -116,9 +118,15 @@ export default function DashboardPage() {
   const [submittingProposalId, setSubmittingProposalId] = useState<string | null>(null);
   const [cancellingProposalId, setCancellingProposalId] = useState<string | null>(null);
 
+  const livenessRequest = useRef(0);
+  const [liveness, setLiveness] = useState<WorkerLiveness | null>(null);
   const [haltFlags, setHaltFlags] = useState<string[] | null>(null);
 
   async function refresh() {
+    const requestId = ++livenessRequest.current;
+    void loadWorkerLiveness().catch(() => null).then(status => {
+      if (requestId === livenessRequest.current) setLiveness(status);
+    });
     setLoading(true);
     setError(null);
     try {
@@ -270,6 +278,20 @@ export default function DashboardPage() {
           </button>
         </div>
       </header>
+
+      {liveness?.cycles_blocked ? (
+        <div className="shell errorText" role="alert">
+          <strong>{liveness.state === "stale" ? "Worker heartbeat stale." : liveness.state === "never_seen" ? "No worker heartbeat recorded." : "Worker restarting."}</strong>{" "}
+          Research cycles are paused.
+          {liveness.heartbeat_at && ` Last heartbeat ${new Date(liveness.heartbeat_at).toLocaleString()}.` }
+          {liveness.reconciliation_required && " Order reconciliation is required."}
+          {liveness.recovery_error && " Reconciliation failed. Check the worker log."}
+        </div>
+      ) : (
+        <p className="shell" role="status">
+          {!liveness ? "Worker status unavailable" : liveness.state === "never_seen" ? "No worker heartbeat recorded" : "Worker heartbeat current"}
+        </p>
+      )}
 
       {haltFlags === null ? (
         <p className="shell" role="status">Trading halt status unavailable</p>

@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from ..broker.halt import HaltGuard
 from ..assistants.triage.incidents import IncidentService
 from ..core.models import DailyReviewReport, ObservationRecord, ObservationStatus
+from ..ops.liveness import worker_status
 from . import wiring
 from .errors import bad_request, day_param
 
@@ -80,6 +81,11 @@ class IncidentResolveRequest(BaseModel):
 @router.get("/health")
 async def health() -> dict:
     return {"status": "ok"}
+
+
+@router.get("/worker/liveness")
+def worker_liveness():
+    return worker_status(wiring.repository)
 
 
 @router.post("/worker/run-once")

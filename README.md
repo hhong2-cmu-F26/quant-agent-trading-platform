@@ -412,7 +412,7 @@ halt trading on reconciliation problems. Use one worker to process the queue.
 
 | When | Work |
 |---|---|
-| 08:30 | Check safety and quality for each watchlist symbol. With a watchlist, decline stale approvals. |
+| 08:30 | Check worker liveness, safety and quality for each watchlist symbol. With a watchlist, decline stale approvals. |
 | 09:00 | Run the research cycle for the watchlist. |
 | 09:35 | Report approved proposals waiting for manual submission and current halt status. |
 | 09:45 through close, every 15 minutes | Sync orders, reconcile fills, maintain protective exits, audit unknown orders and scan incidents. |
@@ -427,6 +427,23 @@ and `TRADING_PLATFORM_EARLY_CLOSE_DATES` for additional 13:00 closes
 (comma-separated YYYY-MM-DD dates). Only the current monitor interval is queued.
 Expired intraday tasks are skipped. An empty watchlist leaves monitoring and
 reviews enabled. Weekly and monthly reviews make no changes to parameters or tiers.
+
+### Worker heartbeat and recovery
+
+Run one polling worker per database. The worker records its heartbeat on each
+poll. `GET /worker/liveness`, the dashboard and daily review report its state.
+The default stale threshold is 300 seconds. Set
+`TRADING_PLATFORM_WORKER_STALE_SECONDS` above the expected batch time and poll
+interval. Long-running tasks can delay the heartbeat. A scheduler-only
+`--tick` or an API batch does not refresh it.
+
+A restart or stale polling gap requires order reconciliation before another
+research cycle. The first start also reconciles existing submitted orders,
+protective exits and uncertain dispatches. On failure, cycles remain pending
+and the worker retries every 30 seconds while other tasks can run. Check the
+worker log and reconcile missing receipts or uncertain orders against the
+broker. This does not release trading halts or resubmit orders. Expired
+intraday tasks still skip after recovery.
 
 To drive the schedule from cron or Windows Task Scheduler instead, run the
 worker without `--schedule` and have the outside scheduler run this every few
