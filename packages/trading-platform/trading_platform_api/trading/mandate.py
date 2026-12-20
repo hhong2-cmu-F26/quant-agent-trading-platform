@@ -103,12 +103,13 @@ def _unfilled(store, proposal):
         or (receipt and receipt.status in {"cancelled", "canceled"})
     ):
         return 0
-    remaining = max(
-        0, proposal.quantity - (snapshot.filled_quantity if snapshot else 0)
-    )
-    if not _price(proposal.quantity) or not isfinite(remaining):
+    return _remaining(proposal.quantity, snapshot.filled_quantity if snapshot else 0)
+
+
+def _remaining(quantity, filled):
+    if not _price(quantity) or not isfinite(filled) or not 0 <= filled <= quantity:
         raise MandateRefusal("mandate.quantity: invalid pending quantity")
-    return remaining
+    return quantity - filled
 
 
 def _pending(store, proposal):
@@ -160,26 +161,51 @@ class MarketSnapshot:
     external: float = 0
 
 
-def _external_buy(row):
+def _external_amount(row, side):
+    """USD reserved for a buy or shares reserved for a sell."""
     try:
         quantity = float(row["quantity"])
         filled = float(row.get("cumulative_quantity", row.get("filled_quantity", 0)))
-        price = float(row.get("price") or row.get("limit_price"))
+        price = (
+            float(row.get("price") or row.get("limit_price"))
+            if side == OrderSide.BUY
+            else 1
+        )
     except (TypeError, ValueError, KeyError, OverflowError):
         raise MandateRefusal(
-            "mandate.max_total_exposure: unpriced broker buy"
+            "mandate.max_total_exposure: incomplete broker order"
         ) from None
-    if not _price(price) or not _price(quantity) or not 0 <= filled <= quantity:
-        raise MandateRefusal("mandate.max_total_exposure: invalid broker buy")
-    return (quantity - filled) * price
+    if not _price(price):
+        raise MandateRefusal("mandate.max_total_exposure: unpriced broker order")
+    return _remaining(quantity, filled) * price
 
 
-def _external(store, orders):
-    known = {
-        p.execution.broker_order_id
-        for p in store.list_proposals(limit=None)
-        if p.execution and p.side == OrderSide.BUY and _unfilled(store, p)
-    }
+def _local_refs(store, order):
+    ids, refs = set(), set()
+    for proposal in store.list_proposals(limit=None):
+        if (
+            proposal.side == order.side
+            and proposal.execution
+            and _unfilled(store, proposal)
+        ):
+            ids.add(proposal.execution.broker_order_id)
+            refs.add(proposal.id)
+        # The normal sell path cancels its own stops and checks confirmation.
+        stop = proposal.protective_order
+        if order.side == OrderSide.SELL and stop and stop.symbol == order.symbol:
+            if stop.broker_order_id:
+                ids.add(stop.broker_order_id)
+            for link in stop.raw.get("advanced_order_links") or []:
+                if isinstance(link, dict):
+                    leg = link.get("order")
+                    leg_id = leg.get("id") if isinstance(leg, dict) else None
+                    if leg_id or link.get("order_id"):
+                        ids.add(leg_id or link["order_id"])
+    return ids, refs
+
+
+def _external(store, orders, order):
+    ids, refs = _local_refs(store, order)
     total = 0.0
     for row in orders:
         state = row.get("state") or row.get("status")
@@ -194,13 +220,23 @@ def _external(store, orders):
             "partially_filled_rest_cancelled",
         }:
             continue
-        if row.get("side") == "sell" or row.get("id") in known:
-            continue
-        if row.get("side") != "buy":
+        if row.get("side") not in {"buy", "sell"}:
             raise MandateRefusal(
                 "mandate.max_total_exposure: unknown broker order side"
             )
-        total += _external_buy(row)
+        if (
+            row["side"] != order.side
+            or row.get("id") in ids
+            or row.get("ref_id") in refs
+        ):
+            continue
+        if order.side == OrderSide.SELL:
+            symbol = str(row.get("symbol") or "").strip().upper()
+            if not symbol:
+                raise MandateRefusal("mandate.quantity: missing broker sell symbol")
+            if symbol != order.symbol:
+                continue
+        total += _external_amount(row, order.side)
     return total
 
 
@@ -332,15 +368,14 @@ class MandateGuard:
     async def _market(self, order):
         version = _book_version(self.store)
         # Read buys before positions so a fill between reads is conservative.
-        orders = (
-            await self.broker.account_orders() if order.side == OrderSide.BUY else []
-        )
+        orders = await self.broker.account_orders()
+        external = _external(self.store, orders, order)
         positions = await self.broker.get_positions()
         if order.side == OrderSide.SELL:
             held = sum(
                 p.quantity for p in positions if p.symbol.upper() == order.symbol
             )
-            return MarketSnapshot(version, held=held)
+            return MarketSnapshot(version, held=held - external)
         symbols = {p.symbol.upper() for p in positions if p.quantity} | {order.symbol}
         quotes = await self.broker.get_equity_quotes(sorted(symbols))
         marks = {q.symbol.upper(): q.last_trade_price for q in quotes}
@@ -348,7 +383,7 @@ class MandateGuard:
             version,
             quote=marks.get(order.symbol),
             gross=_gross(positions, marks),
-            external=_external(self.store, orders),
+            external=external,
         )
 
     def _check_exit(self, order, held):

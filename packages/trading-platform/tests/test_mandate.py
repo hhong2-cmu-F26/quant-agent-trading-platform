@@ -367,3 +367,42 @@ def test_bad_position_reply_is_audited(book):
     with pytest.raises(ValueError, match="missing broker positions"):
         asyncio.run(flow.submit(order))
     assert flow.store.list_audit_events()[-1]["event_type"] == "mandate_refused"
+
+
+def test_manual_sell_reserves_remaining_shares(book):
+    config, build, agent = book
+    held = PortfolioPosition(symbol="AAPL", quantity=3, average_price=100)
+    flow = build(LiveDouble(positions=[held]))
+    flow.store.save_position(held)
+    flow.broker.placed.append(
+        {
+            "symbol": "AAPL",
+            "side": "sell",
+            "quantity": "3",
+            "cumulative_quantity": "1",
+            "state": "partially_filled",
+        }
+    )
+    sell = create(flow, agent, side="sell")
+    flow.protection_review(sell.id)
+    asyncio.run(flow.broker_review(sell.id))
+    flow.approve_for_execution(sell.id, approved_by="operator")
+    with pytest.raises(ValueError, match="available broker position"):
+        asyncio.run(flow.submit(sell.id))
+
+
+def test_approval_receipt_and_real_order_count_once(book):
+    config, build, agent = book
+    flow = build()
+    one, two = approve(flow, agent), approve(flow, agent)
+    submitted = asyncio.run(flow.submit(one))
+    submitted.execution.broker_order_id = "rh_ref_" + one
+    flow.store.save_proposal(submitted)
+    flow.broker.placed[0].update(id="real", ref_id=one, price="100")
+    assert asyncio.run(flow.submit(two)).execution
+
+
+@pytest.mark.parametrize("filled", [float("nan"), float("inf"), -1, 3])
+def test_invalid_fill_cannot_release_capacity(filled):
+    with pytest.raises(mandate.MandateRefusal, match="mandate.quantity"):
+        mandate._remaining(2, filled)
