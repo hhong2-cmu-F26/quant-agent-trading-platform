@@ -211,6 +211,11 @@ class OrderWorkflow:
             dispatching = True
             return await self.broker.place_equity_order(proposal)
         except (Exception, asyncio.CancelledError) as exc:
+            # An error cancelling a protective exit precedes ordinary dispatch.
+            if not dispatching and proposal.dispatch_reserved_at is not None:
+                proposal.dispatch_reserved_at = None
+                if not interrupted:
+                    self.store.save_proposal(proposal)
             # Never replace an exit if a sell might already be in flight.
             if dispatching and not isinstance(exc, (TradingHalted, MandateRefusal)):
                 raise

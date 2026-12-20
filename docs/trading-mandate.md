@@ -50,7 +50,11 @@ including HTTP retries. No restart is needed for expiry to take effect.
 - Gross USD exposure includes absolute holdings, outstanding buy quantities
   at their limits and the proposed buy at its limit. Risk review uses stored
   positions at cost. Submission also reads broker positions and last trades,
-  taking the larger gross total. Missing marks block entry.
+  taking the larger gross total. Outstanding broker buys that are not already
+  reserved locally count at their remaining limit notional. Unknown prices,
+  missing marks or a local account change during broker reads block entry.
+  Broker reads are separate snapshots. Outside orders can still change the
+  account after those checks.
 - Buys require an eligible symbol, a limit and a current quote at or above
   the minimum. Liquidity uses close times volume for each prior completed
   trading session. Missing history blocks entry. A zero volume floor disables

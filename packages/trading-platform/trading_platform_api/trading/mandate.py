@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import timedelta
 from math import isfinite
 from pathlib import Path
@@ -133,6 +134,76 @@ def _opening_book(store, day):
     return trades, pending
 
 
+def _book_version(store):
+    # Broker reads happen outside the lock. Reject a snapshot spanning a
+    # reconciliation, concurrent reservation, cancellation or portfolio sync.
+    return (
+        {p.symbol: (p.quantity, p.average_price) for p in store.list_positions()},
+        {
+            p.id: (p.status, p.dispatch_reserved_at, p.updated_at)
+            for p in store.list_proposals(limit=None)
+            if p.execution or p.dispatch_reserved_at
+        },
+        {
+            o.broker_order_id: (o.status, o.filled_quantity)
+            for o in store.list_broker_orders(limit=None)
+        },
+    )
+
+
+@dataclass(frozen=True)
+class MarketSnapshot:
+    version: tuple
+    held: float = 0
+    quote: float | None = None
+    gross: float = 0
+    external: float = 0
+
+
+def _external_buy(row):
+    try:
+        quantity = float(row["quantity"])
+        filled = float(row.get("cumulative_quantity", row.get("filled_quantity", 0)))
+        price = float(row.get("price") or row.get("limit_price"))
+    except (TypeError, ValueError, KeyError, OverflowError):
+        raise MandateRefusal(
+            "mandate.max_total_exposure: unpriced broker buy"
+        ) from None
+    if not _price(price) or not _price(quantity) or not 0 <= filled <= quantity:
+        raise MandateRefusal("mandate.max_total_exposure: invalid broker buy")
+    return (quantity - filled) * price
+
+
+def _external(store, orders):
+    known = {
+        p.execution.broker_order_id
+        for p in store.list_proposals(limit=None)
+        if p.execution and p.side == OrderSide.BUY and _unfilled(store, p)
+    }
+    total = 0.0
+    for row in orders:
+        state = row.get("state") or row.get("status")
+        if state in {
+            "filled",
+            "cancelled",
+            "canceled",
+            "failed",
+            "rejected",
+            "expired",
+            "voided",
+            "partially_filled_rest_cancelled",
+        }:
+            continue
+        if row.get("side") == "sell" or row.get("id") in known:
+            continue
+        if row.get("side") != "buy":
+            raise MandateRefusal(
+                "mandate.max_total_exposure: unknown broker order side"
+            )
+        total += _external_buy(row)
+    return total
+
+
 def _gross(positions, marks=None):
     gross = 0.0
     for position in positions:
@@ -231,13 +302,19 @@ class MandateGuard:
         # Long-only exits do not consume opening capacity.
         if order.side == OrderSide.SELL:
             return {}
-        quote, observed = market if market else (order.limit_price, 0)
+        quote = market.quote if market else order.limit_price
+        observed = market.gross if market else 0
         self._universe(order, now, quote)
         count, pending = _opening_book(self.store, _day(now))
         if count >= self.policy.max_trades_per_day:
             raise MandateRefusal("mandate.max_trades_per_day")
         gross = max(observed, _gross(self.store.list_positions()))
-        projected = gross + pending + order.quantity * order.limit_price
+        projected = (
+            gross
+            + pending
+            + order.quantity * order.limit_price
+            + (market.external if market else 0)
+        )
         if not isfinite(projected) or projected > self.policy.max_total_exposure:
             raise MandateRefusal("mandate.max_total_exposure")
         return {"opening_orders_today": count, "projected_gross": projected}
@@ -253,16 +330,26 @@ class MandateGuard:
             decision.reasons.append(str(exc))
 
     async def _market(self, order):
+        version = _book_version(self.store)
+        # Read buys before positions so a fill between reads is conservative.
+        orders = (
+            await self.broker.account_orders() if order.side == OrderSide.BUY else []
+        )
         positions = await self.broker.get_positions()
         if order.side == OrderSide.SELL:
             held = sum(
                 p.quantity for p in positions if p.symbol.upper() == order.symbol
             )
-            return held
+            return MarketSnapshot(version, held=held)
         symbols = {p.symbol.upper() for p in positions if p.quantity} | {order.symbol}
         quotes = await self.broker.get_equity_quotes(sorted(symbols))
         marks = {q.symbol.upper(): q.last_trade_price for q in quotes}
-        return marks.get(order.symbol), _gross(positions, marks)
+        return MarketSnapshot(
+            version,
+            quote=marks.get(order.symbol),
+            gross=_gross(positions, marks),
+            external=_external(self.store, orders),
+        )
 
     def _check_exit(self, order, held):
         reserved = sum(
@@ -302,8 +389,12 @@ class MandateGuard:
             if self.live and not account:
                 raise MandateRefusal("mandate.consent.account: unavailable")
             self._limits(order, now, market)
+            if market.version != _book_version(self.store):
+                raise MandateRefusal(
+                    "mandate.authorization: account changed during broker reads"
+                )
             if order.side == OrderSide.SELL:
-                self._check_exit(order, market)
+                self._check_exit(order, market.held)
             order.dispatch_reserved_at = now
             self.store.save_proposal(order)
         token = _active.set((self, order, _day(now), account))

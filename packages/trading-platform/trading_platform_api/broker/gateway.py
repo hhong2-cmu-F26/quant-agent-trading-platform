@@ -11,7 +11,7 @@ from itertools import count
 from typing import Any, Protocol
 
 from .halt import HaltGuard
-from ..trading.mandate import check_dispatch
+from ..trading.mandate import MandateRefusal, check_dispatch
 from ..core.models import (
     AccountState,
     BrokerOrderSnapshot,
@@ -164,6 +164,10 @@ class BrokerGateway(ABC):
     async def decline_trade_approval(self, approval_id: str) -> dict[str, Any]:
         raise NotImplementedError("this broker has no trade approvals")
 
+    async def account_orders(self) -> list[dict]:
+        """Account order book for gross exposure, including manual buys."""
+        raise MandateRefusal("mandate.max_total_exposure: unavailable broker orders")
+
     async def list_agent_orders(self, since: datetime) -> list[dict[str, Any]] | None:
         """Every agent-initiated order since ``since``; None when the broker cannot list them."""
         return None
@@ -315,6 +319,9 @@ class MockRobinhoodGateway(BrokerGateway):
         return self.protective.get(
             broker_order_id, ProtectiveOrderUpdate(ProtectiveOrderStatus.ACTIVE)
         )
+
+    async def account_orders(self):
+        return list(self.placed)
 
     async def list_agent_orders(self, since: datetime) -> list[dict[str, Any]] | None:
         return [
@@ -745,7 +752,7 @@ class RobinhoodMCPGateway(BrokerGateway):
             args = {"account_number": account, **({"cursor": cursor} if cursor else {})}
             data = await self._call("get_equity_positions", args)
             if self.mandate_required and not isinstance(data.get("positions"), list):
-                raise MCPTransportError(
+                raise MandateRefusal(
                     "mandate.max_total_exposure: missing broker positions"
                 )
             for item in data.get("positions") or []:
@@ -756,7 +763,7 @@ class RobinhoodMCPGateway(BrokerGateway):
                 )
                 quantity = self._num(item.get("quantity")) if symbol else None
                 if self.mandate_required and (not symbol or quantity is None):
-                    raise MCPTransportError(
+                    raise MandateRefusal(
                         "mandate.max_total_exposure: malformed broker position"
                     )
                 if symbol and quantity:
@@ -772,7 +779,7 @@ class RobinhoodMCPGateway(BrokerGateway):
             if not cursor:
                 break
         if cursor and self.mandate_required:
-            raise MCPTransportError(
+            raise MandateRefusal(
                 "mandate.max_total_exposure: incomplete broker positions"
             )
         return positions
@@ -1188,6 +1195,22 @@ class RobinhoodMCPGateway(BrokerGateway):
             "decline_trade_approval",
             {"account_number": await self.account_number(), "approval_id": approval_id},
         )
+
+    async def account_orders(self):
+        args = {"account_number": await self.account_number()}
+        orders = []
+        for _ in range(50):
+            data = await self._call("get_equity_orders", args.copy())
+            page = data.get("orders")
+            if not isinstance(page, list) or not all(isinstance(o, dict) for o in page):
+                raise MandateRefusal(
+                    "mandate.max_total_exposure: malformed broker orders"
+                )
+            orders.extend(page)
+            if not data.get("next"):
+                return orders
+            args["cursor"] = data["next"]
+        raise MandateRefusal("mandate.max_total_exposure: incomplete broker orders")
 
     # -- order history and realized results ----------------------------------------
 

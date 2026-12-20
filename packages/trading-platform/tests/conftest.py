@@ -66,7 +66,11 @@ def permit_equity(tmp_path, monkeypatch):
     import json
     from trading_platform_api.core.store import InMemoryStore
     from trading_platform_api.core.models import OrderProposal, ProposalStatus
-    from trading_platform_api.trading.mandate import MandateGuard
+    from trading_platform_api.trading.mandate import (
+        MandateGuard,
+        MarketSnapshot,
+        _book_version,
+    )
 
     path = tmp_path / "mandate.json"
     path.write_text(
@@ -99,6 +103,8 @@ def permit_equity(tmp_path, monkeypatch):
         )
         proposal.status = ProposalStatus.APPROVED_FOR_EXECUTION
         store.add_proposal(proposal)
-        return MandateGuard(store, gateway).authorize(proposal, (100, 0), "5RH00001")
+        return MandateGuard(store, gateway).authorize(
+            proposal, MarketSnapshot(_book_version(store), quote=100), "5RH00001"
+        )
 
     return permit

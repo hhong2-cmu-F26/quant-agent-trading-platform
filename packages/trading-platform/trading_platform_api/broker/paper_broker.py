@@ -490,6 +490,11 @@ class PaperGateway(BrokerGateway):
             raw={"adapter": "paper", **oco},
         )
 
+    async def account_orders(self):
+        return [
+            {"id": oid, **order} for oid, order in self._settled()["orders"].items()
+        ]
+
     async def list_agent_orders(self, since) -> list[dict[str, Any]] | None:
         stamp = since.astimezone(UTC).isoformat()
         return [

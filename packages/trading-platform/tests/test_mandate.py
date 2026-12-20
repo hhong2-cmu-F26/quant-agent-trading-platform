@@ -293,3 +293,77 @@ def test_expiry_between_exit_cancellation_and_submission_restores_stop(
         and current.broker_order_id != original.broker_order_id
     )
     assert not flow.broker.placed
+
+
+def test_external_buy_includes_only_remaining_quantity(book):
+    config, build, agent = book
+    flow = build()
+    order = approve(flow, agent)
+    manual = {
+        "id": "external",
+        "side": "buy",
+        "quantity": "4",
+        "price": "100",
+        "state": "queued",
+    }
+    flow.broker.placed.append(manual)
+    with pytest.raises(ValueError, match="max_total_exposure"):
+        asyncio.run(flow.submit(order))
+    manual.update(cumulative_quantity="1", state="partially_filled")
+    assert asyncio.run(flow.submit(order)).execution
+
+
+def test_changed_position_during_sell_snapshot_rejected(book):
+    config, build, agent = book
+
+    class Changing(LiveDouble):
+        async def get_positions(self):
+            flow.store.save_position(PortfolioPosition(symbol="AAPL", quantity=0))
+            return [held]
+
+    flow = build(Changing())
+    held = PortfolioPosition(symbol="AAPL", quantity=2, average_price=100)
+    flow.store.save_position(held)
+    sell = create(flow, agent, side="sell")
+    flow.protection_review(sell.id)
+    asyncio.run(flow.broker_review(sell.id))
+    flow.approve_for_execution(sell.id, approved_by="operator")
+    with pytest.raises(ValueError, match="account changed"):
+        asyncio.run(flow.submit(sell.id))
+    assert not flow.broker.placed
+
+
+def test_exit_cancellation_error_releases_reservation(book, monkeypatch):
+    config, build, agent = book
+    held = PortfolioPosition(symbol="AAPL", quantity=2, average_price=100)
+    flow = build(LiveDouble(positions=[held]))
+    flow.store.save_position(held)
+    sell = create(flow, agent, side="sell")
+    flow.protection_review(sell.id)
+    asyncio.run(flow.broker_review(sell.id))
+    flow.approve_for_execution(sell.id, approved_by="operator")
+
+    async def fail(*args):
+        raise TimeoutError
+
+    monkeypatch.setattr(flow.protective, "cancel_for_exit", fail)
+    with pytest.raises(TimeoutError):
+        asyncio.run(flow.submit(sell.id))
+    assert flow.store.get_proposal(sell.id).dispatch_reserved_at is None
+
+
+def test_bad_position_reply_is_audited(book):
+    config, build, agent = book
+    order = approve(build(), agent)
+
+    class Transport:
+        async def call_tool(self, name, args):
+            if name == "get_equity_orders":
+                return {"orders": []}
+            assert name == "get_equity_positions"
+            return {"invalid": []}
+
+    flow = build(RobinhoodMCPGateway(Transport(), "A1"))
+    with pytest.raises(ValueError, match="missing broker positions"):
+        asyncio.run(flow.submit(order))
+    assert flow.store.list_audit_events()[-1]["event_type"] == "mandate_refused"
