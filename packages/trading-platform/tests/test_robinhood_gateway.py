@@ -173,13 +173,14 @@ def limit_buy(**kw):
     )
 
 
-def test_robinhood_gateway_builds_review_and_place_payloads():
+def test_robinhood_gateway_builds_review_and_place_payloads(permit_equity):
     transport = FakeTransport()
     gateway = RobinhoodMCPGateway(transport)
     proposal = limit_buy()
 
     review = asyncio.run(gateway.review_equity_order(proposal))
-    receipt = asyncio.run(gateway.place_equity_order(proposal))
+    with permit_equity(gateway, proposal):
+        receipt = asyncio.run(gateway.place_equity_order(proposal))
     cancel = asyncio.run(gateway.cancel_equity_order(receipt.broker_order_id))
 
     assert review.approved is True and review.warnings == []
@@ -212,7 +213,7 @@ def test_order_checks_block_the_review():
     assert review.approved is False and review.warnings == ["equity_not_enough_bp"]
 
 
-def test_order_sent_for_approval_is_pending_then_found_by_search():
+def test_order_sent_for_approval_is_pending_then_found_by_search(permit_equity):
     transport = FakeTransport(approval_required=True, orders=[])
     gateway = RobinhoodMCPGateway(transport, account_number=ACCT)
     proposal = limit_buy()
@@ -222,7 +223,8 @@ def test_order_sent_for_approval_is_pending_then_found_by_search():
         and review.warnings == []
         and review.raw["customer_approval_required"] is True
     )
-    receipt = asyncio.run(gateway.place_equity_order(proposal))
+    with permit_equity(gateway, proposal):
+        receipt = asyncio.run(gateway.place_equity_order(proposal))
     assert (
         receipt.status == "pending_approval"
         and receipt.broker_order_id == f"rh_ref_{proposal.id}"

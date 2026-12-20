@@ -42,6 +42,7 @@ def no_saved_broker_sign_in(monkeypatch, tmp_path_factory):
     """A real sign-in saved by mcp_login on this machine must not reach the tests."""
     from trading_platform_api.broker.mcp import client as mcp_client
 
+    monkeypatch.delenv("TRADING_PLATFORM_MANDATE_PATH", raising=False)
     isolated = tmp_path_factory.mktemp("creds")
     monkeypatch.setenv("TRADING_PLATFORM_DB_PATH", str(isolated / "offline.db"))
     monkeypatch.setattr(
@@ -57,3 +58,53 @@ def no_saved_broker_sign_in(monkeypatch, tmp_path_factory):
         "ROBINHOOD_MCP_OAUTH_TOKEN_URL",
     ):
         monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture
+def permit_equity(tmp_path, monkeypatch):
+    """Authorize the adapter payload tests without broker discovery or live I/O."""
+    import json
+    from trading_platform_api.core.store import InMemoryStore
+    from trading_platform_api.core.models import OrderProposal, ProposalStatus
+    from trading_platform_api.trading.mandate import (
+        MandateGuard,
+        MarketSnapshot,
+        _book_version,
+    )
+
+    path = tmp_path / "mandate.json"
+    path.write_text(
+        json.dumps(
+            {
+                "max_trades_per_day": 1,
+                "max_total_exposure": 1000,
+                "allowed_instruments": ["equity"],
+                "universe": {"min_price": 1, "min_average_daily_dollar_volume": 0},
+                "consent": {
+                    "approved_by": "test",
+                    "account": "5RH00001",
+                    "broker": "robinhood_mcp",
+                    "expires_at": "2099-01-01T00:00:00Z",
+                },
+            }
+        )
+    )
+    monkeypatch.setenv("TRADING_PLATFORM_MANDATE_PATH", str(path))
+
+    def permit(gateway, proposal=None):
+        store = InMemoryStore()
+        proposal = proposal or OrderProposal(
+            agent_id="test",
+            symbol="AAPL",
+            side="buy",
+            quantity=1,
+            order_type="limit",
+            limit_price=100,
+        )
+        proposal.status = ProposalStatus.APPROVED_FOR_EXECUTION
+        store.add_proposal(proposal)
+        return MandateGuard(store, gateway).authorize(
+            proposal, MarketSnapshot(_book_version(store), quote=100), "5RH00001"
+        )
+
+    return permit

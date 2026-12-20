@@ -18,6 +18,10 @@ def build_broker_gateway_from_env(store=None) -> BrokerGateway:
 
     gateway = _build_gateway(store)
     gateway.halt_guard = HaltGuard(store, gateway.broker_name)
+    gateway.mandate_required = (
+        bool(os.getenv("TRADING_PLATFORM_MANDATE_PATH"))
+        or gateway.broker_name == "robinhood_mcp"
+    )
     return gateway
 
 

@@ -11,6 +11,7 @@ from itertools import count
 from typing import Any, Protocol
 
 from .halt import HaltGuard
+from ..trading.mandate import MandateRefusal, check_dispatch
 from ..core.models import (
     AccountState,
     BrokerOrderSnapshot,
@@ -80,6 +81,7 @@ def advanced_order_is_open(group: dict) -> bool:
 
 class BrokerGateway(ABC):
     broker_name = "mock"
+    mandate_required = False
     halt_guard: HaltGuard | None = None
 
     def check_halt(self):
@@ -109,6 +111,7 @@ class BrokerGateway(ABC):
 
     async def place_equity_order(self, proposal: OrderProposal) -> ExecutionReceipt:
         self.check_halt()
+        check_dispatch(self, proposal)
         return await self._place_equity_order(proposal)
 
     @abstractmethod
@@ -160,6 +163,10 @@ class BrokerGateway(ABC):
 
     async def decline_trade_approval(self, approval_id: str) -> dict[str, Any]:
         raise NotImplementedError("this broker has no trade approvals")
+
+    async def account_orders(self) -> list[dict]:
+        """Account order book for gross exposure, including manual buys."""
+        raise MandateRefusal("mandate.max_total_exposure: unavailable broker orders")
 
     async def list_agent_orders(self, since: datetime) -> list[dict[str, Any]] | None:
         """Every agent-initiated order since ``since``; None when the broker cannot list them."""
@@ -312,6 +319,9 @@ class MockRobinhoodGateway(BrokerGateway):
         return self.protective.get(
             broker_order_id, ProtectiveOrderUpdate(ProtectiveOrderStatus.ACTIVE)
         )
+
+    async def account_orders(self):
+        return list(self.placed)
 
     async def list_agent_orders(self, since: datetime) -> list[dict[str, Any]] | None:
         return [
@@ -671,13 +681,17 @@ class RobinhoodMCPGateway(BrokerGateway):
     def __init__(self, transport: MCPTransport, account_number: str | None = None):
         self.transport = transport
         if isinstance(transport, HTTPMCPTransport):
-            transport.before_equity_send = self.check_halt
+            transport.before_equity_send = self._check_send
         self._account_number = account_number
         self._account: dict[str, Any] | None = None
         # called with (tool name, reply) after each call; see reply_check.ReplyJournal
         self.reply_journal: Callable[[str, dict[str, Any]], None] | None = None
 
     # -- reads --------------------------------------------------------------------
+
+    def _check_send(self):
+        self.check_halt()
+        check_dispatch(self)
 
     async def account_number(self) -> str:
         """The configured account, else the single account Robinhood opens to agents."""
@@ -737,6 +751,10 @@ class RobinhoodMCPGateway(BrokerGateway):
         for _ in range(50):  # pages
             args = {"account_number": account, **({"cursor": cursor} if cursor else {})}
             data = await self._call("get_equity_positions", args)
+            if self.mandate_required and not isinstance(data.get("positions"), list):
+                raise MandateRefusal(
+                    "mandate.max_total_exposure: missing broker positions"
+                )
             for item in data.get("positions") or []:
                 symbol = (
                     str(item.get("symbol") or "").strip().upper()
@@ -744,6 +762,10 @@ class RobinhoodMCPGateway(BrokerGateway):
                     else ""
                 )
                 quantity = self._num(item.get("quantity")) if symbol else None
+                if self.mandate_required and (not symbol or quantity is None):
+                    raise MandateRefusal(
+                        "mandate.max_total_exposure: malformed broker position"
+                    )
                 if symbol and quantity:
                     positions.append(
                         PortfolioPosition(
@@ -756,6 +778,10 @@ class RobinhoodMCPGateway(BrokerGateway):
             cursor = data.get("next")
             if not cursor:
                 break
+        if cursor and self.mandate_required:
+            raise MandateRefusal(
+                "mandate.max_total_exposure: incomplete broker positions"
+            )
         return positions
 
     async def get_equity_quotes(self, symbols: list[str]) -> list[EquityQuote]:
@@ -863,6 +889,7 @@ class RobinhoodMCPGateway(BrokerGateway):
         # ref_id makes a retried call idempotent: one proposal can never place twice.
         args = await self._equity_order_args(proposal)
         self.check_halt()
+        check_dispatch(self, proposal)
         data = await self._call(
             "place_equity_order",
             {**args, "ref_id": proposal.id},
@@ -1168,6 +1195,22 @@ class RobinhoodMCPGateway(BrokerGateway):
             "decline_trade_approval",
             {"account_number": await self.account_number(), "approval_id": approval_id},
         )
+
+    async def account_orders(self):
+        args = {"account_number": await self.account_number()}
+        orders = []
+        for _ in range(50):
+            data = await self._call("get_equity_orders", args.copy())
+            page = data.get("orders")
+            if not isinstance(page, list) or not all(isinstance(o, dict) for o in page):
+                raise MandateRefusal(
+                    "mandate.max_total_exposure: malformed broker orders"
+                )
+            orders.extend(page)
+            if not data.get("next"):
+                return orders
+            args["cursor"] = data["next"]
+        raise MandateRefusal("mandate.max_total_exposure: incomplete broker orders")
 
     # -- order history and realized results ----------------------------------------
 
