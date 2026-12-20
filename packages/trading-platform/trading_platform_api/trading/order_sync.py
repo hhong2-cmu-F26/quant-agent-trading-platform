@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from ..broker.gateway import BrokerGateway
+from ..broker.halt import HaltGuard
 from ..core.models import ProposalStatus
 from .reconciliation import ReconciliationService
 from ..core.store import Repository
@@ -14,6 +15,7 @@ class BrokerOrderSyncService:
 
         self.store = store
         self.broker = broker
+        broker.halt_guard = HaltGuard(store, broker.broker_name)
         self.reconciliation = ReconciliationService(store)
         self.protective = protective or ProtectiveOrderService(
             store, broker, ProtectiveOrderConfig.from_env()

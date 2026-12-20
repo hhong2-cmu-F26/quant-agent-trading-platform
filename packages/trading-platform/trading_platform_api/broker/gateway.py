@@ -10,6 +10,7 @@ from decimal import Decimal
 from itertools import count
 from typing import Any, Protocol
 
+from .halt import HaltGuard
 from ..core.models import (
     AccountState,
     BrokerOrderSnapshot,
@@ -78,6 +79,12 @@ def advanced_order_is_open(group: dict) -> bool:
 
 
 class BrokerGateway(ABC):
+    broker_name = "mock"
+    halt_guard: HaltGuard | None = None
+
+    def check_halt(self):
+        (self.halt_guard or HaltGuard(broker=self.broker_name)).check()
+
     @abstractmethod
     async def get_account(self) -> AccountState:
         raise NotImplementedError
@@ -100,8 +107,12 @@ class BrokerGateway(ABC):
     async def review_equity_order(self, proposal: OrderProposal) -> BrokerReview:
         raise NotImplementedError
 
-    @abstractmethod
     async def place_equity_order(self, proposal: OrderProposal) -> ExecutionReceipt:
+        self.check_halt()
+        return await self._place_equity_order(proposal)
+
+    @abstractmethod
+    async def _place_equity_order(self, proposal: OrderProposal) -> ExecutionReceipt:
         raise NotImplementedError
 
     @abstractmethod
@@ -228,7 +239,7 @@ class MockRobinhoodGateway(BrokerGateway):
             raw={"adapter": "mock_robinhood"},
         )
 
-    async def place_equity_order(self, proposal: OrderProposal) -> ExecutionReceipt:
+    async def _place_equity_order(self, proposal: OrderProposal) -> ExecutionReceipt:
         self.placed.append(
             {
                 "id": f"mock_{proposal.id}",
@@ -355,6 +366,7 @@ class HTTPMCPTransport:
         http_client: Any | None = None,
     ):
         self.endpoint = endpoint
+        self.before_equity_send: Callable[[], None] = lambda: None
         self._static_token = auth if isinstance(auth, str) else None
         self.token_provider = None if isinstance(auth, str) else auth
         self.timeout_seconds = timeout_seconds
@@ -506,7 +518,7 @@ class HTTPMCPTransport:
     def _exchange(
         self, message: dict[str, Any], expect_reply: bool = True
     ) -> dict[str, Any]:
-        response = self._post(json.dumps(message))
+        response = self._post(message)
         self._check_status(response, message)
         session_id = response.headers.get("mcp-session-id")
         if session_id:
@@ -515,16 +527,22 @@ class HTTPMCPTransport:
             return {}
         return self._reply(response, message)
 
-    def _post(self, body: str) -> Any:
-        """POST one message; on a 401 the token provider gets one chance to refresh."""
-        response = self._client().post(
-            self.endpoint, content=body, headers=self._headers()
-        )
+    def _post(self, message: dict[str, Any]) -> Any:
+        """Recheck after session setup and credential refresh, including retries."""
+        body = json.dumps(message)
+        is_equity = message.get("params", {}).get("name") == "place_equity_order"
+
+        def send():
+            client = self._client()
+            headers = self._headers()
+            if is_equity:
+                self.before_equity_send()
+            return client.post(self.endpoint, content=body, headers=headers)
+
+        response = send()
         if response.status_code == 401 and self.token_provider is not None:
             self.token_provider.invalidate()
-            response = self._client().post(
-                self.endpoint, content=body, headers=self._headers()
-            )
+            response = send()
         return response
 
     def _check_status(self, response: Any, message: dict[str, Any]) -> None:
@@ -615,6 +633,7 @@ class RobinhoodMCPGateway(BrokerGateway):
     Robinhood app (``customer_approval_required``) rather than placing it at once.
     """
 
+    broker_name = "robinhood_mcp"
     MCP_ENDPOINT = "https://agent.robinhood.com/mcp/trading"
     # Every tool this adapter calls; ``python -m trading_platform_api.broker.mcp.check`` compares
     # it with the server's tools/list before the adapter is trusted with orders.
@@ -651,6 +670,8 @@ class RobinhoodMCPGateway(BrokerGateway):
 
     def __init__(self, transport: MCPTransport, account_number: str | None = None):
         self.transport = transport
+        if isinstance(transport, HTTPMCPTransport):
+            transport.before_equity_send = self.check_halt
         self._account_number = account_number
         self._account: dict[str, Any] | None = None
         # called with (tool name, reply) after each call; see reply_check.ReplyJournal
@@ -838,11 +859,13 @@ class RobinhoodMCPGateway(BrokerGateway):
             raw=data,
         )
 
-    async def place_equity_order(self, proposal: OrderProposal) -> ExecutionReceipt:
+    async def _place_equity_order(self, proposal: OrderProposal) -> ExecutionReceipt:
         # ref_id makes a retried call idempotent: one proposal can never place twice.
+        args = await self._equity_order_args(proposal)
+        self.check_halt()
         data = await self._call(
             "place_equity_order",
-            {**await self._equity_order_args(proposal), "ref_id": proposal.id},
+            {**args, "ref_id": proposal.id},
         )
         order = data.get("order") if isinstance(data.get("order"), dict) else data
         broker_order_id = str(

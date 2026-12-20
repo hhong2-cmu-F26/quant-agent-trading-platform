@@ -201,6 +201,27 @@ class ProtectiveOrderService:
         previous = proposal.protective_order
         if previous is not None and not self._retryable(previous):
             return previous
+        return await self._place(proposal)
+
+    async def restore_after_halt(self, interrupted: list[OrderProposal]):
+        failures = []
+        for entry in interrupted:
+            try:
+                result = await self._place(entry)
+                if result.status == ProtectiveOrderStatus.ACTIVE:
+                    continue
+                reason = result.status.value
+            except Exception as exc:
+                # Continue restoring other entries if one broker call fails.
+                reason = type(exc).__name__
+            failures.append((entry.id, reason))
+        for entry_id, reason in failures:
+            self.store.audit(
+                "protection_recovery_required", proposal_id=entry_id, reason=reason
+            )
+
+    async def _place(self, proposal: OrderProposal) -> ProtectiveOrder:
+        previous = proposal.protective_order
         attempt = (
             int(previous.raw.get("attempts") or 1) + 1 if previous is not None else 1
         )
@@ -214,6 +235,8 @@ class ProtectiveOrderService:
         )
         filled = snapshot.filled_quantity if snapshot else proposal.quantity
         if previous is not None:
+            if previous.status == ProtectiveOrderStatus.CANCELLED:
+                filled = min(filled, previous.quantity)
             # Protect what is still held: a partial sell may have sold some of the fill.
             position = self.store.get_position(proposal.symbol)
             if position is not None:
@@ -315,7 +338,14 @@ class ProtectiveOrderService:
                 order.status, order.fill_price, order.raw = (
                     update.status,
                     update.fill_price,
-                    update.raw,
+                    {
+                        **update.raw,
+                        **{
+                            key: order.raw[key]
+                            for key in ("ref_id", "attempts")
+                            if key in order.raw
+                        },
+                    },
                 )
                 self._record(proposal, order, event="protective_order_updated")
                 changed.append(
@@ -328,7 +358,9 @@ class ProtectiveOrderService:
                 )
         return {"changed": changed}
 
-    async def cancel_for_exit(self, sell: OrderProposal) -> list[str]:
+    async def cancel_for_exit(
+        self, sell: OrderProposal, interrupted: list[OrderProposal] | None = None
+    ) -> list[str]:
         """Cancel the symbol's open exits before a sell is submitted."""
         cancelled = []
         for proposal in self.store.list_proposals(limit=None):
@@ -344,6 +376,7 @@ class ProtectiveOrderService:
                         f"{sell.symbol} protective exit filled; refresh positions and review the sell again"
                     )
                 continue
+            self.broker.check_halt()
             broker_id = await self._resolve_broker_id(proposal, order)
             if broker_id:
                 await self._cancel_exit_for(sell, proposal, broker_id)
@@ -354,6 +387,8 @@ class ProtectiveOrderService:
                 reason for reason in order.reasons if reason != LEGACY_CANCEL_REASON
             ]
             order.reasons.append(f"broker confirmed {SELL_CANCEL_REASON}")
+            if interrupted is not None:
+                interrupted.append(proposal)
             self._record(proposal, order, event="protective_order_cancelled")
             cancelled.append(order.broker_order_id or proposal.id)
         return cancelled
@@ -386,6 +421,7 @@ class ProtectiveOrderService:
             await self.broker.trade_approval_state(approval_id) if approval_id else None
         )
         if approval_state == "pending":
+            self.broker.check_halt()
             await self.broker.decline_trade_approval(approval_id)
             approval_state = await self.broker.trade_approval_state(approval_id)
         if approval_state not in {"declined", "expired"}:
@@ -444,6 +480,7 @@ class ProtectiveOrderService:
             ProtectiveOrderStatus.ACTIVE,
             ProtectiveOrderStatus.PARTIALLY_FILLED,
         } and update.raw.get("state") not in {"filled", "pending_cancelled"}:
+            self.broker.check_halt()
             try:
                 await self.broker.cancel_protective_order(broker_id)
             except (MCPTransportError, ValueError) as exc:

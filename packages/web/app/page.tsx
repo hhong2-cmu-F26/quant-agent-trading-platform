@@ -52,6 +52,7 @@ import {
   syncBrokerExits,
   type BrokerData,
   loadDashboardData,
+  loadHaltStatus,
   approveOrderProposal,
   cancelOrderProposal,
   createParameterSnapshot,
@@ -115,6 +116,8 @@ export default function DashboardPage() {
   const [submittingProposalId, setSubmittingProposalId] = useState<string | null>(null);
   const [cancellingProposalId, setCancellingProposalId] = useState<string | null>(null);
 
+  const [haltFlags, setHaltFlags] = useState<string[] | null>(null);
+
   async function refresh() {
     setLoading(true);
     setError(null);
@@ -126,6 +129,7 @@ export default function DashboardPage() {
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : "Unable to load dashboard");
     } finally {
+      loadHaltStatus().then(state => setHaltFlags(state.flags)).catch(() => setHaltFlags(null));
       setLoading(false);
     }
   }
@@ -266,6 +270,14 @@ export default function DashboardPage() {
           </button>
         </div>
       </header>
+
+      {haltFlags === null ? (
+        <p className="shell" role="status">Trading halt status unavailable</p>
+      ) : haltFlags.length > 0 && (
+        <div className="shell errorText" role="alert">
+          <strong>Trading halted ({haltFlags.join(", ")}).</strong> New buys and sells are blocked. Protective orders remain enabled.
+        </div>
+      )}
 
       <section className="shell statusBand" aria-label="Platform status">
         <Metric icon={<WalletCards />} label="Equity" value={money(summary?.account?.equity)} detail={`Cash ${money(summary?.account?.cash)}`} />

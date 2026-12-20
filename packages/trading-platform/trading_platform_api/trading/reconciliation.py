@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from math import isfinite
 
+from ..broker.halt import HaltGuard
+
 from ..core.models import (
     BrokerOrderSnapshot,
     BrokerOrderStatus,
@@ -27,15 +29,20 @@ class ReconciliationService:
             proposal.execution
             and proposal.execution.broker_order_id != snapshot.broker_order_id
         ):
-            raise ValueError("broker order id does not match proposal execution")
+            self._mismatch("broker order id does not match proposal execution")
 
         normalized = self._normalize_snapshot(snapshot)
+        if (
+            normalized.symbol != proposal.symbol.upper()
+            or normalized.side != proposal.side
+        ):
+            self._mismatch("broker symbol or side does not match proposal")
         previous = self.store.get_broker_order(normalized.broker_order_id)
         incremental_fill = normalized.filled_quantity
         if previous:
             incremental_fill -= previous.filled_quantity
         if incremental_fill < -1e-12:
-            raise ValueError("filled quantity cannot decrease")
+            self._mismatch("filled quantity cannot decrease")
 
         self.store.save_broker_order(normalized)
         if incremental_fill > 1e-12 and normalized.average_fill_price is not None:
@@ -53,6 +60,10 @@ class ReconciliationService:
             incremental_fill=incremental_fill,
         )
         return proposal
+
+    def _mismatch(self, reason):
+        HaltGuard(self.store).halt("reconciliation", reason)
+        raise ValueError(reason)
 
     def _normalize_snapshot(self, snapshot: BrokerOrderSnapshot) -> BrokerOrderSnapshot:
         symbol = snapshot.symbol.strip().upper()
@@ -105,7 +116,7 @@ class ReconciliationService:
 
         if snapshot.side == OrderSide.SELL:
             if not current or current.quantity < incremental_fill - 1e-12:
-                raise ValueError("sell fill exceeds current position")
+                self._mismatch("sell fill exceeds current position")
             current.quantity -= incremental_fill
             current.updated_at = utc_now()
             if current.quantity <= 1e-12:

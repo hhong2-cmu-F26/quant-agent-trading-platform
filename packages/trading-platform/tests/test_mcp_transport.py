@@ -204,3 +204,35 @@ def test_mcp_check_reports_missing_tools():
         and "get_accounts" not in missing
         and extra == ["search"]
     )
+
+
+def test_halt_during_refresh_prevents_equity_retry(tmp_path):
+    from trading_platform_api.broker.gateway import RobinhoodMCPGateway
+    from trading_platform_api.broker.halt import HaltGuard, TradingHalted
+    from trading_platform_api.core.sqlite_store import SQLiteStore
+
+    class Provider:
+        def token(self):
+            return "token"
+
+        def invalidate(self):
+            (tmp_path / "HALT").touch()
+
+    server = FakeServer()
+    client = transport(server, auth=Provider())
+    gateway = RobinhoodMCPGateway(client)
+    gateway.halt_guard = HaltGuard(SQLiteStore(tmp_path / "state.db"))
+    client.call_tool_sync("get_equity_quotes", {})
+    server.require_token = "expired"
+    with pytest.raises(TradingHalted):
+        client.call_tool_sync("place_equity_order", {})
+    assert (
+        len(
+            [
+                r
+                for r in server.requests
+                if r[2].get("params", {}).get("name") == "place_equity_order"
+            ]
+        )
+        == 1
+    )

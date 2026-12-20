@@ -14,6 +14,14 @@ logger = logging.getLogger(__name__)
 
 
 def build_broker_gateway_from_env(store=None) -> BrokerGateway:
+    from .halt import HaltGuard
+
+    gateway = _build_gateway(store)
+    gateway.halt_guard = HaltGuard(store, gateway.broker_name)
+    return gateway
+
+
+def _build_gateway(store):
     mode = os.getenv("TRADING_PLATFORM_BROKER_GATEWAY", "mock").strip().lower()
     if mode in {"", "mock", "mock_robinhood"}:
         return MockRobinhoodGateway()

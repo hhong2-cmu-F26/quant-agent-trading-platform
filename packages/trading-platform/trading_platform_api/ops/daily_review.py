@@ -5,6 +5,7 @@ from collections import Counter
 from datetime import date
 from typing import Any
 
+from ..broker.halt import HaltGuard
 from ..broker.results import realized_on
 from ..core.models import BrokerOrderStatus, DailyReviewReport, ObservationStatus
 from ..research.bridge.plan import STRATEGY_ID as RESEARCH_STRATEGY_ID
@@ -56,6 +57,7 @@ class DailyReviewService:
         ]
 
         report_day = report_date or date.today()
+        halt = HaltGuard(self.store).status()
         report = DailyReviewReport(
             report_date=report_day,
             account_summary={
@@ -88,6 +90,7 @@ class DailyReviewService:
                 "costs": self._costs(report_day),
             },
             risk_summary={
+                "trading_halt": halt,
                 "pending_task_count": len(pending_tasks),
                 "running_task_count": len(running_tasks),
                 "failed_task_count": len(failed_tasks),
@@ -102,6 +105,11 @@ class DailyReviewService:
                 "agent_credit": self._credit(report_day),
             },
             anomalies=[
+                *(
+                    ["Trading halted: " + ", ".join(halt["flags"])]
+                    if halt["halted"]
+                    else []
+                ),
                 *(["account state has not been synced"] if account is None else []),
                 *_task_anomalies(pending_tasks, running_tasks, failed_tasks),
                 *_order_anomalies(proposals, broker_orders),

@@ -55,4 +55,5 @@ class ApiTokenMiddleware(BaseHTTPMiddleware):
                 status_code=401,
                 headers={"WWW-Authenticate": "Bearer"},
             )
+        request.state.token_verified = True
         return await call_next(request)

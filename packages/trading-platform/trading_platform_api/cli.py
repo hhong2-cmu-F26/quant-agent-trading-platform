@@ -55,6 +55,10 @@ def _parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
+    halt = sub.add_parser("halt", help="stop ordinary broker submissions")
+    halt.add_argument("--reason", required=True, type=str.strip)
+    halt.add_argument("--broker-only", action="store_true")
+
     analyze = sub.add_parser("analyze", help="run the research graph for one symbol")
     analyze.add_argument("symbol")
     analyze.add_argument(
@@ -138,7 +142,20 @@ def _runs(store, args) -> int:
     return 0
 
 
+def _halt(store, args):
+    import getpass
+    from .broker.halt import HaltGuard
+
+    if not args.reason:
+        raise ValueError("reason required")
+    print(
+        HaltGuard(store).halt("cli:" + getpass.getuser(), args.reason, args.broker_only)
+    )
+    return 0
+
+
 _COMMANDS = {
+    "halt": _halt,
     "analyze": _analyze,
     "backtest": _backtest,
     "report": _report,

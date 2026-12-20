@@ -412,6 +412,10 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+export function loadHaltStatus() {
+  return getJson<{ halted: boolean; flags: string[] }>("/live/halt");
+}
+
 export async function loadDashboardData() {
   const [summary, agents, tasks, proposals, backtests, brokerOrders, audit, scores, observations, safety, dailyReports, parameterSnapshots, parameterChanges, researchRuns, outcomes] = await Promise.all([
     getJson<DashboardSummary>("/dashboard/summary"),

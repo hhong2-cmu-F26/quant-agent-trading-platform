@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+from ..broker.halt import HaltGuard
 from ..broker.gateway import BrokerGateway
 from ..core.models import (
     LiveSafetyIssue,
@@ -34,6 +35,7 @@ class LiveSafetyService:
     ):
         self.store = store
         self.broker = broker
+        broker.halt_guard = HaltGuard(store, broker.broker_name)
         self.config = config or LiveSafetyConfig()
 
     async def check(self) -> LiveSafetyReport:
@@ -270,6 +272,11 @@ class LiveSafetyService:
                     }
                 )
         checks["position_mismatch_count"] = len(mismatches)
+        if mismatches:
+            HaltGuard(self.store).halt(
+                "live_safety",
+                "position_mismatch: " + ", ".join(m["symbol"] for m in mismatches),
+            )
         for mismatch in mismatches:
             issues.append(
                 LiveSafetyIssue(
@@ -290,6 +297,7 @@ class LiveSafetyService:
         ).unknown_agent_orders()
         checks["unknown_agent_order_count"] = None if unknown is None else len(unknown)
         if unknown:
+            HaltGuard(self.store).halt("live_safety", "unknown_agent_orders")
             issues.append(
                 LiveSafetyIssue(
                     code="unknown_agent_orders",
