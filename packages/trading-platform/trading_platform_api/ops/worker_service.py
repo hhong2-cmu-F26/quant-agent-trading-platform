@@ -65,7 +65,7 @@ class WorkerService:
         stats = WorkerServiceStats()
         liveness = WorkerLiveness(self.worker.store)
         while not self.stop_requested:
-            liveness.poll(self.worker.reconcile_on_restart)
+            liveness.poll(getattr(self.worker, "reconcile_on_restart", None))
             if self.scheduler is not None:
                 try:
                     self.scheduler.tick()

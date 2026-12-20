@@ -22,7 +22,13 @@ def _stale(beat, now):
 def worker_status(store: Repository) -> dict:
     beat = store.get_worker_heartbeat()
     if beat is None:
-        return {"state": "never_seen", "cycles_blocked": False, "heartbeat_at": None}
+        required = _needs_recovery(store)
+        return {
+            "state": "never_seen",
+            "cycles_blocked": required,
+            "reconciliation_required": required,
+            "heartbeat_at": None,
+        }
     now = utc_now()
     age = (now - beat.heartbeat_at).total_seconds()
     state = "recovering" if beat.reconciliation_required else "healthy"

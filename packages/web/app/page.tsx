@@ -277,8 +277,9 @@ export default function DashboardPage() {
 
       {liveness?.cycles_blocked ? (
         <div className="shell errorText" role="alert">
-          <strong>{liveness.state === "stale" ? "Worker heartbeat stale." : "Worker restarting."}</strong>{" "}
-          Research cycles are paused. Last heartbeat {liveness.heartbeat_at && new Date(liveness.heartbeat_at).toLocaleString()}.
+          <strong>{liveness.state === "stale" ? "Worker heartbeat stale." : liveness.state === "never_seen" ? "No worker heartbeat recorded." : "Worker restarting."}</strong>{" "}
+          Research cycles are paused.
+          {liveness.heartbeat_at && ` Last heartbeat ${new Date(liveness.heartbeat_at).toLocaleString()}.` }
           {liveness.reconciliation_required && " Order reconciliation is required."}
           {liveness.recovery_error && " Reconciliation failed. Check the worker log."}
         </div>

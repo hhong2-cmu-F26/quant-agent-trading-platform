@@ -171,3 +171,31 @@ def test_ambiguous_dispatch_requires_operator_reconciliation():
     clock = liveness.WorkerLiveness(store)
     clock.poll(lambda: {"checked": 0, "skipped": []})
     assert liveness.worker_status(store)["cycles_blocked"]
+
+
+def test_api_cannot_start_cycle_before_upgrade_recovery(monkeypatch):
+    from trading_platform_api.api import wiring
+    from trading_platform_api.main import app
+
+    store = InMemoryStore()
+    store.add_proposal(
+        OrderProposal(
+            agent_id="a",
+            symbol="X",
+            side="buy",
+            quantity=1,
+            order_type="limit",
+            status="submitted",
+            execution=ExecutionReceipt(broker_order_id="one", status="submitted"),
+        )
+    )
+    cycle = queue(store, "pipeline.run_cycle")
+    worker = AgentTaskWorker(store)
+    worker.register("pipeline.run_cycle", lambda task: {})
+    monkeypatch.setattr(wiring, "task_worker", worker)
+    monkeypatch.setattr(wiring, "repository", store)
+    client = TestClient(app)
+    assert client.get("/worker/liveness").json()["cycles_blocked"]
+    assert client.post("/worker/run-once").json()["processed"] == 0
+    assert store.get_task(cycle.id).status == "pending"
+    assert store.get_worker_heartbeat() is None
