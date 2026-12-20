@@ -104,6 +104,18 @@ def _transition(state, halted, lines):
         state.halted = halted
 
 
+def _safety_lines(state, event, lines):
+    payload = event["payload"]
+    errors = payload["error_count"]
+    if type(errors) is not int or errors < 0:
+        raise ValueError("invalid error count")
+    fingerprint = _key(errors, payload.get("error_codes")) if errors else None
+    if errors and fingerprint != state.safety_fingerprint:
+        lines.append(f"Live safety check failed. Errors: {errors}.")
+    state.safety_fingerprint = fingerprint
+    state.safety_checked_at = datetime.fromisoformat(event["created_at"])
+
+
 def _event_lines(store, state, event, lines):
     kind, payload = event["event_type"], event["payload"]
     if not isinstance(payload, dict):
@@ -115,14 +127,7 @@ def _event_lines(store, state, event, lines):
             lines.append("One halt cleared. Trading remains halted.")
         _transition(state, bool(payload.get("halted")), lines)
     elif kind == "live_safety_checked":
-        errors = payload["error_count"]
-        if type(errors) is not int or errors < 0:
-            raise ValueError("invalid error count")
-        fingerprint = _key(errors, payload.get("error_codes")) if errors else None
-        if errors and fingerprint != state.safety_fingerprint:
-            lines.append(f"Live safety check failed. Errors: {errors}.")
-        state.safety_fingerprint = fingerprint
-        state.safety_checked_at = datetime.fromisoformat(event["created_at"])
+        _safety_lines(state, event, lines)
     elif kind == "daily_review_generated":
         if not isinstance(payload["report_id"], str):
             raise ValueError("invalid report id")
