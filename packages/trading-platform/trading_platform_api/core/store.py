@@ -123,8 +123,10 @@ def prepare_price_bar_batch(
 class Repository(Protocol):
     def add_agent(self, agent: Agent) -> Agent: ...
     def add_agent_once(self, agent: Agent) -> bool: ...
-    def notification_state(self) -> NotificationState: ...
-    def save_notification_state(self, state: NotificationState) -> None: ...
+    def notification_state(self, scope: str = "operator") -> NotificationState: ...
+    def save_notification_state(
+        self, state: NotificationState, scope: str = "operator"
+    ) -> None: ...
     def audit_since(self, cursor: int, since: datetime) -> list[dict]: ...
     def get_worker_heartbeat(self) -> WorkerHeartbeat | None: ...
     def save_worker_heartbeat(self, heartbeat: WorkerHeartbeat) -> None: ...
@@ -336,12 +338,14 @@ class RecordStore(ABC):
         self._put("agent", agent.id, agent)
         return agent
 
-    def notification_state(self) -> NotificationState:
-        state = self._get("notifications", "operator", NotificationState)
+    def notification_state(self, scope: str = "operator") -> NotificationState:
+        state = self._get("notifications", scope, NotificationState)
         return state or NotificationState()
 
-    def save_notification_state(self, state: NotificationState) -> None:
-        self._put("notifications", "operator", state)
+    def save_notification_state(
+        self, state: NotificationState, scope: str = "operator"
+    ) -> None:
+        self._put("notifications", scope, state)
 
     def audit_since(self, cursor: int, since: datetime) -> list[dict]:
         return [

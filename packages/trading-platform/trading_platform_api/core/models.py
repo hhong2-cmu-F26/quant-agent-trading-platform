@@ -95,7 +95,7 @@ class NotificationState(BaseModel):
     halted: bool = False
     safety_fingerprint: str | None = None
     approvals: set[str] = Field(default_factory=set)
-    broker_approvals: set[str] = Field(default_factory=set)
+    safety_checked_at: datetime | None = None
 
 
 class WorkerHeartbeat(BaseModel):

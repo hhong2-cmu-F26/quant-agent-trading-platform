@@ -6,7 +6,7 @@ import asyncio
 import hashlib
 import logging
 import os
-from datetime import UTC, timedelta
+from datetime import UTC, datetime, timedelta
 from threading import Event, Thread
 from typing import Protocol
 
@@ -16,6 +16,7 @@ from ..core.models import ProposalStatus, utc_now
 from .email_channel import EmailChannel, dashboard_origin
 
 logger = logging.getLogger(__name__)
+POLL_SECONDS = 30
 
 
 class Channel(Protocol):
@@ -105,7 +106,10 @@ def _transition(state, halted, lines):
 
 def _events(store, state, now):
     lines = []
-    for event in store.audit_since(state.cursor, now - timedelta(days=1)):
+    cutoff = now - timedelta(days=1)
+    if not state.safety_checked_at or state.safety_checked_at < cutoff:
+        state.safety_fingerprint = None
+    for event in store.audit_since(state.cursor, cutoff):
         kind, payload = event["event_type"], event["payload"]
         if kind == "trading_halted":
             _transition(state, True, lines)
@@ -119,6 +123,7 @@ def _events(store, state, now):
             if errors and fingerprint != state.safety_fingerprint:
                 lines.append(f"Live safety check failed. Errors: {errors}.")
             state.safety_fingerprint = fingerprint
+            state.safety_checked_at = datetime.fromisoformat(event["created_at"])
         elif kind == "daily_review_generated":
             report = store.get_daily_report(payload["report_id"])
             if report:
@@ -148,6 +153,10 @@ class Notifications:
         )
 
     def poll(self):
+        self._local_poll()
+        self._broker_poll()
+
+    def _local_poll(self):
         store = self.workflow.store
         previous = store.notification_state()
         state = previous.model_copy(deep=True)
@@ -159,7 +168,6 @@ class Notifications:
         self._deliver(lines)
         if state != previous:
             store.save_notification_state(state)
-        self._broker_poll()
 
     def _broker_poll(self):
         store = self.workflow.store
@@ -170,14 +178,16 @@ class Notifications:
             # Never log transport exceptions, raw broker replies or credentials.
             logger.warning("Notification broker approval check failed")
             return
-        state = store.notification_state().model_copy(deep=True)
-        if state.broker_approvals == set(broker):
+        if self.stopped.is_set():
+            return
+        state = store.notification_state("broker").model_copy(deep=True)
+        if state.approvals == set(broker):
             return
         self._deliver(
-            [msg for key, msg in broker.items() if key not in state.broker_approvals]
+            [msg for key, msg in broker.items() if key not in state.approvals]
         )
-        state.broker_approvals = set(broker)
-        store.save_notification_state(state)
+        state.approvals = set(broker)
+        store.save_notification_state(state, "broker")
 
     def _deliver(self, lines):
         if lines:
@@ -191,20 +201,25 @@ class Notifications:
             self.channel.send("\n".join(lines))
 
     def start(self):
-        self.stopped.clear()
-        self.thread = Thread(
-            target=self._run, name="operator-notifications", daemon=True
-        )
-        self.thread.start()
+        self.threads = [
+            Thread(target=self._run, args=(poll,), name=name, daemon=True)
+            for name, poll in (
+                ("operator-notifications", self._local_poll),
+                ("broker-notifications", self._broker_poll),
+            )
+        ]
+        for thread in self.threads:
+            thread.start()
 
     def stop(self):
         self.stopped.set()
-        self.thread.join(timeout=1)
+        for thread in self.threads:
+            thread.join(timeout=1)
 
-    def _run(self):
+    def _run(self, poll):
         while not self.stopped.is_set():
             try:
-                self.poll()
+                poll()
             except Exception:
                 logger.warning("Notification delivery failed. Will retry.")
-            self.stopped.wait(30)
+            self.stopped.wait(POLL_SECONDS)

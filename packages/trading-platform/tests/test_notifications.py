@@ -263,7 +263,47 @@ def test_background_poll_does_not_block_worker_or_log_smtp_errors(tmp_path, capl
         worker, WorkerServiceConfig(max_iterations=1), notifications=service
     )
     assert runner.run().iterations == 1
-    assert not service.thread.is_alive()
+    assert not any(thread.is_alive() for thread in service.threads)
     assert "Notification delivery failed" in caplog.text
     assert SECRET not in caplog.text
     assert store.notification_state().cursor == 0
+
+
+def test_outdated_safety_fingerprint_does_not_suppress_recurrence(tmp_path):
+    channel = Mock()
+    service = pump(tmp_path, channel)
+    store = service.workflow.store
+    store.audit("live_safety_checked", error_count=1)
+    service.poll()
+    state = store.notification_state()
+    state.safety_checked_at = utc_now() - timedelta(days=2)
+    store.save_notification_state(state)
+    store.audit("live_safety_checked", error_count=1)
+    service.poll()
+    assert channel.send.call_count == 2
+
+
+def test_stalled_broker_does_not_stall_subsequent_local_alerts(tmp_path, monkeypatch):
+    from threading import Event
+
+    monkeypatch.setattr(notifications, "POLL_SECONDS", 0.02)
+    channel = Mock()
+    service = pump(tmp_path, channel)
+    started, release, sent = Event(), Event(), Event()
+
+    async def stalled():
+        started.set()
+        release.wait(timeout=5)
+        return []
+
+    service.workflow.broker.list_trade_approvals = stalled
+    channel.send.side_effect = lambda text: sent.set()
+    service.start()
+    try:
+        assert started.wait(timeout=2)
+        HaltGuard(service.workflow.store).halt("operator", "reason")
+        assert sent.wait(timeout=2)
+        assert "Trading halted" in channel.send.call_args.args[0]
+    finally:
+        release.set()
+        service.stop()

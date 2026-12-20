@@ -445,7 +445,7 @@ password through your secret manager. Use an SMTP server with implicit TLS.
 | `TRADING_PLATFORM_EMAIL_FROM` | Sender address |
 | `TRADING_PLATFORM_EMAIL_TO` | One operator address |
 
-The background thread checks every 30 seconds for dashboard and broker
+Separate background loops check every 30 seconds for dashboard and broker
 approvals, failed safety checks, halt changes and daily reviews. Broker
 deadlines use the earlier of the reported expiry and the stale-approval
 cutoff. Dashboard order deadlines follow the review age limit. A missing
