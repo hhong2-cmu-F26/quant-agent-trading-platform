@@ -90,6 +90,14 @@ class Agent(BaseModel):
     created_at: datetime = Field(default_factory=utc_now)
 
 
+class NotificationState(BaseModel):
+    cursor: int = 0
+    halted: bool = False
+    safety_fingerprint: str | None = None
+    approvals: set[str] = Field(default_factory=set)
+    broker_approvals: set[str] = Field(default_factory=set)
+
+
 class WorkerHeartbeat(BaseModel):
     instance_id: str
     heartbeat_at: datetime

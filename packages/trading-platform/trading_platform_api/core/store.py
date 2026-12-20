@@ -34,6 +34,7 @@ from .models import (
     CreditEntry,
     CreditTierState,
     WorkerHeartbeat,
+    NotificationState,
 )
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
@@ -122,6 +123,9 @@ def prepare_price_bar_batch(
 class Repository(Protocol):
     def add_agent(self, agent: Agent) -> Agent: ...
     def add_agent_once(self, agent: Agent) -> bool: ...
+    def notification_state(self) -> NotificationState: ...
+    def save_notification_state(self, state: NotificationState) -> None: ...
+    def audit_since(self, cursor: int, since: datetime) -> list[dict]: ...
     def get_worker_heartbeat(self) -> WorkerHeartbeat | None: ...
     def save_worker_heartbeat(self, heartbeat: WorkerHeartbeat) -> None: ...
     def get_agent(self, agent_id: str) -> Agent | None: ...
@@ -331,6 +335,20 @@ class RecordStore(ABC):
     def add_agent(self, agent: Agent) -> Agent:
         self._put("agent", agent.id, agent)
         return agent
+
+    def notification_state(self) -> NotificationState:
+        state = self._get("notifications", "operator", NotificationState)
+        return state or NotificationState()
+
+    def save_notification_state(self, state: NotificationState) -> None:
+        self._put("notifications", "operator", state)
+
+    def audit_since(self, cursor: int, since: datetime) -> list[dict]:
+        return [
+            {**event, "id": i}
+            for i, event in enumerate(self.list_audit_events(), 1)
+            if i > cursor and datetime.fromisoformat(event["created_at"]) >= since
+        ]
 
     def get_worker_heartbeat(self) -> WorkerHeartbeat | None:
         return self._get("worker_heartbeat", "worker", WorkerHeartbeat)

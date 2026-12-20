@@ -42,6 +42,7 @@ def no_saved_broker_sign_in(monkeypatch, tmp_path_factory):
     """A real sign-in saved by mcp_login on this machine must not reach the tests."""
     from trading_platform_api.broker.mcp import client as mcp_client
 
+    monkeypatch.delenv("TRADING_PLATFORM_NOTIFICATIONS", raising=False)
     monkeypatch.delenv("TRADING_PLATFORM_MANDATE_PATH", raising=False)
     isolated = tmp_path_factory.mktemp("creds")
     monkeypatch.setenv("TRADING_PLATFORM_DB_PATH", str(isolated / "offline.db"))

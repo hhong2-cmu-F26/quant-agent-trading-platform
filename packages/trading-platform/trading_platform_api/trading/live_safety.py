@@ -62,6 +62,13 @@ class LiveSafetyService:
             "live_safety_checked",
             passed=report.passed,
             issue_count=report.issue_count,
+            error_codes=sorted(
+                {
+                    issue.code
+                    for issue in issues
+                    if issue.severity == SafetySeverity.ERROR
+                }
+            ),
             error_count=len(
                 [issue for issue in issues if issue.severity == SafetySeverity.ERROR]
             ),
