@@ -120,9 +120,11 @@ def prepare_price_bar_batch(
 
 class Repository(Protocol):
     def add_agent(self, agent: Agent) -> Agent: ...
+    def add_agent_once(self, agent: Agent) -> bool: ...
     def get_agent(self, agent_id: str) -> Agent | None: ...
     def list_agents(self) -> list[Agent]: ...
     def add_task(self, task: AgentTask) -> AgentTask: ...
+    def add_task_once(self, task: AgentTask) -> bool: ...
     def get_task(self, task_id: str) -> AgentTask | None: ...
     def list_tasks(
         self, status: str | None = None, limit: int = 20
@@ -319,6 +321,9 @@ class RecordStore(ABC):
 
     # -- agents, tasks and messages -----------------------------------------------
 
+    def add_agent_once(self, agent: Agent) -> bool:
+        return bool(self._add_new("agent", [(agent.id, agent)]))
+
     def add_agent(self, agent: Agent) -> Agent:
         self._put("agent", agent.id, agent)
         return agent
@@ -331,6 +336,10 @@ class RecordStore(ABC):
 
     def add_task(self, task: AgentTask) -> AgentTask:
         return self.save_task(task)
+
+    def add_task_once(self, task: AgentTask) -> bool:
+        """Claim a deterministic schedule slot without resetting existing work."""
+        return bool(self._add_new("task", [(task.id, task)]))
 
     def save_task(self, task: AgentTask) -> AgentTask:
         self._put("task", task.id, task)

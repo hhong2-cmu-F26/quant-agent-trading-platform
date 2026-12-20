@@ -392,24 +392,40 @@ their exchange (SPY for US tickers; override with `TRADING_PLATFORM_BENCHMARK`).
 python -m trading_platform_api.ops.worker_service
 ```
 
-To also queue the trading day's jobs (a pre-open `pipeline.run_cycle` for the
-watchlist at 09:00 New York time, then news, fundamentals and relations
-ingestion, `research.settle_decisions` and `daily_review.generate` at 16:30, on
-NYSE trading days; move them with `TRADING_PLATFORM_PRE_OPEN_TIME` and
-`TRADING_PLATFORM_POST_CLOSE_TIME`):
+Start the scheduled worker with a research watchlist. For a paper drill, use
+the same paper broker, database and paper book settings as the API.
 
 ```bash
+set TRADING_PLATFORM_BROKER_GATEWAY=paper
 set TRADING_PLATFORM_WATCHLIST=AAPL,MSFT
 python -m trading_platform_api.ops.worker_service --schedule
 ```
 
-Weekends and NYSE holidays are skipped. List unscheduled closures in
-`TRADING_PLATFORM_MARKET_CLOSED_DATES` (comma-separated dates).
+The schedule uses New York time. Ordinary orders still require manual submission.
+The worker can decline stale approvals, place protective exits after fills and
+halt trading on reconciliation problems. Use one worker to process the queue.
+
+| When | Work |
+|---|---|
+| 08:30 | Check safety and quality for each watchlist symbol. With a watchlist, decline stale approvals. |
+| 09:00 | Run the research cycle for the watchlist. |
+| 09:35 | Report approved proposals waiting for manual submission and current halt status. |
+| 09:45 through close, every 15 minutes | Sync orders, reconcile fills, maintain protective exits, audit unknown orders and scan incidents. |
+| Close + 30 minutes | Ingest watchlist history, collect realized results, settle decisions and generate the daily review. |
+| Saturday 10:00 | Score recent backtests and report task failures. |
+| First trading day at 08:30 | Compare computed Portfolio Manager tiers with tiers in force. |
+
+Use `TRADING_PLATFORM_PRE_OPEN_TIME` and `TRADING_PLATFORM_POST_CLOSE_TIME` to
+change cycle and settlement times. The default settlement moves from 16:30 to
+13:30 on half days. Use `TRADING_PLATFORM_MARKET_CLOSED_DATES` for extra closures
+and `TRADING_PLATFORM_EARLY_CLOSE_DATES` for additional 13:00 closes
+(comma-separated YYYY-MM-DD dates). Only the current monitor interval is queued.
+Expired intraday tasks are skipped. An empty watchlist leaves monitoring and
+reviews enabled. Weekly and monthly reviews make no changes to parameters or tiers.
 
 To drive the schedule from cron or Windows Task Scheduler instead, run the
 worker without `--schedule` and have the outside scheduler run this every few
-minutes. It queues the jobs that are due and exits; each job still runs at most
-once a day:
+minutes. It queues the jobs that are due and exits; each job is queued once per scheduled slot:
 
 ```bash
 python -m trading_platform_api.ops.worker_service --tick

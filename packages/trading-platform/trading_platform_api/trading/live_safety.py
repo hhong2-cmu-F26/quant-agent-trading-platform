@@ -298,14 +298,7 @@ class LiveSafetyService:
         checks["unknown_agent_order_count"] = None if unknown is None else len(unknown)
         if unknown:
             HaltGuard(self.store).halt("live_safety", "unknown_agent_orders")
-            issues.append(
-                LiveSafetyIssue(
-                    code="unknown_agent_orders",
-                    severity=SafetySeverity.ERROR,
-                    message="the broker has agent-initiated orders that no proposal accounts for",
-                    details={"orders": unknown[:20]},
-                )
-            )
+            issues.append(unknown_orders_issue(unknown))
 
     def _tracked_symbols(self) -> list[str]:
         symbols = {position.symbol.upper() for position in self.store.list_positions()}
@@ -321,3 +314,12 @@ class LiveSafetyService:
 
     def _aware(self, value: datetime) -> datetime:
         return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+
+
+def unknown_orders_issue(unknown):
+    return LiveSafetyIssue(
+        code="unknown_agent_orders",
+        severity=SafetySeverity.ERROR,
+        message="the broker has agent-initiated orders that no proposal accounts for",
+        details={"orders": unknown[:20]},
+    )
