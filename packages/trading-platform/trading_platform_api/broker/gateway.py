@@ -366,6 +366,7 @@ class HTTPMCPTransport:
         http_client: Any | None = None,
     ):
         self.endpoint = endpoint
+        self.before_equity_send: Callable[[], None] | None = None
         self._static_token = auth if isinstance(auth, str) else None
         self.token_provider = None if isinstance(auth, str) else auth
         self.timeout_seconds = timeout_seconds
@@ -517,7 +518,7 @@ class HTTPMCPTransport:
     def _exchange(
         self, message: dict[str, Any], expect_reply: bool = True
     ) -> dict[str, Any]:
-        response = self._post(json.dumps(message))
+        response = self._post(message)
         self._check_status(response, message)
         session_id = response.headers.get("mcp-session-id")
         if session_id:
@@ -526,16 +527,22 @@ class HTTPMCPTransport:
             return {}
         return self._reply(response, message)
 
-    def _post(self, body: str) -> Any:
-        """POST one message; on a 401 the token provider gets one chance to refresh."""
-        response = self._client().post(
-            self.endpoint, content=body, headers=self._headers()
-        )
+    def _post(self, message: dict[str, Any]) -> Any:
+        """Recheck after session setup and credential refresh, including retries."""
+        body = json.dumps(message)
+        is_equity = message.get("params", {}).get("name") == "place_equity_order"
+
+        def send():
+            client = self._client()
+            headers = self._headers()
+            if is_equity and self.before_equity_send:
+                self.before_equity_send()
+            return client.post(self.endpoint, content=body, headers=headers)
+
+        response = send()
         if response.status_code == 401 and self.token_provider is not None:
             self.token_provider.invalidate()
-            response = self._client().post(
-                self.endpoint, content=body, headers=self._headers()
-            )
+            response = send()
         return response
 
     def _check_status(self, response: Any, message: dict[str, Any]) -> None:
@@ -663,6 +670,8 @@ class RobinhoodMCPGateway(BrokerGateway):
 
     def __init__(self, transport: MCPTransport, account_number: str | None = None):
         self.transport = transport
+        if isinstance(transport, HTTPMCPTransport):
+            transport.before_equity_send = self.check_halt
         self._account_number = account_number
         self._account: dict[str, Any] | None = None
         # called with (tool name, reply) after each call; see reply_check.ReplyJournal

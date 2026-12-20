@@ -189,6 +189,7 @@ class OrderWorkflow:
     async def _dispatch(self, proposal):
         self.broker.check_halt()
         interrupted = []
+        dispatching = False
         try:
             if (
                 proposal.side == OrderSide.SELL
@@ -201,15 +202,23 @@ class OrderWorkflow:
                         proposal_id=proposal.id,
                         cancelled=cancelled,
                     )
+            dispatching = True
             return await self.broker.place_equity_order(proposal)
-        except TradingHalted:
-            # Only a definite pre-dispatch refusal is safe to compensate.
+        except Exception as exc:
+            # Never replace an exit if a sell might already be in flight.
+            if dispatching and not isinstance(exc, TradingHalted):
+                raise
+            if not interrupted and not isinstance(exc, TradingHalted):
+                raise
             if interrupted:
                 proposal.status = ProposalStatus.FAILED
                 proposal.updated_at = utc_now()
-                self.store.save_proposal(proposal)
-                await self.protective.restore_after_halt(interrupted)
-            self.store.audit("submission_halted", proposal_id=proposal.id)
+                try:
+                    self.store.save_proposal(proposal)
+                finally:
+                    await self.protective.restore_after_halt(interrupted)
+            if isinstance(exc, TradingHalted):
+                self.store.audit("submission_halted", proposal_id=proposal.id)
             raise
 
     async def cancel(self, proposal_id: str) -> OrderProposal:

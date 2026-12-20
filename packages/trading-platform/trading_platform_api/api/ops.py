@@ -3,14 +3,13 @@ the audit log and the live-run checks."""
 
 from __future__ import annotations
 
-from ..broker.halt import HaltGuard
-
 import asyncio
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from ..broker.halt import HaltGuard
 from ..assistants.triage.incidents import IncidentService
 from ..core.models import DailyReviewReport, ObservationRecord, ObservationStatus
 from . import wiring
@@ -22,6 +21,10 @@ router = APIRouter()
 class HaltRequest(BaseModel):
     reason: str = Field(min_length=1, max_length=500, pattern=r"\S")
     broker_only: bool = False
+
+
+class ResumeRequest(HaltRequest):
+    version: str = Field(min_length=1, max_length=128)
 
 
 def _operator(request: Request):
@@ -43,10 +46,13 @@ def halt(request: Request, body: HaltRequest):
 
 
 @router.post("/live/resume")
-def resume(request: Request, body: HaltRequest):
-    return HaltGuard(wiring.repository).resume(
-        _operator(request), body.reason, body.broker_only
-    )
+def resume(request: Request, body: ResumeRequest):
+    try:
+        return HaltGuard(wiring.repository).resume(
+            _operator(request), body.reason, body.version, scoped=body.broker_only
+        )
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 class ObservationUpdateRequest(BaseModel):

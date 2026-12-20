@@ -42,10 +42,12 @@ def no_saved_broker_sign_in(monkeypatch, tmp_path_factory):
     """A real sign-in saved by mcp_login on this machine must not reach the tests."""
     from trading_platform_api.broker.mcp import client as mcp_client
 
+    isolated = tmp_path_factory.mktemp("creds")
+    monkeypatch.setenv("TRADING_PLATFORM_DB_PATH", str(isolated / "offline.db"))
     monkeypatch.setattr(
         mcp_client,
         "DEFAULT_CREDENTIALS_PATH",
-        tmp_path_factory.mktemp("creds") / "robinhood_mcp.json",
+        isolated / "robinhood_mcp.json",
     )
     for name in (
         "ROBINHOOD_MCP_TOKEN",

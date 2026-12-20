@@ -204,6 +204,7 @@ class ProtectiveOrderService:
         return await self._place(proposal)
 
     async def restore_after_halt(self, interrupted: list[OrderProposal]):
+        failures = []
         for entry in interrupted:
             try:
                 result = await self._place(entry)
@@ -213,8 +214,10 @@ class ProtectiveOrderService:
             except Exception as exc:
                 # Continue restoring other entries if one broker call fails.
                 reason = type(exc).__name__
+            failures.append((entry.id, reason))
+        for entry_id, reason in failures:
             self.store.audit(
-                "protection_recovery_required", proposal_id=entry.id, reason=reason
+                "protection_recovery_required", proposal_id=entry_id, reason=reason
             )
 
     async def _place(self, proposal: OrderProposal) -> ProtectiveOrder:
@@ -384,9 +387,9 @@ class ProtectiveOrderService:
                 reason for reason in order.reasons if reason != LEGACY_CANCEL_REASON
             ]
             order.reasons.append(f"broker confirmed {SELL_CANCEL_REASON}")
-            self._record(proposal, order, event="protective_order_cancelled")
             if interrupted is not None:
                 interrupted.append(proposal)
+            self._record(proposal, order, event="protective_order_cancelled")
             cancelled.append(order.broker_order_id or proposal.id)
         return cancelled
 

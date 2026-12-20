@@ -13,10 +13,12 @@ Add `--broker-only` to limit its scope. The CLI records the OS username.
 `GET /live/halt` reports the current broker and active flags. To halt or resume,
 send a POST to `/live/halt` or `/live/resume` with the configured API bearer
 token, even in simulation. The audit identifies the API client by host.
-Use a nonblank reason and the same scope for both calls.
+Use a nonblank reason and the same scope for both calls. For resume only,
+include the current version from the selected flag in the GET response
+(e.g. `versions.HALT`). A stale version returns HTTP 409. Example resume body
 
 ```json
-{"reason": "Reconciled broker positions and verified all protective stops", "broker_only": false}
+{"reason": "Reconciled broker positions and verified all protective stops", "broker_only": false, "version": "<current version>"}
 ```
 
 Check the returned flags. Clearing one scope leaves the other in force.

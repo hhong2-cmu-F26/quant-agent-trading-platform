@@ -2,8 +2,13 @@
 
 import os
 from pathlib import Path
+from threading import RLock
+from uuid import uuid4
 
 from ..core.paths import default_data_dir
+from ..data.files import locked
+
+_MEMORY_LOCK = RLock()
 
 
 class TradingHalted(ValueError):
@@ -30,63 +35,83 @@ class HaltGuard:
             path = getattr(store, "path", None)
         self.directory = Path(path).absolute().parent if path else None
         if self.directory is None and not hasattr(store, "_halt_flags"):
-            store._halt_flags = set()
+            store._halt_flags = {}
 
     def _flag(self, scoped):
         return f"HALT.{self.broker}" if scoped else "HALT"
 
-    def _present(self, flag):
+    def _version(self, flag):
         if self.directory is None:
-            return flag in self.store._halt_flags
+            return self.store._halt_flags.get(flag)
         try:
-            (self.directory / flag).lstat()
+            stat = (self.directory / flag).lstat()
+            return f"{stat.st_ino}-{stat.st_mtime_ns}-{stat.st_ctime_ns}"
         except FileNotFoundError:
-            return self.store is not None and not self.directory.is_dir()
+            return None if self.directory.is_dir() else "unavailable"
         except OSError:
-            return True
-        return True
+            return "unavailable"
 
     def status(self):
         flags = [self._flag(scope) for scope in (False, True)]
-        active = [flag for flag in flags if self._present(flag)]
-        return {"halted": bool(active), "flags": active, "broker": self.broker}
+        active = {flag: version for flag in flags if (version := self._version(flag))}
+        return {
+            "halted": bool(active),
+            "flags": list(active),
+            "versions": active,
+            "broker": self.broker,
+        }
 
     def check(self):
         if self.status()["halted"]:
             raise TradingHalted("trading_halted")
 
+    def _lock(self, flag):
+        return locked(self.directory / flag) if self.directory else _MEMORY_LOCK
+
     def halt(self, actor, reason, scoped=False):
         flag = self._flag(scoped)
-        if self.directory is None:
-            if flag in self.store._halt_flags:
-                return self.status()
-            self.store._halt_flags.add(flag)
-        else:
-            # Stop first, even if audit storage is locked.
-            try:
-                with (self.directory / flag).open("xb"):
-                    pass
-            except FileExistsError:
-                return self.status()
+        # Never wait on SQLite while holding the file lock.
+        with self._lock(flag):
+            if self.directory is None:
+                self.store._halt_flags[flag] = uuid4().hex
+            else:
+                path = self.directory / flag
+                try:
+                    with path.open("xb"):
+                        pass
+                except FileExistsError:
+                    os.utime(path, follow_symlinks=False)
         self.store.audit("trading_halted", actor=actor, reason=reason, flag=flag)
         return self.status()
 
-    def resume(self, actor, reason, scoped=False):
+    def resume(self, actor, reason, version, *, scoped=False):
         if not reason.strip():
             raise ValueError("reason required")
         flag = self._flag(scoped)
         self.store.audit(
-            "trading_resume_requested", actor=actor, reason=reason, flag=flag
+            "trading_resume_requested",
+            actor=actor,
+            reason=reason,
+            flag=flag,
+            version=version,
         )
-        if self.directory is None:
-            self.store._halt_flags.discard(flag)
-        else:
-            (self.directory / flag).unlink(missing_ok=True)
+        with self._lock(flag):
+            if (
+                not version
+                or version == "unavailable"
+                or self._version(flag) != version
+            ):
+                raise ValueError("halt changed, refresh status before resuming")
+            if self.directory is None:
+                del self.store._halt_flags[flag]
+            else:
+                (self.directory / flag).unlink()
+        result = self.status()
         self.store.audit(
             "trading_resumed",
             actor=actor,
             reason=reason,
             flag=flag,
-            halted=self.status()["halted"],
+            halted=result["halted"],
         )
-        return self.status()
+        return result

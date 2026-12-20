@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-from ..broker.halt import HaltGuard
-
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+from ..broker.halt import HaltGuard
 from ..broker.gateway import BrokerGateway
 from ..core.models import (
     LiveSafetyIssue,

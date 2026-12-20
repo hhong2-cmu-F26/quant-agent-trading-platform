@@ -26,10 +26,12 @@ def test_manual_halt_and_scope_across_restart(tmp_path, monkeypatch):
     assert not broker.placed
     asyncio.run(broker.get_positions())
     (tmp_path / "HALT").touch()
-    assert guard.resume("api", "verified", scoped=True)["flags"] == ["HALT"]
+    assert guard.resume(
+        "api", "verified", guard.status()["versions"]["HALT.mock"], scoped=True
+    )["flags"] == ["HALT"]
     with pytest.raises(TradingHalted):
         broker.check_halt()
-    guard.resume("api", "verified")
+    guard.resume("api", "verified", guard.status()["versions"]["HALT"])
     broker.check_halt()
 
 
@@ -63,7 +65,10 @@ def test_operator_routes_require_token_and_reason(tmp_path, monkeypatch, token):
     assert client.post("/live/halt", json=body).json()["halted"]
     assert client.post("/live/resume", json={"reason": "  "}).status_code == 422
     assert client.get("/live/halt").json()["halted"]
-    assert not client.post("/live/resume", json={"reason": "resolved"}).json()["halted"]
+    version = client.get("/live/halt").json()["versions"]["HALT"]
+    assert not client.post(
+        "/live/resume", json={"reason": "resolved", "version": version}
+    ).json()["halted"]
     events = store.list_audit_events()
     assert [event["event_type"] for event in events] == [
         "trading_halted",
@@ -72,3 +77,19 @@ def test_operator_routes_require_token_and_reason(tmp_path, monkeypatch, token):
     ]
     assert events[-1]["payload"]["reason"] == "resolved"
     assert events[-1]["payload"]["actor"].startswith("api:")
+
+
+def test_stale_resume_cannot_clear_new_incident(tmp_path):
+    guard = HaltGuard(SQLiteStore(tmp_path / "state.db"))
+    old = guard.halt("operator", "first")["versions"]["HALT"]
+    guard.resume("operator", "resolved", old)
+    guard.halt("worker", "new mismatch")
+    with pytest.raises(ValueError, match="halt changed"):
+        guard.resume("operator", "duplicate", old)
+    assert guard.status()["halted"]
+
+
+def test_storeless_gateway_blocks_missing_volume(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRADING_PLATFORM_DB_PATH", str(tmp_path / "missing" / "db"))
+    with pytest.raises(TradingHalted):
+        MockRobinhoodGateway().check_halt()

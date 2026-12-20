@@ -521,8 +521,10 @@ def test_unknown_agent_orders_block_live_safety():
     )
 
 
-@pytest.mark.parametrize("during_cancel", [False, True])
-def test_halt_preserves_or_restores_broker_exit(during_cancel):
+@pytest.mark.parametrize(
+    "during_cancel,save_error", [(False, False), (True, False), (True, True)]
+)
+def test_halt_preserves_or_restores_broker_exit(during_cancel, save_error, monkeypatch):
     class InterruptingBroker(MockRobinhoodGateway):
         async def cancel_protective_order(self, broker_order_id):
             receipt = await super().cancel_protective_order(broker_order_id)
@@ -538,7 +540,19 @@ def test_halt_preserves_or_restores_broker_exit(during_cancel):
     original = run(workflow.protective.protect(entry))
     if not during_cancel:
         broker.halt_guard.halt("operator", "before cancel")
-    with pytest.raises(ValueError, match="trading_halted"):
+    if save_error:
+        save = store.save_proposal
+
+        def fail_sell(proposal):
+            if proposal.status == ProposalStatus.FAILED:
+                raise OSError("write failed")
+            return save(proposal)
+
+        monkeypatch.setattr(store, "save_proposal", fail_sell)
+    with pytest.raises(
+        OSError if save_error else ValueError,
+        match="write failed" if save_error else "trading_halted",
+    ):
         submit(workflow, agent, OrderSide.SELL, qty=3, limit=101.0)
     assert not broker.placed
     current = store.get_proposal(entry.id).protective_order

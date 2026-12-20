@@ -119,7 +119,6 @@ export default function DashboardPage() {
   const [haltFlags, setHaltFlags] = useState<string[] | null>(null);
 
   async function refresh() {
-    loadHaltStatus().then(state => setHaltFlags(state.flags)).catch(() => setHaltFlags(null));
     setLoading(true);
     setError(null);
     try {
@@ -130,6 +129,7 @@ export default function DashboardPage() {
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : "Unable to load dashboard");
     } finally {
+      loadHaltStatus().then(state => setHaltFlags(state.flags)).catch(() => setHaltFlags(null));
       setLoading(false);
     }
   }
