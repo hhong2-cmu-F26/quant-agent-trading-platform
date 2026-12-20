@@ -35,7 +35,7 @@ class ScheduledJob:
 class ScheduleConfig:
     watchlist: tuple[str, ...] = ()
     pre_open: time = time(9, 0)
-    post_close: time = time(16, 30)
+    post_close: time | None = None  # Default follows the session close.
     analysts: tuple[str, ...] | None = None
 
     @classmethod
@@ -50,15 +50,14 @@ class ScheduleConfig:
             for a in os.getenv("TRADING_PLATFORM_ANALYSTS", "").split(",")
             if a.strip()
         )
+        post_close = os.getenv("TRADING_PLATFORM_POST_CLOSE_TIME")
         return cls(
             watchlist=watchlist,
             analysts=analysts or None,
             pre_open=time.fromisoformat(
                 os.getenv("TRADING_PLATFORM_PRE_OPEN_TIME", "09:00")
             ),
-            post_close=time.fromisoformat(
-                os.getenv("TRADING_PLATFORM_POST_CLOSE_TIME", "16:30")
-            ),
+            post_close=time.fromisoformat(post_close) if post_close else None,
         )
 
     def jobs(self, local: datetime) -> list[ScheduledJob]:
@@ -68,9 +67,7 @@ class ScheduleConfig:
         if not is_trading_day(day):
             return []
         close = time(close_hour(day))
-        settle = self.post_close
-        if close.hour == 13 and self.post_close == time(16, 30):
-            settle = time(13, 30)
+        settle = self.post_close or time(close.hour, 30)
         jobs = []
         if first_session(day):
             jobs.append(

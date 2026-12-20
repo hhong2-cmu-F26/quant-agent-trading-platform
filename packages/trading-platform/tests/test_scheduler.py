@@ -242,3 +242,12 @@ def test_decision_cutoff_tracks_half_day():
         completed_at=datetime(2025, 11, 28, 14, tzinfo=NEW_YORK),
     )
     assert read_after_close(run)
+
+
+def test_explicit_regular_settlement_time_on_half_day(monkeypatch):
+    monkeypatch.setenv("TRADING_PLATFORM_POST_CLOSE_TIME", "16:30")
+    scheduler = Scheduler(InMemoryStore())
+    half_day = datetime(2025, 11, 28, 13, 30, tzinfo=NEW_YORK)
+    assert scheduler.tick(half_day) == []
+    tasks = scheduler.tick(half_day.replace(hour=16))
+    assert tasks[-1].kind == "daily_review.generate"
