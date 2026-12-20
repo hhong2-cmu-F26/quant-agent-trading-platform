@@ -349,6 +349,8 @@ class OrderProposal(BaseModel):
     broker_reviewed_at: datetime | None = None
     execution_policy: ExecutionPolicyDecision | None = None
     execution: ExecutionReceipt | None = None
+    # Stable order timestamp, also reserves capacity before broker I/O.
+    dispatch_reserved_at: datetime | None = None
     protective_order: ProtectiveOrder | None = None
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)

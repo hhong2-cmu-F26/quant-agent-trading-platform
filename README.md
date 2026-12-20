@@ -1,5 +1,10 @@
 # Quant Agent Trading Platform
 
+Live equity submissions require an [operator trading mandate](docs/trading-mandate.md)
+with unexpired consent for the selected account. See the
+[emergency halt runbook](docs/trading-halt.md) for stop and recovery procedures.
+
+
 LLM-assisted quant trading platform with a deterministic trading core and a Robinhood Agentic Trading execution boundary.
 
 The platform coordinates trading agents through:

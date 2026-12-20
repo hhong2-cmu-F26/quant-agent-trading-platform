@@ -14,6 +14,7 @@ from ..core.models import (
 )
 from .protection import ProtectionService
 from .risk import RiskEngine
+from .mandate import MandateGuard, MandateRefusal
 from ..core.store import Repository
 
 
@@ -27,6 +28,7 @@ class OrderWorkflow:
     ):
         self.store = store
         self.risk = risk
+        self.mandate = MandateGuard(store, broker)
         self.broker = broker
         broker.halt_guard = HaltGuard(store, broker.broker_name)
         self.execution_policy = execution_policy or ExecutionPolicy()
@@ -71,6 +73,7 @@ class OrderWorkflow:
     def risk_review(self, proposal_id: str) -> OrderProposal:
         proposal = self._get(proposal_id)
         decision = self.risk.review(proposal)
+        self.mandate.review(proposal, decision)
         proposal.risk = decision
         proposal.status = (
             ProposalStatus.RISK_APPROVED
@@ -175,7 +178,8 @@ class OrderWorkflow:
         if not proposal.protection or not proposal.protection.approved:
             # approvals from before the policy checked protection
             raise ValueError("proposal must have an approved protection review")
-        receipt = await self._dispatch(proposal)
+        self.broker.check_halt()
+        receipt = await self.mandate.dispatch(proposal, self._dispatch)
         proposal.execution = receipt
         proposal.status = ProposalStatus.SUBMITTED
         proposal.updated_at = utc_now()
@@ -208,7 +212,7 @@ class OrderWorkflow:
             return await self.broker.place_equity_order(proposal)
         except (Exception, asyncio.CancelledError) as exc:
             # Never replace an exit if a sell might already be in flight.
-            if dispatching and not isinstance(exc, TradingHalted):
+            if dispatching and not isinstance(exc, (TradingHalted, MandateRefusal)):
                 raise
             if not interrupted and not isinstance(exc, TradingHalted):
                 raise
@@ -234,6 +238,14 @@ class OrderWorkflow:
         receipt = await self.broker.cancel_equity_order(
             proposal.execution.broker_order_id
         )
+        if self.mandate.enabled and receipt.status not in {"cancelled", "canceled"}:
+            # A cancel request may race a fill. Keep syncing the original order.
+            self.store.audit(
+                "order_cancel_requested",
+                proposal_id=proposal.id,
+                broker_status=receipt.status,
+            )
+            return proposal
         proposal.execution = receipt
         proposal.status = ProposalStatus.CANCELLED
         proposal.updated_at = utc_now()

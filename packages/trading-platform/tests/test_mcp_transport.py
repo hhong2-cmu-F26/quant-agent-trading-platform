@@ -206,7 +206,7 @@ def test_mcp_check_reports_missing_tools():
     )
 
 
-def test_halt_during_refresh_prevents_equity_retry(tmp_path):
+def test_halt_during_refresh_prevents_equity_retry(tmp_path, permit_equity):
     from trading_platform_api.broker.gateway import RobinhoodMCPGateway
     from trading_platform_api.broker.halt import HaltGuard, TradingHalted
     from trading_platform_api.core.sqlite_store import SQLiteStore
@@ -224,7 +224,7 @@ def test_halt_during_refresh_prevents_equity_retry(tmp_path):
     gateway.halt_guard = HaltGuard(SQLiteStore(tmp_path / "state.db"))
     client.call_tool_sync("get_equity_quotes", {})
     server.require_token = "expired"
-    with pytest.raises(TradingHalted):
+    with permit_equity(gateway), pytest.raises(TradingHalted):
         client.call_tool_sync("place_equity_order", {})
     assert (
         len(
@@ -233,6 +233,39 @@ def test_halt_during_refresh_prevents_equity_retry(tmp_path):
                 for r in server.requests
                 if r[2].get("params", {}).get("name") == "place_equity_order"
             ]
+        )
+        == 1
+    )
+
+
+def test_consent_expires_during_http_retry(permit_equity, monkeypatch):
+    from datetime import UTC, datetime
+    from trading_platform_api.broker.gateway import RobinhoodMCPGateway
+    from trading_platform_api.trading import mandate
+
+    class Provider:
+        def token(self):
+            return "token"
+
+        def invalidate(self):
+            monkeypatch.setattr(
+                mandate, "utc_now", lambda: datetime(2100, 1, 1, tzinfo=UTC)
+            )
+
+    server = FakeServer()
+    client = transport(server, auth=Provider())
+    gateway = RobinhoodMCPGateway(client)
+    client.call_tool_sync("get_equity_quotes", {})
+    server.require_token = "expired"
+    with (
+        permit_equity(gateway),
+        pytest.raises(mandate.MandateRefusal, match="consent.expires_at"),
+    ):
+        client.call_tool_sync("place_equity_order", {})
+    assert (
+        sum(
+            r[2].get("params", {}).get("name") == "place_equity_order"
+            for r in server.requests
         )
         == 1
     )
