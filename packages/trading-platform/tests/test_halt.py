@@ -42,6 +42,8 @@ def test_orphan_halts_and_appears_in_daily_report(tmp_path):
     )
     asyncio.run(LiveSafetyService(store, broker).check())
     assert (tmp_path / "HALT").is_file()
+    with pytest.raises(TradingHalted):
+        broker.check_halt()
     report = DailyReviewService(store).generate()
     assert report.risk_summary["trading_halt"]["halted"]
     assert "Trading halted" in report.anomalies[0]
@@ -93,3 +95,23 @@ def test_storeless_gateway_blocks_missing_volume(tmp_path, monkeypatch):
     monkeypatch.setenv("TRADING_PLATFORM_DB_PATH", str(tmp_path / "missing" / "db"))
     with pytest.raises(TradingHalted):
         MockRobinhoodGateway().check_halt()
+
+
+def test_reassert_and_manual_halt_during_resume(tmp_path, monkeypatch):
+    guard = HaltGuard(SQLiteStore(tmp_path / "state.db"))
+    old = guard.halt("cli", "first")["versions"]["HALT"]
+    current = guard.halt("cli", "again")["versions"]["HALT"]
+    assert current != old
+    with pytest.raises(ValueError, match="halt changed"):
+        guard.resume("operator", "duplicate", old)
+    clear = guard._clear
+
+    def replace_before_claim(flag, version):
+        (tmp_path / flag).write_text("manual")
+        clear(flag, version)
+
+    monkeypatch.setattr(guard, "_clear", replace_before_claim)
+    with pytest.raises(ValueError, match="halt changed"):
+        guard.resume("operator", "stale", current)
+    with pytest.raises(TradingHalted):
+        guard.check()

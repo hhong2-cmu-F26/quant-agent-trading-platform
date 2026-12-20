@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 from ..broker.gateway import BrokerGateway
 from ..broker.halt import HaltGuard, TradingHalted
 from .execution_policy import ExecutionPolicy
@@ -204,7 +206,7 @@ class OrderWorkflow:
                     )
             dispatching = True
             return await self.broker.place_equity_order(proposal)
-        except Exception as exc:
+        except (Exception, asyncio.CancelledError) as exc:
             # Never replace an exit if a sell might already be in flight.
             if dispatching and not isinstance(exc, TradingHalted):
                 raise
@@ -216,7 +218,9 @@ class OrderWorkflow:
                 try:
                     self.store.save_proposal(proposal)
                 finally:
-                    await self.protective.restore_after_halt(interrupted)
+                    await asyncio.shield(
+                        self.protective.restore_after_halt(interrupted)
+                    )
             if isinstance(exc, TradingHalted):
                 self.store.audit("submission_halted", proposal_id=proposal.id)
             raise

@@ -366,7 +366,7 @@ class HTTPMCPTransport:
         http_client: Any | None = None,
     ):
         self.endpoint = endpoint
-        self.before_equity_send: Callable[[], None] | None = None
+        self.before_equity_send: Callable[[], None] = lambda: None
         self._static_token = auth if isinstance(auth, str) else None
         self.token_provider = None if isinstance(auth, str) else auth
         self.timeout_seconds = timeout_seconds
@@ -535,7 +535,7 @@ class HTTPMCPTransport:
         def send():
             client = self._client()
             headers = self._headers()
-            if is_equity and self.before_equity_send:
+            if is_equity:
                 self.before_equity_send()
             return client.post(self.endpoint, content=body, headers=headers)
 

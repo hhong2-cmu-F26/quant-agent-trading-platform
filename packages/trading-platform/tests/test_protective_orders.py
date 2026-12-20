@@ -563,3 +563,26 @@ def test_halt_preserves_or_restores_broker_exit(during_cancel, save_error, monke
         broker.protective[current.broker_order_id].status
         == ProtectiveOrderStatus.ACTIVE
     )
+
+
+def test_cancelled_task_restores_confirmed_cancellations(monkeypatch):
+    broker = MockRobinhoodGateway()
+    store, workflow, agent = filled_workflow(broker)
+    entry = buy()
+    entry.status = ProposalStatus.FILLED
+    store.add_proposal(entry)
+    hold(store)
+    original = run(workflow.protective.protect(entry))
+    cancel = workflow.protective.cancel_for_exit
+
+    async def interrupt(sell, interrupted):
+        await cancel(sell, interrupted)
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(workflow.protective, "cancel_for_exit", interrupt)
+    with pytest.raises(asyncio.CancelledError):
+        submit(workflow, agent, OrderSide.SELL, qty=3, limit=101.0)
+    restored = store.get_proposal(entry.id).protective_order
+    assert restored.status == ProtectiveOrderStatus.ACTIVE
+    assert restored.broker_order_id != original.broker_order_id
+    assert not broker.placed

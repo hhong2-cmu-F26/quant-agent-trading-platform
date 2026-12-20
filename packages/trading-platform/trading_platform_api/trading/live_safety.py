@@ -35,6 +35,7 @@ class LiveSafetyService:
     ):
         self.store = store
         self.broker = broker
+        broker.halt_guard = HaltGuard(store, broker.broker_name)
         self.config = config or LiveSafetyConfig()
 
     async def check(self) -> LiveSafetyReport:

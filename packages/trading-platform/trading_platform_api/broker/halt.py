@@ -1,6 +1,8 @@
 """Out-of-process stop for ordinary orders. Protective exits remain available."""
 
+import hashlib
 import os
+import stat
 from pathlib import Path
 from threading import RLock
 from uuid import uuid4
@@ -40,16 +42,57 @@ class HaltGuard:
     def _flag(self, scoped):
         return f"HALT.{self.broker}" if scoped else "HALT"
 
+    @staticmethod
+    def _file_version(path):
+        try:
+            info = path.lstat()
+            if not stat.S_ISREG(info.st_mode):
+                return "unavailable"
+            with path.open("rb") as handle:
+                info = os.fstat(handle.fileno())
+                generation = hashlib.sha256(handle.read(16)).hexdigest()
+            return f"{info.st_ino}-{info.st_mtime_ns}-{generation}"
+        except FileNotFoundError:
+            return None
+        except OSError:
+            return "unavailable"
+
     def _version(self, flag):
         if self.directory is None:
             return self.store._halt_flags.get(flag)
+        path = self.directory / flag
+        version = self._file_version(path) or self._file_version(
+            self.directory / (flag + ".resuming")
+        )
+        if version is None:
+            try:
+                self.directory.stat()
+            except OSError:
+                return "unavailable"
+        return version
+
+    def _publish(self, flag):
+        # Replace in one step, so repeated incidents get independent generations.
+        generation = uuid4()
+        temp = self.directory / (flag + "." + generation.hex + ".tmp")
         try:
-            stat = (self.directory / flag).lstat()
-            return f"{stat.st_ino}-{stat.st_mtime_ns}-{stat.st_ctime_ns}"
+            temp.write_bytes(generation.bytes)
+            temp.replace(self.directory / flag)
+        finally:
+            temp.unlink(missing_ok=True)
+
+    def _clear(self, flag, version):
+        # Claim the exact file before checking it again. A new hand-written
+        # HALT stays in place. A crash leaves the claimed file blocking orders.
+        path = self.directory / flag
+        claimed = self.directory / (flag + ".resuming")
+        try:
+            path.replace(claimed)
         except FileNotFoundError:
-            return None if self.directory.is_dir() else "unavailable"
-        except OSError:
-            return "unavailable"
+            pass
+        if self._file_version(claimed) != version:
+            raise ValueError("halt changed, refresh status before resuming")
+        claimed.unlink()
 
     def status(self):
         flags = [self._flag(scope) for scope in (False, True)]
@@ -75,12 +118,7 @@ class HaltGuard:
             if self.directory is None:
                 self.store._halt_flags[flag] = uuid4().hex
             else:
-                path = self.directory / flag
-                try:
-                    with path.open("xb"):
-                        pass
-                except FileExistsError:
-                    os.utime(path, follow_symlinks=False)
+                self._publish(flag)
         self.store.audit("trading_halted", actor=actor, reason=reason, flag=flag)
         return self.status()
 
@@ -105,7 +143,7 @@ class HaltGuard:
             if self.directory is None:
                 del self.store._halt_flags[flag]
             else:
-                (self.directory / flag).unlink()
+                self._clear(flag, version)
         result = self.status()
         self.store.audit(
             "trading_resumed",
