@@ -66,6 +66,23 @@ class SQLiteStore(RecordStore):
                 "CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_events(created_at)"
             )
 
+            conn.execute(
+                """CREATE INDEX IF NOT EXISTS idx_schedule_date
+                   ON objects(json_extract(payload_json, '$.payload.schedule_date'))
+                   WHERE kind = 'task'"""
+            )
+
+    def scheduled_jobs(self, agent_id: str, day: str) -> set[str]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """SELECT json_extract(payload_json, '$.payload.schedule_job')
+                   FROM objects WHERE kind = 'task'
+                   AND json_extract(payload_json, '$.payload.schedule_date') = ?
+                   AND json_extract(payload_json, '$.agent_id') = ?""",
+                (day, agent_id),
+            )
+            return {row[0] for row in rows if isinstance(row[0], str)}
+
     def save_price_bars(self, bars: list[PriceBar]) -> list[PriceBar]:
         normalized = [
             bar.model_copy(update={"symbol": bar.symbol.strip().upper()})

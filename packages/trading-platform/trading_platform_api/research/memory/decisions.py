@@ -11,6 +11,7 @@ from datetime import datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from ...data.market_calendar import close_hour
 from ...data.symbols import normalize_symbol
 from ...core.models import (
     DecisionOutcome,
@@ -39,7 +40,6 @@ class Performance:
 
 
 NEW_YORK = ZoneInfo("America/New_York")
-MARKET_CLOSE = time(16, 0)
 
 
 def read_after_close(run: ResearchRun) -> bool:
@@ -48,11 +48,8 @@ def read_after_close(run: ResearchRun) -> bool:
     A run reads its tools until it completes. Without a completion time, nothing
     proves it finished before the close, so it is treated as having read past it.
     """
-    close = datetime.combine(
-        datetime.strptime(run.trade_date, "%Y-%m-%d").date(),
-        MARKET_CLOSE,
-        tzinfo=NEW_YORK,
-    )
+    day = datetime.strptime(run.trade_date, "%Y-%m-%d").date()
+    close = datetime.combine(day, time(close_hour(day)), tzinfo=NEW_YORK)
     return run.completed_at is None or run.completed_at >= close
 
 

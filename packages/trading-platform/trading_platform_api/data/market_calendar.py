@@ -8,7 +8,7 @@ nothing (the exchange stays open on December 31).
 
 Unscheduled closures (a national day of mourning, a storm) can't be computed;
 list them in ``TRADING_PLATFORM_MARKET_CLOSED_DATES`` (comma-separated dates).
-Early closes aren't modelled: the scheduler's times are before them.
+The scheduler uses the regular US equity half days and optional extra early closes.
 """
 
 from __future__ import annotations
@@ -97,4 +97,21 @@ def is_trading_day(day: date) -> bool:
         day.weekday() < 5
         and day not in nyse_holidays(day.year)
         and day not in extra_closures()
+    )
+
+
+def close_hour(day: date) -> int:
+    """New York equity session close on a trading day."""
+    thanksgiving = _nth_weekday(day.year, 11, 3, 4)
+    extra = os.getenv("TRADING_PLATFORM_EARLY_CLOSE_DATES", "").split(",")
+    if (day.month, day.day) in {(7, 3), (12, 24)} or day == thanksgiving + timedelta(
+        days=1
+    ):
+        return 13
+    return 13 if day.isoformat() in {d.strip() for d in extra} else 16
+
+
+def first_session(day: date) -> bool:
+    return is_trading_day(day) and not any(
+        is_trading_day(day.replace(day=n)) for n in range(1, day.day)
     )

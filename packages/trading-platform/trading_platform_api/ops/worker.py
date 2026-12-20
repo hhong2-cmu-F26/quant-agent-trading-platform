@@ -136,6 +136,28 @@ class AgentTaskWorker:
                 logger.exception("after-batch hook failed")
         return summary
 
+    def _dispatch(self, task, handler):
+        from .scheduler import NEW_YORK
+
+        until = task.payload.get("schedule_until")
+        if not until and task.payload.get("schedule_job") == "pre_open_cycle":
+            # Older scheduled cycles had a trade date but no explicit deadline.
+            from ..data.market_calendar import close_hour
+
+            day = datetime.fromisoformat(task.payload["schedule_date"]).date()
+            until = f"{day.isoformat()}T{close_hour(day):02d}:00:00"
+        if until:
+            deadline = datetime.fromisoformat(until).replace(tzinfo=NEW_YORK)
+            if task.started_at >= deadline:
+                self.store.audit(
+                    "schedule_job_skipped",
+                    task_id=task.id,
+                    job=task.payload["schedule_job"],
+                    reason="expired in queue",
+                )
+                return {"skipped": "expired in queue"}
+        return handler(task)
+
     def _run(self, task: AgentTask) -> bool:
         """Run one task through its handler and save the outcome; True when it succeeded."""
         handler = self.handlers.get(task.kind)
@@ -145,7 +167,7 @@ class AgentTaskWorker:
         try:
             if handler is None:
                 raise ValueError(f"no handler registered for task kind: {task.kind}")
-            task.result = handler(task)
+            task.result = self._dispatch(task, handler)
             task.status = "completed"
             task.completed_at = utc_now()
             task.error = None
@@ -451,6 +473,57 @@ class PortfolioTaskHandlers:
         }
 
 
+class ScheduledReviews:
+    """Proposal-only reviews. No submissions, model calls or parameter changes."""
+
+    def __init__(self, store: Repository):
+        self.store = store
+
+    def approved(self, task: AgentTask) -> dict:
+        from ..broker.halt import HaltGuard
+        from ..core.models import ProposalStatus
+
+        proposals = self.store.list_proposals(
+            status=ProposalStatus.APPROVED_FOR_EXECUTION.value, limit=None
+        )
+        return {
+            "mode": "propose",
+            "halt": HaltGuard(self.store).status(),
+            "awaiting_manual_submission": [p.id for p in proposals],
+        }
+
+    def weekly(self, task: AgentTask) -> dict:
+        scores = StrategyScoringTaskHandlers(self.store).score_backtests(task)
+        return {
+            **scores,
+            "failed_tasks": len(self.store.list_tasks(status="failed", limit=None)),
+        }
+
+    def tiers(self, task: AgentTask) -> dict:
+        from ..research.credit.ledger import CreditConfig, leaderboard
+        from ..research.credit.tiers import PORTFOLIO_MANAGER, tier_in_force
+        from ..research.parameters import active_research_parameters
+
+        params, _ = active_research_parameters(self.store)
+        rows = leaderboard(
+            self.store,
+            "decisions",
+            task.payload.get("schedule_date"),
+            CreditConfig.from_params(params),
+        )
+        return {
+            "tiers": [
+                {
+                    "key": row["key"],
+                    "current": tier_in_force(self.store, row["key"]),
+                    "computed": row["tier"],
+                }
+                for row in rows
+                if row["role"] == PORTFOLIO_MANAGER
+            ]
+        }
+
+
 class BrokerTaskHandlers:
     def __init__(self, workflow: OrderWorkflow):
         self.order_sync = BrokerOrderSyncService(workflow.store, workflow.broker)
@@ -488,6 +561,19 @@ class BrokerOversightTaskHandlers:
 
     def audit_agent_orders(self, task: AgentTask) -> dict[str, Any]:
         unknown = asyncio.run(self.oversight.unknown_agent_orders())
+        if unknown:
+            from ..assistants.triage.incidents import IncidentService
+            from ..broker.halt import HaltGuard
+            from ..core.models import LiveSafetyReport
+            from ..trading.live_safety import unknown_orders_issue
+
+            store = self.workflow.store
+            HaltGuard(store).halt("broker.audit_agent_orders", "unknown_agent_orders")
+            IncidentService(store).record_safety(
+                LiveSafetyReport(
+                    passed=False, issue_count=1, issues=[unknown_orders_issue(unknown)]
+                )
+            )
         return {"supported": unknown is not None, "unknown": unknown or []}
 
     def realized_results(self, task: AgentTask) -> dict[str, Any]:
@@ -868,6 +954,7 @@ def _operations_routes(
     scoring = StrategyScoringTaskHandlers(store)
     portfolio = PortfolioTaskHandlers(workflow)
     broker = BrokerTaskHandlers(workflow)
+    reviews = ScheduledReviews(store)
     protection = ProtectionTaskHandlers(workflow)
     oversight = BrokerOversightTaskHandlers(workflow)
     observation = ObservationTaskHandlers(store)
@@ -887,6 +974,10 @@ def _operations_routes(
         "strategy.score_backtests": scoring.score_backtests,
         "portfolio.sync": portfolio.sync,
         "broker.reconcile_submitted": broker.reconcile_submitted,
+        "broker.sync_orders": broker.reconcile_submitted,
+        "execution.review_approved": reviews.approved,
+        "retro.weekly": reviews.weekly,
+        "credit.review_tiers": reviews.tiers,
         "protection.review": protection.review,
         "protection.place_exits": oversight.place_exits,
         "protection.sync_exits": oversight.sync_exits,

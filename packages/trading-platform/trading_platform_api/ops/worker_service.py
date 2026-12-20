@@ -143,7 +143,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--schedule",
         action="store_true",
-        help="queue the pre-open cycle and post-close jobs (TRADING_PLATFORM_WATCHLIST)",
+        help="queue session monitoring, watchlist research, settlement and periodic reviews",
     )
     parser.add_argument(
         "--tick",

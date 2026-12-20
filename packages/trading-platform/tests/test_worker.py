@@ -498,3 +498,52 @@ def test_worker_can_propose_and_approve_parameter_change():
     assert proposed.result["change"]["status"] == "proposed"
     assert approved.result["change"]["status"] == "approved"
     assert approved.result["active_snapshot"]["parameters"]["target_notional"] == 750
+
+
+def test_scheduled_reviews_and_monitor_are_proposal_only(monkeypatch):
+    from trading_platform_api.ops.scheduler import Scheduler, ScheduleConfig, NEW_YORK
+
+    store, _, worker, _, broker = build_worker_context()
+    monkeypatch.setattr(
+        "trading_platform_api.ops.worker.utc_now",
+        lambda: datetime(2025, 3, 3, 9, 46, tzinfo=NEW_YORK),
+    )
+    scheduler = Scheduler(store, ScheduleConfig())
+    jobs = scheduler.tick(datetime(2025, 3, 3, 9, 45, tzinfo=NEW_YORK))
+    jobs.extend(scheduler.tick(datetime(2025, 3, 8, 10, tzinfo=NEW_YORK)))
+    assert {t.kind for t in jobs} >= {
+        "credit.review_tiers",
+        "retro.weekly",
+        "broker.sync_orders",
+        "execution.review_approved",
+    }
+    assert worker.run_once(limit=20).failed == 0
+    results = {t.kind: store.get_task(t.id).result for t in jobs}
+    assert results["execution.review_approved"]["mode"] == "propose"
+    assert results["broker.sync_orders"]["checked"] == 0
+    assert results["credit.review_tiers"] == {"tiers": []}
+    assert not broker.placed
+
+
+def test_scheduled_order_audit_halts_and_opens_incident():
+    from trading_platform_api.broker.halt import HaltGuard
+
+    store, agent_os, worker, workflow, broker = build_worker_context()
+    agent = agent_os.register_agent(Agent(name="scheduler", role=AgentRole.MONITORING))
+    broker.placed.append(
+        {
+            "id": "unexpected",
+            "symbol": "AAPL",
+            "side": "buy",
+            "quantity": "1",
+            "state": "confirmed",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+    )
+    agent_os.create_task(AgentTask(agent_id=agent.id, kind="broker.audit_agent_orders"))
+    assert worker.run_once().failed == 0
+    assert HaltGuard(store).status()["halted"]
+    assert any(
+        "unknown_agent_orders" in incident.fingerprint
+        for incident in store.list_incidents()
+    )
