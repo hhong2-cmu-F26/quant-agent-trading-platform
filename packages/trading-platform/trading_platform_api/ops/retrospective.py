@@ -221,6 +221,27 @@ def _explain(service, cases):
         )
 
 
+def credit_readiness(store):
+    from ..research.credit.tiers import history_days, MIN_HISTORY_DAYS
+    from ..research.evals.golden_eval import active_eval
+    from .drill import judge_days
+
+    days = history_days(store)
+    drill = judge_days(store)
+    baseline = active_eval(store)
+    return {
+        "mode": active_research_parameters(store)[0].get("credit_mode", "observe"),
+        "history_days": days,
+        "required_days": MIN_HISTORY_DAYS,
+        "paper_streak": drill["streak"],
+        "size_history_and_drill": days >= MIN_HISTORY_DAYS and drill["passed"],
+        "baseline_eval": baseline.id
+        if baseline and baseline.case_ids and not baseline.metrics.get("failed_count")
+        else None,
+        "approval_required": True,
+    }
+
+
 def _analysis(service, report):
     data = report.data
     try:
@@ -296,6 +317,7 @@ def _weekly(service, task, settle):
             "settled": settlement.get("settled", 0),
             "strategies": strategies,
             "agents": _scores(store, since),
+            "credit": credit_readiness(store),
             "unrealized": _marks(store),
             "cases": losses + _cases(store, since),
             "mined": mined,

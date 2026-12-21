@@ -21,6 +21,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 import numpy as np
+from threading import RLock
+from ...data.files import locked
 
 from ...core.models import CreditTierState, ResearchRun, utc_now
 from ...core.store import Repository
@@ -79,7 +81,20 @@ def sizing_for(
     return {"key": key, "tier": tier, "multiplier": multiplier(tier, config)}
 
 
-def sync_tiers(
+_TIER_LOCK = RLock()
+
+
+def _lock(store):
+    path = getattr(store, "path", None)
+    return locked(f"{path}.tiers") if path else _TIER_LOCK
+
+
+def sync_tiers(store: Repository, config: CreditConfig, as_of: str | None = None):
+    with _lock(store):
+        return _sync_tiers(store, config, as_of)
+
+
+def _sync_tiers(
     store: Repository, config: CreditConfig, as_of: str | None = None
 ) -> dict[str, list[str]]:
     """Bring each Portfolio Manager key's tier in line with its record.
@@ -94,6 +109,9 @@ def sync_tiers(
         key, computed = row["key"], row["tier"]
         state = store.get_credit_tier(key) or CreditTierState(key=key)
         state.computed_tier = computed
+        state.evidence = {
+            k: row.get(k) for k in ("reliability", "interval", "tier", "weighted_count")
+        }
         if risk_rank(computed) < risk_rank(state.tier):
             outcome = _lower(store, state, row)
         elif risk_rank(computed) > risk_rank(state.tier):
@@ -160,7 +178,24 @@ def _hold(store: Repository, state: CreditTierState) -> str | None:
     return outcome
 
 
-def approve_raise(store: Repository, key: str, approved_by: str) -> CreditTierState:
+def approve_raise(
+    store: Repository, key: str, approved_by: str, *, refresh=False
+) -> CreditTierState:
+    from ..parameters import active_research_parameters
+
+    with _lock(store):
+        if refresh:
+            before = store.get_credit_tier(key)
+            requested = before.pending_tier if before else None
+            config = CreditConfig.from_params(active_research_parameters(store)[0])
+            _sync_tiers(store, config)
+            after = store.get_credit_tier(key)
+            if not requested or not after or requested != after.pending_tier:
+                raise ValueError("pending tier changed, review the latest evidence")
+        return _approve_raise(store, key, approved_by)
+
+
+def _approve_raise(store: Repository, key: str, approved_by: str) -> CreditTierState:
     """Put a key's pending raise in force. Needs a named person."""
     approved_by = (approved_by or "").strip()
     if not approved_by:

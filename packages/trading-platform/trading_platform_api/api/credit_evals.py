@@ -79,7 +79,7 @@ async def approve_credit_tier(request: CreditTierApproval) -> dict:
 
     try:
         return approve_raise(
-            wiring.repository, request.key, request.approved_by
+            wiring.repository, request.key, request.approved_by, refresh=True
         ).model_dump(mode="json")
     except ValueError as exc:
         raise bad_request(exc) from exc

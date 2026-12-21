@@ -379,6 +379,10 @@ def require_eval(store: Repository, change: StrategyParameterChange) -> EvalRun:
                 f"sizing by credit needs {MIN_HISTORY_DAYS} trading days of credit "
                 f"history; there are {days}"
             )
+        from ...ops.drill import judge_days
+
+        if not judge_days(store)["passed"]:
+            raise ValueError("credit sizing requires a passing Phase L paper drill")
     return record
 
 
