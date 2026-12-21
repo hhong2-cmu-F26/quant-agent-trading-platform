@@ -196,15 +196,17 @@ class OrderWorkflow:
         return proposal
 
     async def submit(
-        self, proposal_id: str, *, automatic: bool = False
+        self, proposal_id: str, *, automatic: OrderProposal | None = None
     ) -> OrderProposal:
         proposal = self._get(proposal_id)
+        if automatic is not None and proposal != automatic:
+            raise MandateRefusal("approval_changed")
         if proposal.status != ProposalStatus.APPROVED_FOR_EXECUTION:
             raise ValueError("proposal must be approved for execution")
         if not proposal.execution_policy or not proposal.execution_policy.approved:
             raise ValueError("proposal must have approved execution policy")
         marked = bool(proposal.execution_policy.checks.get("paper_automatic"))
-        if marked != automatic or (
+        if marked != (automatic is not None) or (
             marked and (self.broker.broker_name != "paper" or not self.mandate.enabled)
         ):
             raise ValueError(

@@ -14,6 +14,7 @@ from .mandate import MandateRefusal, NY
 
 REASONS = frozenset(
     {
+        "approval_changed",
         "permission",
         "session",
         "credit",
@@ -247,7 +248,7 @@ async def submit_approved(wf):
     for order in sorted(eligible, key=_priority):
         try:
             await _refresh(wf, order)
-            await wf.submit(order.id, automatic=True)
+            await wf.submit(order.id, automatic=order)
             result["submitted"].append(order.id)
         except MandateRefusal as exc:
             result["held"][order.id] = _hold(wf.store, order, str(exc))

@@ -191,3 +191,73 @@ def test_registry_api(flow, monkeypatch):
     assert client.post(path, json={"mode": "live"}).status_code == 422
     assert client.post(path, json={"mode": "off"}).status_code == 200
     assert plan(flow).status == "broker_reviewed"
+
+
+def test_manual_takeover_does_not_demote_or_skip_next_order(flow, monkeypatch):
+    first, second = plan(flow), plan(flow)
+    review = flow.broker.review_equity_order
+
+    async def takeover(order):
+        if order.id == first.id:
+            flow.approve_for_execution(first.id, approved_by="operator")
+        return await review(order)
+
+    monkeypatch.setattr(flow.broker, "review_equity_order", takeover)
+    assert submit(flow) == {
+        "submitted": [second.id],
+        "held": {first.id: "approval_changed"},
+    }
+    assert flow.store.automation_state().level == "auto"
+    assert not flow.store.get_proposal(first.id).execution
+
+
+def test_unknown_dispatch_retains_reservation_and_demotes(flow, monkeypatch):
+    order = plan(flow)
+
+    async def unknown(proposal):
+        raise TimeoutError
+
+    monkeypatch.setattr(flow.broker, "_place_equity_order", unknown)
+    assert submit(flow)["held"][order.id] == "dispatch"
+    assert flow.store.automation_state().breakers == ["dispatch"]
+    saved = flow.store.get_proposal(order.id)
+    assert saved.dispatch_reserved_at and saved.automatic_notional == 200
+    assert not submit(flow)["submitted"]
+
+
+def test_live_worker_never_dispatches_a_paper_approval(flow):
+    order = plan(flow)
+    flow.broker.broker_name = "robinhood_mcp"
+    assert not submit(flow)["submitted"]
+    with pytest.raises(ValueError):
+        asyncio.run(flow.submit(order.id))
+    with pytest.raises(ValueError):
+        flow.approve_for_execution(order.id, approved_by="operator")
+    assert not asyncio.run(flow.broker.account_orders())
+
+
+def test_demotion_at_gateway_releases_capacity(flow, monkeypatch):
+    order = plan(flow)
+    place = flow.broker.place_equity_order
+
+    async def demote(proposal):
+        flow.store.save_automation(AutomationState(level="propose"))
+        return await place(proposal)
+
+    monkeypatch.setattr(flow.broker, "place_equity_order", demote)
+    assert submit(flow)["held"][order.id] == "permission"
+    saved = flow.store.get_proposal(order.id)
+    assert not saved.dispatch_reserved_at and saved.automatic_notional is None
+    assert not asyncio.run(flow.broker.account_orders())
+
+
+def test_exits_first(flow):
+    first = plan(flow, 1)
+    assert submit(flow)["submitted"] == [first.id]
+    flow.store.save_price_bars(
+        [bar(datetime.fromisoformat(today() + "T12:00:00+00:00"))]
+    )
+    asyncio.run(BrokerOrderSyncService(flow.store, flow.broker).sync_submitted())
+    buy = plan(flow, 2)
+    sell = plan(flow, 1, "sell")
+    assert submit(flow) == {"submitted": [sell.id], "held": {buy.id: "daily_limit"}}
