@@ -72,6 +72,7 @@ def research_gate(store: Repository, since: datetime | None = None) -> dict[str,
             reasons[str(reason).split(" (")[0]] += 1
     return {
         "runs": len(runs),
+        "recent_passed": sum(bool(r.evidence_gate.get("passed")) for r in gated[:10]),
         "gated": len(gated),
         "passed": len(passed),
         "pass_rate": _rate(len(passed), len(gated)),

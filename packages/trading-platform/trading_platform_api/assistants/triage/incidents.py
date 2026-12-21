@@ -103,6 +103,10 @@ class IncidentService:
             title=incident.title,
             source=source,
         )
+        from ...ops.automation import high, trip
+
+        if high(incident):
+            trip(self.store, "incident")
         if self._unresolved is not None:
             self._unresolved.append(incident)
         if self.auto_diagnose:
@@ -272,6 +276,7 @@ class IncidentService:
             incident, new = self.open(
                 Incident(
                     kind=kind,
+                    severity="high",
                     fingerprint=f"{kind}:{issue.code}",
                     title=f"Live safety: {issue.message}",
                     details={

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from .automation import current
+
 import os
 from collections import Counter
 from datetime import date
@@ -92,6 +94,7 @@ class DailyReviewService:
                 "costs": self._costs(report_day),
             },
             risk_summary={
+                "automation": current(self.store).model_dump(mode="json"),
                 "trading_halt": halt,
                 "worker_liveness": worker,
                 "pending_task_count": len(pending_tasks),

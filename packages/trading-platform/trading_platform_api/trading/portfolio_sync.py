@@ -23,6 +23,9 @@ class PortfolioSyncService:
             equity=saved_account.equity,
             position_count=len(saved_positions),
         )
+        from ..ops.automation import check_equity
+
+        check_equity(self.store, self.broker)
         return {
             "account": saved_account,
             "positions": saved_positions,

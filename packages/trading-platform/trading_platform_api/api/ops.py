@@ -12,6 +12,8 @@ from pydantic import BaseModel, Field
 from ..broker.halt import HaltGuard
 from ..assistants.triage.incidents import IncidentService
 from ..core.models import DailyReviewReport, ObservationRecord, ObservationStatus
+from ..ops import automation
+from ..core.models import AutomationLevel
 from ..ops.liveness import worker_status
 from . import wiring
 from .errors import bad_request, day_param
@@ -32,6 +34,41 @@ def _operator(request: Request):
     if not getattr(request.state, "token_verified", False):
         raise HTTPException(403, "configure and supply the API token")
     return "api:" + (request.client.host if request.client else "operator")
+
+
+class LevelRequest(BaseModel):
+    level: AutomationLevel
+    approved_by: str | None = Field(default=None, max_length=128, pattern=r"\S")
+    reason: str = Field(default="operator", max_length=500, pattern=r"\S")
+
+
+@router.get("/automation")
+def automation_status():
+    return automation.current(wiring.repository)
+
+
+@router.get("/automation/breakers")
+def automation_breakers():
+    return {
+        "active": automation.active(wiring.order_workflow),
+        "last_transition": automation_status().breakers,
+    }
+
+
+@router.post("/automation/level")
+async def set_level(request: Request, body: LevelRequest):
+    actor = _operator(request)
+    workflow = wiring.order_workflow
+    observed = automation.current(workflow.store)
+    if body.level == "auto" and observed.level != "auto":
+        if not body.approved_by or workflow.broker.broker_name not in {"mock", "paper"}:
+            raise HTTPException(409, "auto requires approved_by and a simulated broker")
+        if not await automation.sample(workflow):
+            raise HTTPException(409, "account equity unavailable")
+    try:
+        return automation.change(workflow, body, actor, observed)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @router.get("/live/halt")

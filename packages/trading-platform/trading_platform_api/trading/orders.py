@@ -30,6 +30,7 @@ class OrderWorkflow:
         self.risk = risk
         self.mandate = MandateGuard(store, broker)
         self.broker = broker
+        broker.automation_mandate = self.mandate
         broker.halt_guard = HaltGuard(store, broker.broker_name)
         self.execution_policy = execution_policy or ExecutionPolicy()
         self.protection = ProtectionService(store)
@@ -134,13 +135,22 @@ class OrderWorkflow:
         """Approve a reviewed proposal for submission.
 
         ``approved_by`` names the person approving it by hand (the API's ``/approve``).
-        Without it the platform approves on its own, which needs
-        ``TRADING_PLATFORM_ALLOW_AUTO_SUBMIT``. Either way the risk, protection and
+        Without it the policy must permit automatic approval.
+        Either way the risk, protection and
         broker reviews must have passed and the policy's other checks apply.
         """
         approved_by = (approved_by or "").strip() or None
         proposal = self._get(proposal_id)
-        if proposal.status != ProposalStatus.BROKER_REVIEWED:
+        upgrade = (
+            approved_by
+            and proposal.status == ProposalStatus.APPROVED_FOR_EXECUTION
+            and proposal.side == OrderSide.BUY
+            and proposal.execution_policy
+            and not proposal.execution_policy.checks.get("approved_by")
+            and not proposal.dispatch_reserved_at
+            and not proposal.execution
+        )
+        if proposal.status != ProposalStatus.BROKER_REVIEWED and not upgrade:
             raise ValueError("proposal must be broker reviewed before approval")
         if not proposal.broker_review or not proposal.broker_review.approved:
             raise ValueError("broker review did not approve proposal")
@@ -178,6 +188,12 @@ class OrderWorkflow:
         if not proposal.protection or not proposal.protection.approved:
             # approvals from before the policy checked protection
             raise ValueError("proposal must have an approved protection review")
+        if (
+            proposal.side == OrderSide.BUY
+            and not self.execution_policy.config.allow_auto_submit
+            and not proposal.execution_policy.checks.get("approved_by")
+        ):
+            raise ValueError("manual execution approval required")
         self.broker.check_halt()
         receipt = await self.mandate.dispatch(proposal, self._dispatch)
         proposal.execution = receipt

@@ -1,6 +1,6 @@
 """Manual approval with auto-submit off, and the protection gate on every path.
 
-With ``TRADING_PLATFORM_ALLOW_AUTO_SUBMIT`` off (the default for a live broker) the
+With automatic approval disabled in the runtime execution policy, the
 platform must not approve a proposal by itself, but a person's ``/approve`` must
 still work: otherwise no live order could be placed at all. Every approval, manual
 or automatic, needs an approved protection review, not only the scheduled cycle's.
@@ -64,6 +64,17 @@ def reviewed(flow, agent, **fields):
         flow.protection_review(proposal.id)
     asyncio.run(flow.broker_review(proposal.id))
     return proposal.id
+
+
+def test_manual_reapproval_after_upgrade():
+    _, flow, agent = workflow(allow_auto_submit=True)
+    pid = reviewed(flow, agent)
+    flow.approve_for_execution(pid)
+    flow.execution_policy = ExecutionPolicy()
+    with pytest.raises(ValueError, match="manual execution"):
+        asyncio.run(flow.submit(pid))
+    flow.approve_for_execution(pid, approved_by="alice")
+    assert asyncio.run(flow.submit(pid)).status == ProposalStatus.SUBMITTED
 
 
 def test_auto_submit_off_blocks_automatic_approval_but_not_a_person():

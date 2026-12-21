@@ -8,7 +8,13 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from .market_data import PriceBar
-from .models import OrderProposal, ResearchDocument, ResearchRun, utc_now
+from .models import (
+    AutomationState,
+    OrderProposal,
+    ResearchDocument,
+    ResearchRun,
+    utc_now,
+)
 from .store import (
     ModelT,
     RecordStore,
@@ -171,15 +177,46 @@ class SQLiteStore(RecordStore):
             }
         )
 
+    def transition_automation(
+        self, state: AutomationState, event: str, actor: str
+    ) -> None:
+        with self._connect() as conn:
+            self._write_object(conn, "automation", "platform", state)
+            self._write_audit(
+                conn, event, {"actor": actor, **state.model_dump(mode="json")}
+            )
+
     def audit(self, event_type: str, **payload) -> None:
         with self._connect() as conn:
-            conn.execute(
-                """
+            self._write_audit(conn, event_type, payload)
+
+    @staticmethod
+    def _write_audit(conn, event_type, payload):
+        conn.execute(
+            """
                 INSERT INTO audit_events (event_type, payload_json, created_at)
                 VALUES (?, ?, ?)
                 """,
-                (event_type, json.dumps(payload, default=str), utc_now().isoformat()),
+            (event_type, json.dumps(payload, default=str), utc_now().isoformat()),
+        )
+
+    def automation_events(self) -> list[dict]:
+        from .store import AUTOMATION_EVENTS
+
+        with self._connect() as conn:
+            rows = conn.execute(
+                """SELECT event_type, payload_json, created_at FROM audit_events
+                   WHERE event_type IN (SELECT value FROM json_each(?)) ORDER BY id""",
+                (json.dumps(AUTOMATION_EVENTS),),
             )
+            return [
+                {
+                    "event_type": r["event_type"],
+                    "created_at": r["created_at"],
+                    "payload": json.loads(r["payload_json"]),
+                }
+                for r in rows
+            ]
 
     def audit_since(self, cursor: int, since: datetime) -> list[dict]:
         with self._connect() as conn:

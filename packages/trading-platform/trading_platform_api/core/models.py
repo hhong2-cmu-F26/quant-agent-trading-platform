@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timezone
 from enum import Enum
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 from pydantic import BaseModel, Field
@@ -88,6 +88,17 @@ class Agent(BaseModel):
     name: str
     role: AgentRole
     created_at: datetime = Field(default_factory=utc_now)
+
+
+AutomationLevel = Literal["manual", "propose", "auto"]
+
+
+class AutomationState(BaseModel):
+    level: AutomationLevel = "manual"
+    changed_at: datetime = Field(default_factory=utc_now)
+    approved_by: str | None = None
+    reason: str = "initial"
+    breakers: list[str] = Field(default_factory=list)
 
 
 class NotificationState(BaseModel):
@@ -610,6 +621,7 @@ class Incident(BaseModel):
     # task_failed / safety_error / reconciliation_mismatch / broker_rejection /
     # unknown_agent_order / on_demand
     kind: str
+    severity: Literal["normal", "high"] = "normal"
     # Repeats of the same problem while it is open share an incident.
     fingerprint: str
     title: str

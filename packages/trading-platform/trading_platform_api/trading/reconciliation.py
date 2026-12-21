@@ -62,7 +62,10 @@ class ReconciliationService:
         return proposal
 
     def _mismatch(self, reason):
+        from ..ops.automation import trip
+
         HaltGuard(self.store).halt("reconciliation", reason)
+        trip(self.store, "reconciliation")
         raise ValueError(reason)
 
     def _normalize_snapshot(self, snapshot: BrokerOrderSnapshot) -> BrokerOrderSnapshot:

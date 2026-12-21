@@ -86,6 +86,9 @@ class WorkerLiveness:
                 reconciliation_required=beat.reconciliation_required,
             )
         if beat.reconciliation_required and time.monotonic() >= self.next_attempt:
+            from .automation import restart
+
+            restart(self.store, beat.heartbeat_at)
             self._recover(beat, reconcile)
 
     def _recover(self, beat, reconcile):

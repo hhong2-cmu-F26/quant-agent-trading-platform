@@ -135,6 +135,7 @@ class PipelineService:
         summary["aborted"] = None
         self.store.audit(
             "pipeline_cycle_completed",
+            had_error=any("error" in r for r in summary["results"]),
             trade_date=trade_date,
             safety_passed=safety.passed,
             safety_issues=summary["steps"]["live_safety"]["issues"],
@@ -143,6 +144,9 @@ class PipelineService:
                 r["proposal_id"] for r in summary["results"] if r.get("proposal_id")
             ],
         )
+        from .automation import evaluate
+
+        evaluate(self.workflow)
         return summary
 
     def _ingest(self, symbols: list[str], trade_date: str) -> dict[str, Any]:
