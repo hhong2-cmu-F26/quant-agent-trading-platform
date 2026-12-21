@@ -614,6 +614,40 @@ backtest.momentum
 strategy.score_backtests
 ```
 
+## Validation and safety checks
+
+Strategy Scores shows a one-sided randomization p-value (999 seeded draws),
+a 95% percentile bootstrap Sharpe interval and positive test windows out of
+three expanding-history folds. The starter momentum replay uses the next
+open as a proxy, keeps quantity fixed when randomizing entry dates and
+liquidates at the last close. Its single round trip remains unproven pending
+realistic fills and repeated trades. Research replays shuffle ratings within
+each symbol and report unannualized directional alpha diagnostics by decision
+date. These overlapping observations cannot establish portfolio performance.
+
+Observation promotion requires a matching `follow_up.backtest_id`, multiple
+round trips, no simulation limitations, p at most 0.05, a strictly positive
+Sharpe interval and a majority of profitable test windows. Legacy scores
+remain unproven. Golden evaluation also asks the deep model eight fixed
+data questions. Rerun older evals before approving a change. Summary and
+thesis figures must match inline citations or evidence from grounded claims.
+
+`GET /market-data/availability/{symbol}` reports field timing for bars, or
+for stored documents with `?kind=news` and other document kinds. Source
+publication times are verified, session and snapshot rules are assumed,
+and incomplete provenance is unknown. Score cards warn about unknown inputs.
+
+Daily Reviews reports volatility shares over up to 60 common returns and
+account-equity drawdowns from saved reviews, including any open episode.
+A convergence flag requires mean pairwise watchlist correlation of at least
+0.70 over 20 returns and a rise of at least 0.15 versus the preceding 20
+to 40 returns. These figures are descriptive.
+
+`GET /broker/capabilities` reports adapter support. Run the MCP tool check
+above to compare the configured server with the live adapter. Proposals
+default to `instrument=equity`. Options and CN equities are unsupported.
+Adapter support never grants permission to submit.
+
 ## Run Frontend
 
 ```bash

@@ -70,12 +70,14 @@ class OrderWorkflow:
     def _prepare_proposal(self, request: OrderProposalCreate) -> OrderProposal:
         if not self.store.get_agent(request.agent_id):
             raise ValueError("agent not found")
+        self.broker.capabilities.require(request.instrument)
         proposal = OrderProposal(**request.model_dump())
         proposal.symbol = proposal.symbol.strip().upper()
         return proposal
 
     def risk_review(self, proposal_id: str) -> OrderProposal:
         proposal = self._get(proposal_id)
+        self.broker.capabilities.require(proposal.instrument)
         decision = self.risk.review(proposal)
         self.mandate.review(proposal, decision)
         proposal.risk = decision
@@ -104,6 +106,7 @@ class OrderWorkflow:
         if proposal.status != ProposalStatus.RISK_APPROVED:
             raise ValueError("proposal must be risk approved before broker review")
         reviewed_at = utc_now()
+        self.broker.capabilities.require(proposal.instrument)
         review = await self.broker.review_equity_order(proposal)
         proposal.broker_review = review
         proposal.broker_reviewed_at = reviewed_at

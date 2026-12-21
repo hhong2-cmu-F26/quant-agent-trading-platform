@@ -279,6 +279,8 @@ def check_claims(
     claims: list[dict[str, Any]],
     ledger: EvidenceLedger,
     config: GateConfig | None = None,
+    *,
+    decision: dict | None = None,
 ) -> dict[str, Any]:
     """Check each claim against the evidence it cites; the result is stored on the run."""
     config = config or GateConfig()
@@ -323,6 +325,7 @@ def check_claims(
             reasons.append(
                 f"{', '.join(claim['unmatched_numbers'])} not found in {where}: {claim['text'][:120]}"
             )
+    narrative = _narrative(decision, ledger, checked, reasons)
     if checked and cited_share < config.min_cited_share:
         reasons.append(
             f"only {cited_share:.0%} of claims cite valid evidence (minimum "
@@ -335,5 +338,59 @@ def check_claims(
         "min_cited_share": config.min_cited_share,
         "evidence_count": len(ledger.items()),
         "claims": checked,
+        "narrative": narrative,
         "reasons": reasons,
     }
+
+
+def _narrative(decision, ledger, checked, reasons):
+    narrative = {}
+    for field in ("executive_summary", "investment_thesis"):
+        text = str((decision or {}).get(field) or "")
+        if not text:
+            continue
+        inherited = list(
+            dict.fromkeys(
+                eid for c in checked if c["ok"] for eid in c["valid_evidence"]
+            )
+        )
+        ids = []
+        unmatched = []
+        for assertion in _assertions(text):
+            cited = (
+                list(dict.fromkeys(f"E{x}" for x in EVIDENCE_ID.findall(assertion)))
+                or inherited
+            )
+            ids.extend(eid for eid in cited if eid not in ids)
+            corpus = "\n".join(item.text for eid in cited if (item := ledger.get(eid)))
+            pool = evidence_values(corpus)
+            unmatched.extend(
+                raw
+                for raw, values in claim_numbers(assertion)
+                if not _matches(values, pool)
+            )
+            unmatched.extend(d for d in DATE.findall(assertion) if d not in corpus)
+        narrative[field] = {
+            "evidence": ids,
+            "unmatched_numbers": unmatched,
+            "ok": not unmatched,
+        }
+        if unmatched:
+            reasons.append(f"{field} unsupported: {', '.join(unmatched)}")
+    return narrative
+
+
+def _assertions(text):
+    # Keep consecutive citations together. A trailing citation binds to
+    # the preceding assertion, not to unrelated numbers later in the field.
+    for sentence in re.split(r"(?<=[.!?;])\s+|,\s+(?=\[?E\d+\]?\s+\w)|\n+", text):
+        start = 0
+        for match in EVIDENCE_ID.finditer(sentence):
+            if not EVIDENCE_ID.match(sentence[match.end() :].lstrip(" ,")) and (
+                claim_numbers(sentence[start : match.start()])
+                or DATE.search(sentence[start : match.start()])
+            ):
+                yield sentence[start : match.end()]
+                start = match.end()
+        if start < len(sentence):
+            yield sentence[start:]

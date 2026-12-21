@@ -29,6 +29,7 @@ DESK_USAGE_EVENT = "desk_usage"
 PLANNER_USAGE_EVENT = "research_planner_usage"
 USAGE_EVENTS = {
     "retro_usage",
+    "data_eval_usage",
     REFLECTION_USAGE_EVENT,
     TRIAGE_USAGE_EVENT,
     DESK_USAGE_EVENT,

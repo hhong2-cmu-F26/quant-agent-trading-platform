@@ -41,6 +41,19 @@ class ObservationService:
         record = self.store.get_observation(observation_id)
         if not record:
             raise ValueError("observation not found")
+        if status == ObservationStatus.PROMOTED or (
+            status is None and record.status == ObservationStatus.PROMOTED
+        ):
+            from ..strategies.validation import require_proven
+
+            key = follow_up.get("backtest_id", record.follow_up.get("backtest_id"))
+            test = self.store.get_backtest(key) if isinstance(key, str) else None
+            if not test or (test.strategy_id, test.symbol) != (
+                record.strategy_id,
+                record.symbol,
+            ):
+                raise ValueError("promotion requires a matching backtest_id")
+            require_proven(test)
         updates: dict[str, Any] = {
             "follow_up": {**record.follow_up, **follow_up},
             "updated_at": utc_now(),

@@ -164,8 +164,7 @@ def run_golden_eval(
         row, stopped = replay.case(case)
         rows.append(row)
 
-    record.cases = rows
-    record.metrics = summarize_eval(rows)
+    stopped = _score_replay(record, rows, replayer, stopped)
     record.status = EvalRunStatus.FAILED if stopped else EvalRunStatus.COMPLETED
     record.error = stopped
     record.completed_at = utc_now()
@@ -343,6 +342,7 @@ def eval_summary(record: EvalRun) -> dict[str, Any]:
         "hit_rate",
         "mean_directional_alpha",
         "gate_pass_rate",
+        "data_cases",
         "total_tokens",
     )
     return {
@@ -397,6 +397,8 @@ def _require_complete(record: EvalRun, change: StrategyParameterChange) -> None:
         )
     if not record.metrics.get("completed_count"):
         raise ValueError(f"eval {record.id} scored no cases")
+    if not record.metrics.get("data_cases", {}).get("passed"):
+        raise ValueError("golden eval must pass the market data cases")
     if record.parameters != change.proposed_parameters:
         raise ValueError(
             f"eval {record.id} ran with different parameters than this change"
@@ -647,3 +649,23 @@ def _side(row: dict[str, Any] | None) -> dict[str, Any] | None:
 
 def _delta(a, b):
     return None if a is None or b is None else b - a
+
+
+def _score_replay(record, rows, replayer, stopped):
+    record.cases = rows
+    record.metrics = summarize_eval(rows)
+    if not stopped and record.metrics["completed_count"]:
+        from .data_cases import evaluate
+
+        try:
+            result = evaluate(replayer)
+            record.metrics["data_cases"] = result
+            if not result["passed"]:
+                record.metrics["data_case_failures"] = [
+                    k for k, row in result["cases"].items() if not row["passed"]
+                ]
+            record.metrics["total_tokens"] += result["tokens"]
+        except Exception as exc:  # noqa: BLE001 - preserve replay evidence and fail closed
+            stopped = f"data eval failed: {type(exc).__name__}"
+            record.metrics["data_cases"] = {"passed": False, "error": stopped}
+    return stopped

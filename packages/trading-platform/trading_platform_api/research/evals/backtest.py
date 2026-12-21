@@ -106,9 +106,14 @@ def run_research_backtest(
     metrics = summarize(outcomes)
     metrics["unsettled_count"] = len(completed) - len(outcomes)
     metrics["failed_count"] = len(failures)
+    from ...strategies.validation import decisions
+    from ...data.availability import research_fields
+
     record = store.save_backtest(
         BacktestRecord(
             id=backtest_id,
+            validation=decisions(outcomes),
+            availability=research_fields(completed),
             strategy_id=STRATEGY_ID,
             symbol=",".join(symbols),
             config=_config(service, grid, symbols),

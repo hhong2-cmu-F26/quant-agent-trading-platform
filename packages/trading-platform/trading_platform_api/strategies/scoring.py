@@ -9,6 +9,10 @@ from ..research.bridge.plan import STRATEGY_ID as RESEARCH_STRATEGY_ID
 
 
 class StrategyScoreCard(BaseModel):
+    validation: dict = Field(default_factory=dict)
+    validation_status: str = "unproven"
+    availability: dict = Field(default_factory=dict)
+    warnings: list[str] = Field(default_factory=list)
     backtest_id: str
     strategy_id: str
     symbol: str
@@ -81,11 +85,28 @@ class StrategyScorer:
             card.model_copy(update={"rank": index + 1})
             for index, card in enumerate(cards)
         ]
-        return ranked + [
+        scored = ranked + [
             self._research_card(record)
             for record in records
             if record.strategy_id == RESEARCH_STRATEGY_ID
         ]
+
+        from .validation import proven
+
+        by_id = {r.id: r for r in records}
+        for card in scored:
+            r = by_id[card.backtest_id]
+            card.validation = r.validation
+            card.warnings.extend(r.validation.get("limitations", []))
+            card.availability = r.availability
+            if proven(r.validation) and r.strategy_id != RESEARCH_STRATEGY_ID:
+                card.validation_status = "proven"
+            unknown = [k for k, v in r.availability.items() if v["status"] == "unknown"]
+            if unknown or not r.availability:
+                card.warnings.append(
+                    "Unknown availability: " + (", ".join(unknown) or "legacy inputs")
+                )
+        return scored
 
     def _research_card(self, record: BacktestRecord) -> StrategyScoreCard:
         hit_rate = record.metrics.get("directional_hit_rate")

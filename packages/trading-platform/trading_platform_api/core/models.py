@@ -160,6 +160,7 @@ class AgentMessage(BaseModel):
 
 
 class OrderProposalCreate(BaseModel):
+    instrument: str = "equity"
     agent_id: str
     symbol: str
     side: OrderSide
@@ -298,6 +299,8 @@ class AccountState(BaseModel):
 
 
 class BacktestRecord(BaseModel):
+    validation: dict[str, Any] = Field(default_factory=dict)
+    availability: dict[str, Any] = Field(default_factory=dict)
     id: str = Field(default_factory=lambda: new_id("backtest"))
     strategy_id: str
     symbol: str
@@ -376,6 +379,7 @@ class StrategyParameterChange(BaseModel):
 
 
 class OrderProposal(BaseModel):
+    instrument: str = "equity"
     id: str = Field(default_factory=lambda: new_id("proposal"))
     agent_id: str
     symbol: str
@@ -475,6 +479,7 @@ class ResearchDocument(BaseModel):
     """
 
     id: str
+    availability_status: Literal["verified", "assumed", "unknown"] = "unknown"
     kind: str  # "news" or "fundamentals"
     symbol: str
     title: str = ""

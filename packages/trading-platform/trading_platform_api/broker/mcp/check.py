@@ -43,6 +43,7 @@ def main() -> int:
     print(
         f"server: {transport.server_info or 'unnamed'}; protocol {transport.protocol_version}"
     )
+    print("Declared instruments", gateway.capabilities.instruments)
     missing, extra = compare([t.get("name", "") for t in tools])
     for name in RobinhoodMCPGateway.TOOL_NAMES:
         print(f"  {'MISSING' if name in missing else 'ok':8} {name}")

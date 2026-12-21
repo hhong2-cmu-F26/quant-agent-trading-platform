@@ -19,9 +19,31 @@ def test_observation_service_records_and_updates_follow_up():
             evidence={"volume_ratio": 2.4},
         )
     )
+    from trading_platform_api.core.models import BacktestRecord
+    import pytest
+
+    test = store.save_backtest(
+        BacktestRecord(symbol=record.symbol, strategy_id=record.strategy_id)
+    )
+    with pytest.raises(ValueError, match="proven"):
+        service.update_follow_up(
+            record.id, {"backtest_id": test.id}, status=ObservationStatus.PROMOTED
+        )
+    test.validation = {
+        "basis": "daily_portfolio",
+        "round_trips": 5,
+        "permutation_p": 0.04,
+        "sharpe_95": [0.1, 1.2],
+        "walk_forward": {"folds": [{"return": x} for x in (0.1, 0.2, -0.1)]},
+    }
+    store.save_backtest(test)
     updated = service.update_follow_up(
         record.id,
-        {"forward_24h_return_pct": 1.25, "would_hit_stop": False},
+        {
+            "backtest_id": test.id,
+            "forward_24h_return_pct": 1.25,
+            "would_hit_stop": False,
+        },
         status=ObservationStatus.PROMOTED,
     )
 

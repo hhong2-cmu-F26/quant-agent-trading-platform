@@ -23,6 +23,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from .capabilities import SIMULATED
 from .gateway import BrokerGateway, ExitBracket, ProtectiveOrderUpdate
 from ..data.date_window import market_today
 from ..data.files import locked
@@ -53,6 +54,7 @@ class PaperGateway(BrokerGateway):
     # The simulated bid/ask spread around the last close.
     SPREAD_BPS = 5.0
 
+    capabilities = SIMULATED
     broker_name = "paper"
 
     def __init__(

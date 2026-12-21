@@ -66,6 +66,8 @@ def scripted_pair(always_call_tools=False):
         return "Analyst wrap-up report."
 
     def structured(schema, prompt):
+        if schema.__name__ == "DataAnswers":
+            return {"answers": [2, 30, 300, 50, 5, 1, 1, 54]}
         return {
             "ResearchPlan": {
                 "recommendation": "Overweight",
