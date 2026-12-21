@@ -1,6 +1,8 @@
 """Weekly evidence-bound review and narrowly scoped research changes."""
 
 import json
+from threading import RLock
+from ..data.files import locked
 from collections import defaultdict
 from datetime import timedelta
 from math import isfinite
@@ -27,7 +29,7 @@ from ..research.parameters import (
 )
 from ..research.tools.evidence import EvidenceLedger, check_claims, GateConfig
 from ..strategies.parameter_governance import ParameterGovernanceService
-from .automation import NY, current
+from .automation import NY, current, _lock
 
 
 def bounded(active, suggestions):
@@ -95,8 +97,10 @@ def decide(service, suggestions, report):
             and base.parameters == active
             and current(store).level != "manual"
         ):
-            governance.approve_weekly(change, snapshot)
-            result["status"] = "applied"
+            with _lock(store):
+                if store.automation_state().level != "manual":
+                    governance.approve_weekly(change, snapshot)
+                    result["status"] = "applied"
     except ValueError as exc:
         result["held"] = str(exc)
     return result
@@ -232,7 +236,16 @@ def _analysis(service, report):
         data["analysis_held"] = type(exc).__name__
 
 
+_WEEKLY = RLock()
+
+
 def weekly(service, task, settle):
+    path = getattr(service.store, "path", None)
+    with locked(str(path) + ".weekly") if path else _WEEKLY:
+        return _weekly(service, task, settle)
+
+
+def _weekly(service, task, settle):
     store = service.store
     now = utc_now()
     day = now.astimezone(NY).date()
@@ -267,7 +280,7 @@ def weekly(service, task, settle):
         and r.broker_mode in {"live", "paper"}
     ]
     hits = [
-        (o.alpha_return > 0) == (o.rating in {"Buy", "Overweight"})
+        o.alpha_return > 0 if o.rating in {"Buy", "Overweight"} else o.alpha_return < 0
         for o in outcomes
         if o.rating in {"Buy", "Overweight", "Sell", "Underweight"}
         and o.benchmark == "SPY"
@@ -288,8 +301,7 @@ def weekly(service, task, settle):
             "mined": mined,
         },
     )
-    if task.kind == "retro.weekly":
-        _analysis(service, report)
+    _analysis(service, report)
     store.save_loop_report("retro", report)
     store.audit(
         "retrospective_generated", cases=len(report.data["cases"]), mined=mined["added"]
