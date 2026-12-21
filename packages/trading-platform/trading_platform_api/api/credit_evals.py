@@ -16,6 +16,7 @@ router = APIRouter()
 
 
 class CreditTierApproval(BaseModel):
+    expected_tier: str
     key: str
     approved_by: str
 
@@ -79,7 +80,10 @@ async def approve_credit_tier(request: CreditTierApproval) -> dict:
 
     try:
         return approve_raise(
-            wiring.repository, request.key, request.approved_by, refresh=True
+            wiring.repository,
+            request.key,
+            request.approved_by,
+            expected=request.expected_tier,
         ).model_dump(mode="json")
     except ValueError as exc:
         raise bad_request(exc) from exc

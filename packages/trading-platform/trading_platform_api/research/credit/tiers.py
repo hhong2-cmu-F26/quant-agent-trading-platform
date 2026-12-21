@@ -103,10 +103,12 @@ def _sync_tiers(
     cleared (a pending raise the record no longer supports).
     """
     changed: dict[str, list[str]] = {"lowered": [], "requested": [], "cleared": []}
+    seen = set()
     for row in leaderboard(store, "decisions", as_of, config):
         if row["role"] != PORTFOLIO_MANAGER:
             continue
         key, computed = row["key"], row["tier"]
+        seen.add(key)
         state = store.get_credit_tier(key) or CreditTierState(key=key)
         state.computed_tier = computed
         state.evidence = {
@@ -120,6 +122,10 @@ def _sync_tiers(
             outcome = _hold(store, state)
         if outcome:
             changed[outcome].append(key)
+    for stale in store.list_credit_tiers():
+        if stale.pending_tier and stale.key not in seen:
+            _hold(store, stale)
+            changed["cleared"].append(stale.key)
     return changed
 
 
@@ -179,14 +185,16 @@ def _hold(store: Repository, state: CreditTierState) -> str | None:
 
 
 def approve_raise(
-    store: Repository, key: str, approved_by: str, *, refresh=False
+    store: Repository, key: str, approved_by: str, *, expected=None
 ) -> CreditTierState:
     from ..parameters import active_research_parameters
 
     with _lock(store):
-        if refresh:
+        if expected is not None:
             before = store.get_credit_tier(key)
-            requested = before.pending_tier if before else None
+            if not before or before.pending_tier != expected:
+                raise ValueError("pending tier changed, review the latest evidence")
+            requested = expected
             config = CreditConfig.from_params(active_research_parameters(store)[0])
             _sync_tiers(store, config)
             after = store.get_credit_tier(key)

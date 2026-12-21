@@ -882,8 +882,8 @@ export async function getAgentCredit(scope: "decisions" | "backtest" = "decision
   return getJson<CreditBoard>(`/agents/credit?scope=${scope}`);
 }
 
-export async function approveCreditTier(key: string, approvedBy: string) {
-  return postJson<CreditTierState>("/agents/credit/tiers/approve", { key, approved_by: approvedBy });
+export async function approveCreditTier(key: string, approvedBy: string, expected_tier: string) {
+  return postJson<CreditTierState>("/agents/credit/tiers/approve", { key, approved_by: approvedBy, expected_tier });
 }
 
 export async function getCreditLedger(key: string) {
