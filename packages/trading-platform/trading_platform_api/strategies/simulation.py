@@ -75,7 +75,9 @@ class Book:
         if not f:
             return
         amount = f.price * f.quantity
-        if delta > 0 and not self._allowed(s, amount + f.fee):
+        if (delta > 0 and not self._allowed(s, amount + f.fee)) or (
+            delta < 0 and amount > RiskLimits().max_order_notional
+        ):
             self.portfolio.rejected_trades.append("capacity:" + s)
             return
         trade = PaperTrade(

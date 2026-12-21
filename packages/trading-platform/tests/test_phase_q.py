@@ -85,7 +85,7 @@ def test_risk_controls(book):
     wf = build()
     for side in ("buy", "sell"):
         assert "mandate.restricted_symbols" in create(wf, agent, side=side).risk.reasons
-    wf.store.save_account_state(AccountState(cash=10, buying_power=10000, equity=5000))
+    wf.store.save_account_state(AccountState(cash=10, buying_power=10000, equity=250))
     assert "leverage" in create(wf, agent, symbol="MSFT").risk.reasons[0]
     with pytest.raises(ValueError, match="validated paper"):
         wf.create_proposal(
@@ -149,3 +149,110 @@ def test_ranked_monthly_simulation(monkeypatch):
     with pytest.raises(ValueError, match="proven"):
         require_proven(record)
     assert not store.list_proposals()
+
+
+def test_split_cannot_trigger_an_earlier_bracket(setup):
+    from trading_platform_api.broker.gateway import ExitBracket
+
+    store, broker, _ = setup
+    place(broker, order(limit=101))
+    store.save_price_bars([bar(3, 100, 101, 99, 100)])
+    held = run(broker.get_positions())[0].quantity
+    receipt = run(
+        broker.place_protective_order(ExitBracket("AAPL", held, 110, 95), "test")
+    )
+    previous = store.list_price_bars("AAPL") + [bar(6, 100, 103, 98, 101)]
+    b = bar(7, 50, 51, 49, 50)
+    b.price_basis = "as_traded"
+    b.split_ratio = 2
+    store.save_price_bars(
+        [x.model_copy(update={"price_basis": "as_traded"}) for x in previous] + [b]
+    )
+    for _ in range(2):
+        assert (
+            run(broker.get_protective_order(receipt.broker_order_id)).status == "active"
+        )
+        assert run(broker.get_positions())[0].quantity == held * 2
+
+
+def test_costs_and_duplicate_batches(book):
+    from types import SimpleNamespace
+
+    _, build, agent = book
+    wf = build()
+    wf.broker.broker_name = "paper"
+    wf.broker.costs = Costs()
+    with pytest.raises(ValueError, match="execution costs"):
+        ranked.propose(wf, UniverseConfig(costs=Costs(bps=1)), agent, "a")
+    plan = {"date": "2025-01-02", "orders": [("AAA", 2, 100)]}
+    record = SimpleNamespace(id="abc")
+    proposal = ranked._batch(wf, plan, agent, record)[0]
+    assert proposal.protection_plan.stop_loss_price == 97
+    with pytest.raises(ValueError, match="already recorded"):
+        ranked._batch(wf, plan, agent, record)
+    with pytest.raises(ValueError, match="registry"):
+        run(wf.submit(proposal.id))
+
+
+def test_config_coercion_and_final_features():
+    from trading_platform_api.strategies.backtest import momentum_backtest_config
+
+    config = momentum_backtest_config({"lookback": "5", "min_momentum": "0.01"})
+    assert config.lookback == 5
+    series = bars()
+    result = MomentumBacktestEngine(config).run(series)
+    assert result.final_features.timestamp == series[-2].timestamp
+    assert result.trades[0].timestamp < result.final_features.timestamp
+
+
+def test_unverified_universe_and_split_ownership():
+    from trading_platform_api.core.models import (
+        BrokerOrderSnapshot,
+        OrderProposal,
+        ResearchDocument,
+    )
+
+    store = InMemoryStore()
+    stamp = datetime(2025, 1, 3, tzinfo=UTC)
+    store.save_research_documents(
+        [
+            ResearchDocument(
+                id="a",
+                symbol="US",
+                kind="universe_membership",
+                source="fixture",
+                availability_status="verified",
+                published_at=stamp,
+                body='["AAPL","XYZ"]',
+            )
+        ]
+    )
+    assert not ranked._coverage(store, {"AAPL": {stamp.date(): 1}}, [date(2025, 2, 3)])
+    proposal = store.add_proposal(
+        OrderProposal(
+            agent_id="agent",
+            symbol="AAPL",
+            side="buy",
+            quantity=10,
+            order_type="limit",
+            strategy_id=ranked.STRATEGY,
+        )
+    )
+    store.save_broker_order(
+        BrokerOrderSnapshot(
+            broker_order_id="b",
+            proposal_id=proposal.id,
+            symbol="AAPL",
+            side="buy",
+            status="filled",
+            submitted_quantity=10,
+            filled_quantity=10,
+            raw={"filled_date": "2025-01-03"},
+        )
+    )
+    split_bar = bar(6, 50, 51, 49, 50)
+    split_bar.price_basis = "as_traded"
+    split_bar.split_ratio = 2
+    store.save_price_bars([split_bar])
+    assert ranked._owned(store, "2025-01-03")["AAPL"] == 10
+    assert ranked._owned(store, "2025-01-06")["AAPL"] == 20

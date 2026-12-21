@@ -673,7 +673,11 @@ configuration to preview a rebalance against a synced account. It places no
 orders. The paper route `POST /quant/ranked-momentum/paper` requires
 `agent_id` and `backtest_id` query parameters, a dedicated mandated paper
 account, a matching proven run and the current first session. It creates
-individual proposals for normal review. Live ranked execution is disabled.
+individual proposals for normal review. Dispatch remains disabled until
+R.1 and R.2 provide strategy permission and capital allocation. Survivorship
+control requires verified, sourced US `universe_membership` documents
+(JSON symbol lists on each signal date), historical bars and verified
+delisting evidence. Supplying a handpicked symbol list remains uncontrolled.
 
 Add `restricted_symbols` to the mandate for symbols barred on both ordinary
 buys and sells. Existing protective exits remain available. Opening buys

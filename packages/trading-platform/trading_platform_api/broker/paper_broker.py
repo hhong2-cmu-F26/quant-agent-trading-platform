@@ -97,141 +97,147 @@ class PaperGateway(BrokerGateway):
         """Load the book and fill or expire every open order the stored bars now decide."""
         with self._book():
             state = self._load()
-            changed = self._splits(state)
-            for order in state["orders"].values():
-                if order["status"] in OPEN:
-                    changed |= self._try_fill(state, order)
-            for oco in state.setdefault("protective", {}).values():
-                if oco["status"] == ProtectiveOrderStatus.ACTIVE.value:
-                    changed |= self._try_exit(state, oco)
-            changed |= self._splits(state)
+            changed = False
+            for day, bar in self._events(state):
+                changed |= self._session(state, day, bar)
             if changed:
                 self._save(state)
             return state
 
-    def _splits(self, state):
+    def _events(self, state):
+        # Replay in exchange-date order. Do not re-test old prices against
+        # a bracket that has subsequently changed share basis.
+        starts = {}
+        for s, pos in state["positions"].items():
+            if pos.get("as_of"):
+                starts[s] = pos["as_of"]
+        for item in [
+            *state["orders"].values(),
+            *state.setdefault("protective", {}).values(),
+        ]:
+            if (
+                item["status"] in OPEN
+                or item["status"] == ProtectiveOrderStatus.ACTIVE.value
+            ):
+                s = item["symbol"]
+                starts[s] = min(
+                    starts.get(s, "9999"), item.get("checked", item["placed_date"])
+                )
+        events = [
+            (b.timestamp.date().isoformat(), b)
+            for s, start in starts.items()
+            for b in self.store.list_price_bars(s, limit=None)
+            if b.timestamp.date().isoformat() >= start
+        ]
+        return sorted(events, key=lambda pair: (pair[0], pair[1].symbol))
+
+    def _session(self, state, day, bar):
+        symbol = bar.symbol
+        pos = state["positions"].get(symbol)
         changed = False
-        for symbol, pos in state["positions"].items():
-            since = pos.get("as_of")
-            if not since:
+        ratio = split(bar)
+        if pos and day > pos.get("as_of", day):
+            pos["quantity"] *= ratio
+            pos["average_price"] /= ratio
+            pos["as_of"] = day
+            changed = True
+        for order in state["orders"].values():
+            if order["symbol"] != symbol or order["status"] not in OPEN:
                 continue
-            for bar in self._bars_from(symbol, since, after=True):
-                day = bar.timestamp.date().isoformat()
-                ratio = split(bar)
-                if ratio == 1:
-                    continue
-                pos["quantity"] *= ratio
-                pos["average_price"] /= ratio
-                pos["as_of"] = day
-                for oco in state.get("protective", {}).values():
-                    if (
-                        oco["symbol"] == symbol
-                        and oco["status"] == "active"
-                        and oco["placed_date"] < day
-                    ):
-                        oco["quantity"] *= ratio
-                        for k in ("stop_loss_price", "take_profit_price"):
-                            oco[k] /= ratio
-                changed = True
+            if (
+                day < order["placed_date"]
+                or day <= order.get("checked", "")
+                or (day == order["placed_date"] and order.get("placed_after_bar"))
+            ):
+                continue
+            order["checked"] = day
+            self._try_fill(state, order, bar)
+            changed = True
+        for oco in state["protective"].values():
+            if (
+                oco["symbol"] != symbol
+                or oco["status"] != ProtectiveOrderStatus.ACTIVE.value
+                or day <= oco.get("checked", oco["placed_date"])
+            ):
+                continue
+            oco["checked"] = day
+            oco["quantity"] *= ratio
+            for k in ("stop_loss_price", "take_profit_price"):
+                oco[k] /= ratio
+            self._try_exit(state, oco, bar)
+            changed = True
         return changed
 
-    def _bars_from(self, symbol: str, day: str, after: bool = False):
-        return [
-            b
-            for b in self.store.list_price_bars(symbol, limit=400)
-            if (
-                b.timestamp.strftime("%Y-%m-%d") > day
-                if after
-                else b.timestamp.strftime("%Y-%m-%d") >= day
-            )
-        ]
+    def _try_fill(self, state, order, bar):
+        index = order.get("bars_seen", 0)
+        order["bars_seen"] = index + 1
+        if split(bar) != 1:
+            order.update(status="cancelled", note="resubmit in post-split units")
+            return
+        if index >= self.expire_after_days:
+            order["status"] = BrokerOrderStatus.CANCELLED.value
+            order["note"] = f"expired unfilled after {self.expire_after_days} bar(s)"
+            return True
+        day = bar.timestamp.date().isoformat()
+        key = order["symbol"] + ":" + day
+        used = state.setdefault("participation", {}).get(key, 0)
+        limit = order.get("limit_price") if order["order_type"] != "market" else None
+        result = fill(bar, (order["side"], order["quantity"], limit), self.costs, used)
+        if result is None:
+            return False
+        if (
+            order["side"] == "buy"
+            and result.quantity * result.price + result.fee > state["cash"]
+        ):
+            order.update(status="cancelled", note="cash-only fill declined")
+            return True
+        order["fill_size"] = result.quantity
+        self._apply_fill(state, order, result.price, day)
+        qty = order["filled_quantity"]
+        state["participation"][key] = used + qty
+        order["cost"] = result.cost * qty / result.quantity
+        order["fee"] = result.fee * qty / result.quantity
+        state["cash"] -= order["fee"]
+        if qty < order["quantity"]:
+            order.update(status="cancelled", note="day order remainder cancelled")
+        return True
 
-    def _try_fill(self, state: dict[str, Any], order: dict[str, Any]) -> bool:
-        # An order placed after its day's bar was stored can't trade on that bar: the
-        # session it describes is over.
-        bars = self._bars_from(
-            order["symbol"],
-            order["placed_date"],
-            after=bool(order.get("placed_after_bar")),
+    def _try_exit(self, state, oco, bar):
+        day = bar.timestamp.date().isoformat()
+        if bar.volume <= 0:
+            return False
+        if bar.low <= oco["stop_loss_price"]:
+            status, price = (
+                ProtectiveOrderStatus.STOP_LOSS_FILLED,
+                min(bar.open, oco["stop_loss_price"]),
+            )
+        elif bar.high >= oco["take_profit_price"]:
+            status, price = (
+                ProtectiveOrderStatus.TAKE_PROFIT_FILLED,
+                max(bar.open, oco["take_profit_price"]),
+            )
+        else:
+            return False
+        held = state["positions"].get(oco["symbol"], {}).get("quantity", 0.0)
+        quantity = min(oco["quantity"], held)
+        if quantity > 0:
+            self._apply_fill(
+                state,
+                {
+                    "symbol": oco["symbol"],
+                    "side": OrderSide.SELL.value,
+                    "quantity": quantity,
+                },
+                price,
+                day,
+            )
+        oco.update(
+            status=status.value,
+            fill_price=price,
+            filled_date=day,
+            filled_quantity=quantity,
         )
-        for index, bar in enumerate(bars):
-            if index >= self.expire_after_days:
-                order["status"] = BrokerOrderStatus.CANCELLED.value
-                order["note"] = (
-                    f"expired unfilled after {self.expire_after_days} bar(s)"
-                )
-                return True
-            day = bar.timestamp.date().isoformat()
-            key = order["symbol"] + ":" + day
-            used = state.setdefault("participation", {}).get(key, 0)
-            limit = (
-                order.get("limit_price") if order["order_type"] != "market" else None
-            )
-            result = fill(
-                bar, (order["side"], order["quantity"], limit), self.costs, used
-            )
-            if result is None:
-                continue
-            if (
-                order["side"] == "buy"
-                and result.quantity * result.price + result.fee > state["cash"]
-            ):
-                order.update(status="cancelled", note="cash-only fill declined")
-                return True
-            order["fill_size"] = result.quantity
-            self._apply_fill(state, order, result.price, day)
-            qty = order["filled_quantity"]
-            state["participation"][key] = used + qty
-            order["cost"] = result.cost * qty / result.quantity
-            order["fee"] = result.fee * qty / result.quantity
-            state["cash"] -= order["fee"]
-            if qty < order["quantity"]:
-                order.update(status="cancelled", note="day order remainder cancelled")
-            return True
-        return False
-
-    def _try_exit(self, state: dict[str, Any], oco: dict[str, Any]) -> bool:
-        """An OCO exit triggers on a bar after the day it was placed; the stop wins a bar that
-        reaches both legs (the conservative reading of a daily bar)."""
-        for bar in self._bars_from(oco["symbol"], oco["placed_date"]):
-            day = bar.timestamp.strftime("%Y-%m-%d")
-            if day <= oco["placed_date"]:
-                continue
-            if bar.volume <= 0:
-                continue
-            if bar.low <= oco["stop_loss_price"]:
-                status, price = (
-                    ProtectiveOrderStatus.STOP_LOSS_FILLED,
-                    min(bar.open, oco["stop_loss_price"]),
-                )
-            elif bar.high >= oco["take_profit_price"]:
-                status, price = (
-                    ProtectiveOrderStatus.TAKE_PROFIT_FILLED,
-                    max(bar.open, oco["take_profit_price"]),
-                )
-            else:
-                continue
-            held = state["positions"].get(oco["symbol"], {}).get("quantity", 0.0)
-            quantity = min(oco["quantity"], held)
-            if quantity > 0:
-                self._apply_fill(
-                    state,
-                    {
-                        "symbol": oco["symbol"],
-                        "side": OrderSide.SELL.value,
-                        "quantity": quantity,
-                    },
-                    price,
-                    day,
-                )
-            oco.update(
-                status=status.value,
-                fill_price=price,
-                filled_date=day,
-                filled_quantity=quantity,
-            )
-            return True
-        return False
+        return True
 
     @staticmethod
     def _apply_fill(

@@ -368,7 +368,16 @@ class MandateGuard:
         count, pending = _opening_book(self.store, _day(now))
         if count >= self.policy.max_trades_per_day:
             raise MandateRefusal("mandate.max_trades_per_day")
-        gross = max(observed, _gross(self.store.list_positions()))
+        balance = market.account if market else self.store.get_account_state()
+        gross = (
+            observed
+            if market
+            else (
+                max(0, balance.equity - balance.cash)
+                if balance
+                else _gross(self.store.list_positions())
+            )
+        )
         projected = (
             gross
             + pending
@@ -377,7 +386,6 @@ class MandateGuard:
         )
         if not isfinite(projected) or projected > self.policy.max_total_exposure:
             raise MandateRefusal("mandate.max_total_exposure")
-        balance = market.account if market else self.store.get_account_state()
         if balance is not None:
             needed = (
                 pending

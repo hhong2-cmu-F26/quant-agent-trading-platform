@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, fields, asdict
+from dataclasses import fields, asdict
+from pydantic.dataclasses import dataclass
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -77,10 +78,10 @@ class MomentumBacktestEngine:
             bar = bars[i]
             today = {bar.symbol.upper(): bar}
             book.start(today)
+            features = self.feature_engine.build_snapshot(
+                adjusted(bars[i - cfg.lookback : i]), lookback=cfg.lookback
+            )
             if not book.trades:
-                features = self.feature_engine.build_snapshot(
-                    adjusted(bars[i - cfg.lookback : i]), lookback=cfg.lookback
-                )
                 order = self.strategy.propose("backtest", features)
                 if order:
                     ratio = split(bar)

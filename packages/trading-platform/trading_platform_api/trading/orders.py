@@ -208,10 +208,10 @@ class OrderWorkflow:
         self, proposal_id: str, *, automatic: OrderProposal | None = None
     ) -> OrderProposal:
         proposal = self._get(proposal_id)
-        if proposal.strategy_id == "ranked_momentum_us_v1" and (
-            self.broker.broker_name != "paper" or not self.mandate.enabled
-        ):
-            raise ValueError("ranked momentum is paper only")
+        if proposal.strategy_id == "ranked_momentum_us_v1":
+            raise ValueError(
+                "ranked dispatch awaits registry and capital allocation (R.1 and R.2)"
+            )
         if automatic is not None and proposal != automatic:
             raise MandateRefusal("approval_changed")
         if proposal.status != ProposalStatus.APPROVED_FOR_EXECUTION:

@@ -18,10 +18,11 @@ def diagnostics(returns, comparison, folds, *, periods=252):
     observed, random_return = comparison
     rng = Random(42)
     p = interval = None
+    draws = []
     if random_return and returns:
-        p = (1 + sum(random_return(rng) >= observed for _ in range(DRAWS))) / (
-            DRAWS + 1
-        )
+        draws = [v for _ in range(DRAWS) if (v := random_return(rng)) is not None]
+        if len(draws) >= DRAWS * 0.9:
+            p = (1 + sum(v >= observed - 1e-12 for v in draws)) / (len(draws) + 1)
     if len(returns) >= 5 and sharpe(returns, periods) is not None:
         values = sorted(
             x
@@ -36,6 +37,7 @@ def diagnostics(returns, comparison, folds, *, periods=252):
         "periods_per_year": periods,
         "observations": len(returns),
         "draws": DRAWS,
+        "valid_permutations": len(draws),
         "walk_forward": {
             "folds": folds,
             "positive": sum(f["return"] > 0 for f in folds),

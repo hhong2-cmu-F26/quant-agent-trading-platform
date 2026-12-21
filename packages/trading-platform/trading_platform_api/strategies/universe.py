@@ -133,14 +133,16 @@ def orders(data, day, book, rows):
     result = []
     limits = RiskLimits()
     for s in sorted(set(desired) | set(positions)):
-        last = data[s].get(previous(day))
+        if book.policy and s in {v.upper() for v in book.policy.restricted_symbols}:
+            continue
+        last = data.get(s, {}).get(previous(day))
         if not last:
             continue
         delta = desired.get(s, 0) - (positions[s].quantity if s in positions else 0)
         if delta:
-            price = last.close * (1.002 if delta > 0 else 0.998)
-            if delta > 0:
-                delta = min(delta, int(limits.max_order_notional / price))
+            price = round(last.close * (1.002 if delta > 0 else 0.998), 2)
+            cap = int(limits.max_order_notional / price)
+            delta = max(-cap, min(delta, cap))
             if delta:
                 result.append(
                     (

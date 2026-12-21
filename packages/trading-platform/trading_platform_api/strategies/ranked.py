@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 from datetime import timedelta
-from math import fsum
+from math import isclose
 from statistics import fmean
 
 from .universe import STRATEGY, history, factors, orders, rebalance, previous
@@ -57,6 +57,10 @@ def _controls(store, data, cfg, days):
     # dated evidence of a delisting and actual prior trading history.
     if cfg.symbols:
         return False
+    # A lone delisted issue says nothing about the rest of the universe.
+    # Require independent full-market membership snapshots for every signal.
+    if not _coverage(store, data, days):
+        return False
     for s in store.list_research_document_symbols("delisting"):
         if s not in data or s == "SPY":
             continue
@@ -70,6 +74,30 @@ def _controls(store, data, cfg, days):
             ):
                 return True
     return False
+
+
+def _coverage(store, data, days):
+    import json
+
+    pending = {previous(day) for day in days if rebalance(day)}
+    for doc in store.list_research_documents("US", "universe_membership", limit=10000):
+        d = doc.published_at.date()
+        if d not in pending or doc.availability_status != "verified" or not doc.source:
+            continue
+        try:
+            symbols = json.loads(doc.body)
+        except ValueError:
+            return False
+        observed = {s for s, rows in data.items() if s != "SPY" and d in rows}
+        if (
+            not isinstance(symbols, list)
+            or not symbols
+            or not all(isinstance(x, str) for x in symbols)
+            or set(symbols) != observed
+        ):
+            return False
+        pending.remove(d)
+    return not pending
 
 
 def _benchmarks(data, days, cfg):
@@ -95,7 +123,7 @@ def _benchmarks(data, days, cfg):
     return result
 
 
-def _randomization(data, days, book):
+def _legs(data, days, book):
     # Randomize execution dates without changing trade count, direction,
     # order within each symbol, split-adjusted quantity or total costs.
     grouped = defaultdict(list)
@@ -104,7 +132,7 @@ def _randomization(data, days, book):
     legs = []
     for s, trades in grouped.items():
         rows = [data[s][d] for d in days if d in data[s]]
-        prices = [b.open for b in adjusted(rows) if b.volume > 0]
+        prices = [(b.timestamp.date(), b.open) for b in adjusted(rows) if b.volume > 0]
         quantities = []
         for t in trades:
             qty = t.quantity
@@ -114,13 +142,28 @@ def _randomization(data, days, book):
             quantities.append(qty if t.side == "buy" else -qty)
         legs.append((prices, quantities, rows[-1].close))
 
+    return legs
+
+
+def _randomization(data, days, book):
+    legs = _legs(data, days, book)
+
     def simulate(rng):
-        pnl = -book.cost
+        # Keep trade counts and exit-before-entry ordering. Discard
+        # underfunded paths, leaving the p-value undefined if too sparse.
+        events = []
         for prices, qty, last in legs:
             indices = sorted(rng.sample(range(len(prices)), len(qty)))
-            pnl += fsum(
-                q * (last - prices[i]) for q, i in zip(qty, indices, strict=True)
-            )
+            for q, i in zip(qty, indices, strict=True):
+                d, price = prices[i]
+                events.append((d, q > 0, q * price, q * (last - price)))
+        cash = book.portfolio.starting_cash - book.cost
+        pnl = -book.cost
+        for _, _, value, gain in sorted(events):
+            cash -= value
+            if cash < 0:
+                return None
+            pnl += gain
         return pnl / book.portfolio.starting_cash
 
     return (book.metrics().return_pct / 100, simulate if legs else None)
@@ -229,6 +272,8 @@ def propose(wf, cfg, agent_id, backtest_id):
 
     if wf.broker.broker_name != "paper" or not wf.mandate.enabled:
         raise ValueError("ranked proposals require a mandated paper account")
+    if cfg.costs != wf.broker.costs:
+        raise ValueError("paper execution costs must match the backtest")
     wf.mandate.check_current()
     record = wf.store.get_backtest(backtest_id)
     if (
@@ -241,13 +286,39 @@ def propose(wf, cfg, agent_id, backtest_id):
         raise ValueError("matching ranked backtest required")
     require_proven(record)
     plan = preview(wf, cfg, date.fromisoformat(market_today()))
-    # Never liquidate unrelated positions. A dedicated paper portfolio is required.
+    with wf.mandate.reservation_lock():
+        return _batch(wf, plan, agent_id, record)
+
+
+def _owned(store, day):
     owned = defaultdict(float)
-    for order in wf.store.list_broker_orders(limit=100000):
-        p = wf.store.get_proposal(order.proposal_id)
-        if p and p.strategy_id == STRATEGY:
-            owned[p.symbol] += order.filled_quantity * (1 if p.side == "buy" else -1)
-    if any(p.quantity != owned[p.symbol] for p in wf.store.list_positions()):
+    for order in store.list_broker_orders(limit=100000):
+        p = store.get_proposal(order.proposal_id)
+        if not p or p.strategy_id != STRATEGY or not order.filled_quantity:
+            continue
+        stamp = order.raw.get("filled_date")
+        if not stamp:
+            raise ValueError("missing ranked fill date")
+        qty = order.filled_quantity
+        for b in store.list_price_bars(p.symbol, limit=None):
+            if stamp < b.timestamp.date().isoformat() <= day:
+                qty *= split(b)
+        owned[p.symbol] += qty * (1 if p.side == "buy" else -1)
+    return owned
+
+
+def _batch(wf, plan, agent_id, record):
+    prefix = f"Monthly ranked rebalance {plan['date']} "
+    if any(
+        p.strategy_id == STRATEGY and p.rationale.startswith(prefix)
+        for p in wf.store.list_proposals(limit=None)
+    ):
+        raise ValueError("ranked rebalance already recorded")
+    owned = _owned(wf.store, plan["date"])
+    if any(
+        not isclose(p.quantity, owned[p.symbol], abs_tol=1e-8)
+        for p in wf.store.list_positions()
+    ):
         raise ValueError("ranked paper account contains unrelated positions")
     return [
         _save_ranked(

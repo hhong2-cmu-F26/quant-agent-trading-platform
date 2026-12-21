@@ -77,15 +77,9 @@ class PortfolioRiskEngine(RiskEngine):
             if account and account.buying_power < notional:
                 reasons.append("buy notional exceeds buying power")
 
-            if account and (
-                notional > account.cash
-                or sum(
-                    abs(p.quantity * p.average_price)
-                    for p in self.store.list_positions()
-                )
-                + notional
-                > account.equity
-            ):
+            # On this long-only cash account equity minus cash is the
+            # marked invested value. Dispatch obtains fresh broker marks.
+            if account and not (0 < notional <= min(account.cash, account.equity)):
                 reasons.append("cash-only leverage limit exceeded")
             current = self.store.get_position(proposal.symbol)
             current_notional = 0.0
