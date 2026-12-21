@@ -35,6 +35,7 @@ from .models import (
     CreditTierState,
     WorkerHeartbeat,
     AutomationState,
+    PaperPermission,
     NotificationState,
 )
 
@@ -127,6 +128,8 @@ class Repository(Protocol):
     def transition_automation(
         self, state: AutomationState, event: str, actor: str
     ) -> None: ...
+    def paper_permission(self) -> PaperPermission: ...
+    def save_paper_permission(self, entry: PaperPermission) -> None: ...
     def automation_events(self) -> list[dict]: ...
     def automation_state(self) -> AutomationState | None: ...
     def save_automation(self, state: AutomationState) -> None: ...
@@ -359,6 +362,15 @@ class RecordStore(ABC):
         self, state: AutomationState, event: str, actor: str
     ) -> None:
         """Commit the state and its notification event together."""
+
+    def paper_permission(self) -> PaperPermission:
+        return (
+            self._get("strategy_registry", "llm_multi_agent_v1", PaperPermission)
+            or PaperPermission()
+        )
+
+    def save_paper_permission(self, entry: PaperPermission) -> None:
+        self._put("strategy_registry", entry.strategy_id, entry)
 
     def automation_events(self) -> list[dict]:
         return [

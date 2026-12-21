@@ -13,7 +13,8 @@ from ..broker.halt import HaltGuard
 from ..assistants.triage.incidents import IncidentService
 from ..core.models import DailyReviewReport, ObservationRecord, ObservationStatus
 from ..ops import automation
-from ..core.models import AutomationLevel
+from ..core.models import AutomationLevel, PaperPermission
+from typing import Literal
 from ..ops.liveness import worker_status
 from . import wiring
 from .errors import bad_request, day_param
@@ -34,6 +35,38 @@ def _operator(request: Request):
     if not getattr(request.state, "token_verified", False):
         raise HTTPException(403, "configure and supply the API token")
     return "api:" + (request.client.host if request.client else "operator")
+
+
+class PermissionChange(BaseModel):
+    mode: Literal["off", "paper"]
+    auto_approve: bool = Field(default=False, strict=True)
+    approved_by: str | None = Field(default=None, max_length=128, pattern=r"\S")
+
+
+@router.get("/strategies/registry")
+def paper_registry():
+    return [wiring.repository.paper_permission()]
+
+
+@router.post("/strategies/registry/llm_multi_agent_v1/mode")
+def set_permission(request: Request, body: PermissionChange):
+    actor = _operator(request)
+    wf = wiring.order_workflow
+    if body.mode == "off" and body.auto_approve:
+        raise HTTPException(409, "disabled strategies cannot auto-approve")
+    with wf.mandate.reservation_lock():
+        old = wf.store.paper_permission()
+        if body.mode == "paper" and (old.mode == "off" or body.auto_approve):
+            if not body.approved_by or wf.broker.broker_name != "paper":
+                raise HTTPException(
+                    409, "a named approval on the paper broker is required"
+                )
+        entry = PaperPermission(**body.model_dump())
+        wf.store.audit(
+            "paper_permission_requested", actor=actor, **entry.model_dump(mode="json")
+        )
+        wf.store.save_paper_permission(entry)
+        return entry
 
 
 class LevelRequest(BaseModel):

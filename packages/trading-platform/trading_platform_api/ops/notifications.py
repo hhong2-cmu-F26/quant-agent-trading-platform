@@ -116,15 +116,27 @@ def _safety_lines(state, event, lines):
     state.safety_checked_at = datetime.fromisoformat(event["created_at"])
 
 
-def _event_lines(store, state, event, lines):
-    kind, payload = event["event_type"], event["payload"]
-    if not isinstance(payload, dict):
-        raise ValueError("invalid payload")
+def _automatic_lines(kind, payload, lines):
     if kind == "automation_demoted":
         from .automation import BREAKERS
 
         codes = sorted(BREAKERS.intersection(payload["breakers"]))
         lines.append("Automation lowered to propose. Breakers: " + ", ".join(codes))
+    elif kind == "automatic_order_held":
+        from ..trading.automatic import REASONS
+
+        if payload.get("reason") in REASONS:
+            lines.append(
+                f"Paper submission held ({payload['reason']}). Review the proposal on the dashboard."
+            )
+
+
+def _event_lines(store, state, event, lines):
+    kind, payload = event["event_type"], event["payload"]
+    if not isinstance(payload, dict):
+        raise ValueError("invalid payload")
+    if kind in {"automation_demoted", "automatic_order_held"}:
+        _automatic_lines(kind, payload, lines)
     elif kind == "trading_halted":
         _transition(state, True, lines)
     elif kind == "trading_resumed":

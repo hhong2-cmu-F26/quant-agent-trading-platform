@@ -30,6 +30,7 @@ class OrderWorkflow:
         self.risk = risk
         self.mandate = MandateGuard(store, broker)
         self.broker = broker
+        self.mandate.workflow = self
         broker.automation_mandate = self.mandate
         broker.halt_guard = HaltGuard(store, broker.broker_name)
         self.execution_policy = execution_policy or ExecutionPolicy()
@@ -55,6 +56,8 @@ class OrderWorkflow:
         outcome: str,
     ) -> tuple[str | None, bool]:
         proposal = self._prepare_proposal(request) if request is not None else None
+        if proposal is not None:
+            proposal.research_run_id = run_id
         proposal_id, recorded = self.store.record_research_plan(
             run_id, proposal, outcome
         )
@@ -139,14 +142,25 @@ class OrderWorkflow:
         Either way the risk, protection and
         broker reviews must have passed and the policy's other checks apply.
         """
-        approved_by = (approved_by or "").strip() or None
+        with self.mandate.reservation_lock():
+            return self._approve(proposal_id, (approved_by or "").strip() or None)
+
+    def _approve(self, proposal_id, approved_by):
         proposal = self._get(proposal_id)
         upgrade = (
             approved_by
             and proposal.status == ProposalStatus.APPROVED_FOR_EXECUTION
-            and proposal.side == OrderSide.BUY
             and proposal.execution_policy
-            and not proposal.execution_policy.checks.get("approved_by")
+            and (
+                (
+                    proposal.execution_policy.checks.get("paper_automatic")
+                    and self.broker.broker_name == "paper"
+                )
+                or (
+                    proposal.side == OrderSide.BUY
+                    and not proposal.execution_policy.checks.get("approved_by")
+                )
+            )
             and not proposal.dispatch_reserved_at
             and not proposal.execution
         )
@@ -157,6 +171,8 @@ class OrderWorkflow:
         decision = self.execution_policy.evaluate(proposal, approved_by=approved_by)
         proposal.execution_policy = decision
         if not decision.approved:
+            if upgrade:
+                proposal.status = ProposalStatus.BROKER_REVIEWED
             proposal.updated_at = utc_now()
             self.store.save_proposal(proposal)
             self.store.audit(
@@ -179,12 +195,23 @@ class OrderWorkflow:
         )
         return proposal
 
-    async def submit(self, proposal_id: str) -> OrderProposal:
+    async def submit(
+        self, proposal_id: str, *, automatic: OrderProposal | None = None
+    ) -> OrderProposal:
         proposal = self._get(proposal_id)
+        if automatic is not None and proposal != automatic:
+            raise MandateRefusal("approval_changed")
         if proposal.status != ProposalStatus.APPROVED_FOR_EXECUTION:
             raise ValueError("proposal must be approved for execution")
         if not proposal.execution_policy or not proposal.execution_policy.approved:
             raise ValueError("proposal must have approved execution policy")
+        marked = bool(proposal.execution_policy.checks.get("paper_automatic"))
+        if marked != (automatic is not None) or (
+            marked and (self.broker.broker_name != "paper" or not self.mandate.enabled)
+        ):
+            raise ValueError(
+                "automatic approvals require the paper execution worker or manual reapproval"
+            )
         if not proposal.protection or not proposal.protection.approved:
             # approvals from before the policy checked protection
             raise ValueError("proposal must have an approved protection review")
@@ -230,6 +257,7 @@ class OrderWorkflow:
             # An error cancelling a protective exit precedes ordinary dispatch.
             if not dispatching and proposal.dispatch_reserved_at is not None:
                 proposal.dispatch_reserved_at = None
+                proposal.automatic_notional = None
                 if not interrupted:
                     self.store.save_proposal(proposal)
             # Never replace an exit if a sell might already be in flight.

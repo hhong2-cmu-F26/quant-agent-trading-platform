@@ -58,6 +58,8 @@ class Mandate(Policy):
     max_total_exposure: float = Field(ge=0)
     allowed_instruments: tuple[Literal["equity"], ...]
     universe: Universe
+    max_auto_order_notional: float | None = Field(default=None, gt=0)
+    max_auto_daily_notional: float | None = Field(default=None, gt=0)
     max_daily_loss: float | None = Field(default=None, gt=0)
     max_drawdown: float | None = Field(default=None, gt=0, le=1)
     consent: Consent | None = None
@@ -273,6 +275,10 @@ def check_dispatch(broker, proposal=None):
     if guard.broker is not broker or (proposal is not None and order is not proposal):
         raise MandateRefusal("mandate.authorization: wrong order")
     guard.check_current(account)
+    if order.automatic_notional is not None:
+        from .automatic import recheck
+
+        recheck(guard, order)
     if _day(utc_now()) != day:
         raise MandateRefusal("mandate.max_trades_per_day: session changed")
 
@@ -401,7 +407,7 @@ class MandateGuard:
                 "mandate.quantity: sell exceeds available broker position"
             )
 
-    def _lock(self):
+    def reservation_lock(self):
         path = getattr(self.store, "path", None)
         return locked(str(path) + ".mandate") if path else _MEMORY_LOCK
 
@@ -409,7 +415,7 @@ class MandateGuard:
     def authorize(self, order, market, account):
         # Claim capacity under a short cross-process lock. Never hold it
         # over an await. A transport timeout retains the uncertain reservation.
-        with self._lock():
+        with self.reservation_lock():
             self.check_current(account)
             now = utc_now()
             current = self.store.get_proposal(order.id)
@@ -432,6 +438,12 @@ class MandateGuard:
                 )
             if order.side == OrderSide.SELL:
                 self._check_exit(order, market.held)
+            if order.execution_policy and order.execution_policy.checks.get(
+                "paper_automatic"
+            ):
+                from .automatic import reserve
+
+                order.automatic_notional = reserve(self, order, now)
             order.dispatch_reserved_at = now
             self.store.save_proposal(order)
         token = _active.set((self, order, _day(now), account))
@@ -440,6 +452,7 @@ class MandateGuard:
         except (MandateRefusal, TradingHalted):
             if order.dispatch_reserved_at:
                 order.dispatch_reserved_at = None
+                order.automatic_notional = None
                 self.store.save_proposal(order)
             raise
         finally:

@@ -518,13 +518,13 @@ def test_scheduled_reviews_and_monitor_are_proposal_only(monkeypatch):
         "credit.review_tiers",
         "retro.weekly",
         "broker.sync_orders",
-        "execution.review_approved",
+        "execution.submit_approved",
     }
     assert worker.run_once(limit=20).failed == 0
     results = {t.kind: store.get_task(t.id).result for t in jobs}
     # Missing account data fails the prepare safety check before execute.
     assert "live_safety" in store.automation_state().breakers
-    assert results["execution.review_approved"] == {"skipped": "automation level"}
+    assert results["execution.submit_approved"] == {"skipped": "automation level"}
     assert results["broker.sync_orders"]["checked"] == 0
     assert results["credit.review_tiers"] == {"tiers": []}
     assert not broker.placed

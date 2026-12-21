@@ -6,10 +6,8 @@
     -> reconcile submitted orders
 
 The cycle never submits an order. A proposal the policy approves is marked
-approved for execution; submission stays a separate, explicit step. With
-TRADING_PLATFORM_ALLOW_AUTO_SUBMIT off (the default for a live broker) the cycle
-stops at the policy with "manual execution approval required", and a person
-approves the proposal through ``POST /orders/proposals/{id}/approve``.
+approved for execution. Eligible paper approvals are checked again at dispatch.
+Other orders require manual approval and submission.
 """
 
 from __future__ import annotations
@@ -221,6 +219,15 @@ class PipelineService:
         proposal = wf.policy_review(proposal_id)
         gates["policy"] = proposal.execution_policy.approved
         if not proposal.execution_policy.approved:
+            from ..trading.automatic import approve
+
+            if approve(wf, proposal):
+                return {
+                    **gates,
+                    "policy": True,
+                    "stopped_at": None,
+                    "status": "approved_for_execution",
+                }
             return {
                 **gates,
                 "stopped_at": "policy",
