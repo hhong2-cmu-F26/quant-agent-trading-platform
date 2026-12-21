@@ -34,6 +34,9 @@ class PaperPortfolio(BaseModel):
 
 
 class PaperMetrics(BaseModel):
+    total_cost: float = 0
+    turnover: float = 0
+    dividends_included: bool = False
     starting_cash: float
     ending_equity: float
     return_pct: float

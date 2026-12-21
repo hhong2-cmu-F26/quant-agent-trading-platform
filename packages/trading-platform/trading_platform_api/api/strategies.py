@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import date
+from ..strategies import ranked
+from ..strategies.universe import UniverseConfig, RankedConfig
+from ..strategies.fills import Costs
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
@@ -47,6 +51,7 @@ class MomentumBacktestRequest(BaseModel):
     trigger_kind: str = "momentum"
     risk_level: str = "standard"
     out_of_sample_ratio: float = 0.25
+    costs: Costs = Costs()
 
 
 class StoredMomentumBacktestRequest(BaseModel):
@@ -61,6 +66,7 @@ class StoredMomentumBacktestRequest(BaseModel):
     trigger_kind: str = "momentum"
     risk_level: str = "standard"
     out_of_sample_ratio: float = 0.25
+    costs: Costs = Costs()
 
 
 class StrategyScoringRequest(BaseModel):
@@ -239,6 +245,30 @@ async def run_stored_momentum_backtest(request: StoredMomentumBacktestRequest):
     try:
         return record_momentum_backtest(wiring.repository, bars, config)
     except BacktestInputError as exc:
+        raise bad_request(exc) from exc
+
+
+@router.post("/backtests/ranked-momentum")
+def ranked_backtest(request: RankedConfig):
+    try:
+        return ranked.backtest(wiring.repository, request)
+    except ValueError as exc:
+        raise bad_request(exc) from exc
+
+
+@router.post("/quant/ranked-momentum/shadow")
+def ranked_shadow(request: UniverseConfig, day: date):
+    try:
+        return ranked.preview(wiring.order_workflow, request, day)
+    except ValueError as exc:
+        raise bad_request(exc) from exc
+
+
+@router.post("/quant/ranked-momentum/paper")
+def ranked_paper(request: UniverseConfig, agent_id: str, backtest_id: str):
+    try:
+        return ranked.propose(wiring.order_workflow, request, agent_id, backtest_id)
+    except ValueError as exc:
         raise bad_request(exc) from exc
 
 

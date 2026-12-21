@@ -279,7 +279,9 @@ def _eligible(wf, row, tradable):
     from ..trading.mandate import _volume
 
     policy = wf.mandate.policy
-    if "equity" not in policy.allowed_instruments:
+    if "equity" not in policy.allowed_instruments or row["symbol"] in {
+        s.upper() for s in policy.restricted_symbols
+    }:
         return False
     rules = policy.universe
     if (

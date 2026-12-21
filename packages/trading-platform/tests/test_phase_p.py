@@ -35,7 +35,7 @@ def test_next_open_train_only_and_scorecard():
     prices = bars(count=70)
     result = engine.run(prices)
     assert result.trades[0].timestamp == prices[5].timestamp
-    assert result.trades[0].price == prices[5].open
+    assert result.trades[0].price == pytest.approx(prices[4].close * 1.002, abs=0.005)
     before = result.validation
     assert before["walk_forward"]["total"] == 3
     assert before["sharpe_95"][0] > 0 and 0 < before["permutation_p"] <= 1

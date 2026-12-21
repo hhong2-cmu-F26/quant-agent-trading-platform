@@ -16,6 +16,11 @@ class StrategyScoreCard(BaseModel):
     backtest_id: str
     strategy_id: str
     symbol: str
+    total_cost: float | None = None
+    turnover: float | None = None
+    dividends_included: bool | None = None
+    benchmarks: dict = Field(default_factory=dict)
+    survivorship: str | None = None
     score: float | None = None
     rank: int | None = None
     return_pct: float | None = None
@@ -158,6 +163,11 @@ class StrategyScorer:
             strategy_id=record.strategy_id,
             symbol=record.symbol,
             score=round(score, 6),
+            total_cost=metrics.get("total_cost"),
+            turnover=metrics.get("turnover"),
+            dividends_included=metrics.get("dividends_included"),
+            benchmarks=metrics.get("benchmarks", {}),
+            survivorship=metrics.get("survivorship"),
             return_pct=return_pct,
             max_drawdown_pct=max_drawdown_pct,
             out_of_sample_return_pct=out_of_sample_return_pct,

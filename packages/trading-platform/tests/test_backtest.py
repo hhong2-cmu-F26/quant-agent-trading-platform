@@ -25,7 +25,7 @@ def bars(symbol="AAPL", count=40):
     ]
 
 
-def test_momentum_backtest_generates_entry_and_exit_trades():
+def test_momentum_backtest_generates_entry_and_final_mark():
     engine = MomentumBacktestEngine(
         MomentumBacktestConfig(
             lookback=20,
@@ -39,10 +39,13 @@ def test_momentum_backtest_generates_entry_and_exit_trades():
     assert result.symbol == "AAPL"
     assert result.feature_count > 0
     assert result.signal_count == 1
-    assert len(result.trades) == 2
+    assert len(result.trades) == 1
     assert result.trades[0].side == OrderSide.BUY
-    assert result.trades[1].side == OrderSide.SELL
-    assert result.metrics.trade_count == 2
+    assert (
+        result.final_mark["kind"] == "mark"
+        and result.portfolio.positions["AAPL"].quantity > 0
+    )
+    assert result.metrics.trade_count == 1
 
 
 def test_momentum_backtest_rejects_insufficient_history():
@@ -69,7 +72,7 @@ def test_backtest_record_contains_metrics_and_result_payload():
 
     assert record.strategy_id == "long_momentum_v1"
     assert record.symbol == "AAPL"
-    assert record.metrics["trade_count"] == 2
+    assert record.metrics["trade_count"] == 1
     assert record.result["symbol"] == "AAPL"
 
 
@@ -95,6 +98,6 @@ def test_backtest_record_contains_grouped_performance_and_out_of_sample_metadata
         record.metrics["grouped_performance"]["trigger_kind"]["momentum_breakout"][
             "trade_count"
         ]
-        == 2
+        == 1
     )
     assert "market_regime" in record.metrics["grouped_performance"]

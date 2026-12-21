@@ -18,10 +18,11 @@ def diagnostics(returns, comparison, folds, *, periods=252):
     observed, random_return = comparison
     rng = Random(42)
     p = interval = None
+    draws = []
     if random_return and returns:
-        p = (1 + sum(random_return(rng) >= observed for _ in range(DRAWS))) / (
-            DRAWS + 1
-        )
+        draws = [v for _ in range(DRAWS) if (v := random_return(rng)) is not None]
+        if len(draws) >= DRAWS * 0.9:
+            p = (1 + sum(v >= observed - 1e-12 for v in draws)) / (len(draws) + 1)
     if len(returns) >= 5 and sharpe(returns, periods) is not None:
         values = sorted(
             x
@@ -36,6 +37,7 @@ def diagnostics(returns, comparison, folds, *, periods=252):
         "periods_per_year": periods,
         "observations": len(returns),
         "draws": DRAWS,
+        "valid_permutations": len(draws),
         "walk_forward": {
             "folds": folds,
             "positive": sum(f["return"] > 0 for f in folds),
@@ -49,62 +51,6 @@ def windows(n):
     if n >= 4:
         for i in range(1, 4):
             yield n * i // 4, n * (i + 1) // 4
-
-
-def momentum(engine, bars, trades, metrics):
-    first = engine.config.lookback
-    cash = engine.config.starting_cash
-    folds = []
-    for start, end in windows(len(bars) - first):
-        lo, hi = first + start, first + end
-        # Parameters are fixed before testing. Start each test flat and warm
-        # features from the training prefix, never the execution bar.
-        pnl = 0
-        for i in range(lo, hi):
-            features = engine.feature_engine.build_snapshot(
-                bars[i - first : i], lookback=first
-            )
-            order = engine.strategy.propose("backtest", features)
-            if order:
-                if order.quantity * bars[i].open <= cash:
-                    pnl = order.quantity * (bars[hi - 1].close - bars[i].open)
-                break
-        folds.append(
-            {
-                "train_end": bars[lo - 1].timestamp.isoformat(),
-                "test_start": bars[lo].timestamp.isoformat(),
-                "test_end": bars[hi - 1].timestamp.isoformat(),
-                "return": pnl / cash,
-            }
-        )
-    if not trades or metrics.rejected_trade_count or metrics.trade_count != 2:
-        return diagnostics([], (0, None), folds)
-    entry = trades[0]
-    qty = entry.quantity
-    equity = cash
-    returns = []
-    for b in bars[first:]:
-        mark = (
-            cash + (b.close - entry.price) * qty
-            if b.timestamp >= entry.timestamp
-            else cash
-        )
-        returns.append(mark / equity - 1)
-        equity = mark
-    # This engine makes one entry and liquidates on the final close. Randomize
-    # only the entry, preserving quantity, cash feasibility and liquidation.
-    prices = [b.open for b in bars[first:] if 0 < b.open * qty <= cash]
-    result = diagnostics(
-        returns,
-        (bars[-1].close - entry.price, lambda rng: bars[-1].close - rng.choice(prices)),
-        folds,
-    )
-    result["basis"] = "daily_portfolio"
-    result["round_trips"] = 1
-    result["limitations"] = ["single round trip", "opening price proxy pending Q.1"]
-    if any(b.split_ratio not in (None, 1) for b in bars):
-        result["limitations"].append("unadjusted split in simulation")
-    return result
 
 
 def decisions(outcomes):
