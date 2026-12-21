@@ -133,7 +133,9 @@ class ReconciliationService:
             current.quantity += incremental_fill
             current.average_price = cost / current.quantity
         else:
-            current.quantity = max(0, current.quantity - incremental_fill)
+            from ..strategies.sleeves import remaining
+
+            current.quantity = remaining(current.quantity, incremental_fill)
         current.updated_at = utc_now()
         return current
 

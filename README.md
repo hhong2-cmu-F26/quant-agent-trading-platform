@@ -817,7 +817,9 @@ Strategy mode does not grant automatic submission.
 Existing holdings start in the manual sleeve. After a sync, resolve differences
 through `POST /strategies/sleeves/{symbol}` with the current sleeve version and
 the complete allocation, for example `{"version":0,"quantities":{"manual":5}}`.
-Reconcile open orders and stops first. Verify safety again before resuming.
+When additional shares join an existing holding, also supply the verified
+per-share `acquisition_price` of those shares. Reconcile open orders and stops
+first. Verify safety again before resuming.
 
 The market cycle reviews exits before entries and flags opposing proposals.
 Cash from an unfilled sale is unavailable. Daily reviews group US orders and

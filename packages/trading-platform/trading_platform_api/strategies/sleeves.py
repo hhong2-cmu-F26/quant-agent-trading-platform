@@ -59,6 +59,10 @@ def baseline(store):
         store.save_sleeves(book(store))
 
 
+def remaining(held, qty):
+    return held - qty if held - qty > 1e-12 else 0.0
+
+
 def apply(store, proposal, qty, price):
     ledger = book(store)
     row = ledger.position(proposal.strategy_id, proposal.symbol)
@@ -70,7 +74,7 @@ def apply(store, proposal, qty, price):
     else:
         if row.quantity + 1e-8 < qty:
             raise ValueError("position_mismatch: fill exceeds sleeve")
-        row.quantity = max(0, row.quantity - qty)
+        row.quantity = remaining(row.quantity, qty)
     ledger.version += 1
     return ledger
 
@@ -86,7 +90,7 @@ def protective_fill(store, proposal, order):
         if not isfinite(qty) or qty <= 0 or qty > row.quantity + 1e-8:
             store.audit("sleeve_exit_mismatch", proposal_id=proposal.id)
             return
-        row.quantity = max(0, row.quantity - qty)
+        row.quantity = remaining(row.quantity, qty)
         ledger.exits.add(key)
         ledger.version += 1
         store.save_sleeves(ledger)
@@ -109,7 +113,7 @@ def _check_stops(store, symbol, ledger, allocation=None):
             raise MandateRefusal("reconcile active protective orders first")
 
 
-def _transfer_basis(before, allocation, account):
+def _transfer_basis(before, allocation, account, acquisition_price):
     donated = [
         (max(0, p.quantity - allocation.get(sid, 0)), p.average_price)
         for sid, p in before.items()
@@ -118,17 +122,23 @@ def _transfer_basis(before, allocation, account):
     cost = sum(q * price for q, price in donated)
     if account:
         extra = max(0, account.quantity - sum(p.quantity for p in before.values()))
-        if extra:
-            cost += max(
-                0,
-                account.quantity * account.average_price
-                - sum(p.quantity * p.average_price for p in before.values()),
+        if extra > 1e-8:
+            # Aggregate broker basis need not track the individual lots sold.
+            price = (
+                acquisition_price
+                if extra < account.quantity - 1e-8
+                else account.average_price
             )
+            if not price or not isfinite(price) or price <= 0:
+                raise ValueError(
+                    "provide the verified acquisition_price for additional shares"
+                )
+            cost += extra * price
             total += extra
     return cost / total if total else 0
 
 
-def assign(store, symbol, allocation, version, actor):  # noqa: PLR0913
+def assign(store, symbol, allocation, version, actor, *, acquisition_price=None):  # noqa: PLR0913
     with lock(store):
         ledger = book(store)
         account = store.get_position(symbol)
@@ -146,7 +156,7 @@ def assign(store, symbol, allocation, version, actor):  # noqa: PLR0913
         ):
             raise ValueError("unsettled orders prevent reassignment")
         _check_stops(store, symbol, ledger, allocation)
-        basis = _transfer_basis(before, allocation, account)
+        basis = _transfer_basis(before, allocation, account, acquisition_price)
         ledger.positions[symbol] = {}
         for sid, qty in allocation.items():
             if (
@@ -167,6 +177,7 @@ def assign(store, symbol, allocation, version, actor):  # noqa: PLR0913
             actor=actor,
             symbol=symbol,
             allocation=allocation,
+            acquisition_price=acquisition_price,
             version=ledger.version,
         )
         return ledger.version

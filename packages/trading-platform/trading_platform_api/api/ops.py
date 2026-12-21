@@ -81,6 +81,7 @@ def approve_strategy(change_id: str, request: Request, body: Approval):
 
 
 class Assignment(BaseModel):
+    acquisition_price: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     version: int
     quantities: dict[str, float]
 
@@ -100,6 +101,7 @@ def assign_position(symbol: str, body: Assignment, request: Request):
                     body.quantities,
                     body.version,
                     actor,
+                    acquisition_price=body.acquisition_price,
                 )
             }
     except ValueError as exc:

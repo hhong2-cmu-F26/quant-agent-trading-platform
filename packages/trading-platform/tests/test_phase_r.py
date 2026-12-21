@@ -246,3 +246,18 @@ def test_shadow_review_is_frozen_and_candidate_only(monkeypatch):
     ]
     assert len(batch()) == 2 * len(calls)
     assert not store.list_proposals()
+
+
+def test_external_addition_requires_verified_basis():
+    store, *_ = build()
+    store.save_position(PortfolioPosition(symbol="X", quantity=10, average_price=300))
+    sleeves.baseline(store)
+    store.save_position(
+        PortfolioPosition(symbol="X", quantity=15, average_price=2500 / 15)
+    )
+    allocation = {"manual": 10, r.LONG: 5}
+    with pytest.raises(ValueError, match="acquisition_price"):
+        sleeves.assign(store, "X", allocation, 0, "op")
+    sleeves.assign(store, "X", allocation, 0, "op", acquisition_price=100)
+    assert sleeves.book(store).position(r.LONG, "X").average_price == 100
+    assert sleeves.remaining(0.1 + 0.2, 0.3) == 0
