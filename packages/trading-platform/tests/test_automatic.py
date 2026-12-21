@@ -77,6 +77,9 @@ def flow(tmp_path, monkeypatch):
     store.save_price_bars(
         [bar(datetime.fromisoformat(today() + "T12:00:00+00:00") - timedelta(days=1))]
     )
+    from trading_platform_api.core.models import AccountState
+
+    store.save_account_state(AccountState(cash=10000, buying_power=10000, equity=10000))
     store.audit("portfolio_synced", equity=10000)
     broker = PaperGateway(
         store, tmp_path / "paper.json", starting_cash=10000, today=today
@@ -198,7 +201,8 @@ def test_registry_api(flow, monkeypatch):
     assert client.get("/strategies/registry").json()[0]["auto_approve"]
     assert client.post(path, json={"mode": "live"}).status_code == 422
     assert client.post(path, json={"mode": "off"}).status_code == 200
-    assert plan(flow).status == "broker_reviewed"
+    with pytest.raises(ValueError, match="not enabled"):
+        plan(flow)
 
 
 def test_manual_takeover_does_not_demote_or_skip_next_order(flow, monkeypatch):

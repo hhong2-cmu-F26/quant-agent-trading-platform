@@ -1,5 +1,7 @@
 "use client";
 
+import Strategies from "./Strategies";
+
 import {
   Activity,
   AlertTriangle,
@@ -97,7 +99,7 @@ type DashboardData = Awaited<ReturnType<typeof loadDashboardData>>;
 
 import Automation from "./Automation";
 
-const tabs = ["Operations", "Automation", "Orders", "Broker", "AI Desk", "Ask", "Evals", "Credit", "Triage", "Research", "Audit"] as const;
+const tabs = ["Operations", "Strategies", "Automation", "Orders", "Broker", "AI Desk", "Ask", "Evals", "Credit", "Triage", "Research", "Audit"] as const;
 type Tab = (typeof tabs)[number];
 
 export default function DashboardPage() {
@@ -374,6 +376,7 @@ export default function DashboardPage() {
       {activeTab === "Automation" && <section className="shell workspace"><Automation refresh={refresh} stamp={updatedAt}/></section>}
       {data && activeTab !== "Automation" && (
         <section className="shell workspace">
+          {activeTab === "Strategies" && <Strategies />}
           {activeTab === "Operations" && <Operations data={data} />}
           {activeTab === "Orders" && (
             <Orders
@@ -558,7 +561,9 @@ function Orders({
           <tbody>
             {data.proposals.map((proposal) => (
               <tr key={proposal.id}>
-                <td>{proposal.symbol}</td>
+                <td>{proposal.symbol}<small> {proposal.strategy_id || "manual"}</small>
+                  {!!proposal.cross_strategies?.length && <strong> Opposes {proposal.cross_strategies.join(", ")}</strong>}
+                </td>
                 <td>{proposal.side}</td>
                 <td>{number(proposal.quantity)}</td>
                 <td><Badge value={proposal.status} /></td>

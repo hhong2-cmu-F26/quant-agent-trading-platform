@@ -39,6 +39,9 @@ def _require(ok, code):
 def _permission(wf, order):
     state = automation.current(wf.store)
     entry = wf.store.paper_permission()
+    from ..strategies.registry import registry, LLM
+
+    _require(registry(wf.store).entries[LLM].mode == "paper", "permission")
     _require(
         wf.broker.broker_name == "paper"
         and state.level == "auto"

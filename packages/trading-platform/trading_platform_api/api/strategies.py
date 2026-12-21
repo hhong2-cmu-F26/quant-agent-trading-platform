@@ -248,6 +248,16 @@ async def run_stored_momentum_backtest(request: StoredMomentumBacktestRequest):
         raise bad_request(exc) from exc
 
 
+@router.post("/backtests/ranked-reviewed")
+def reviewed_backtest(request: RankedConfig):
+    from ..strategies.reviewed import paired
+
+    try:
+        return paired(wiring.repository, request)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @router.post("/backtests/ranked-momentum")
 def ranked_backtest(request: RankedConfig):
     try:

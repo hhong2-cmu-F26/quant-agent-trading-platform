@@ -419,7 +419,7 @@ notional limits must be at most `TRADING_PLATFORM_MAX_REVIEWED_NOTIONAL`.
 2. Send an authenticated `POST /strategies/registry/llm_multi_agent_v1/mode`
    with `{"mode":"paper","auto_approve":true,"approved_by":"operator name"}`.
    This permission only controls automatic orders from the research bridge.
-   Send `{"mode":"off"}` to revoke it. Manual workflows remain available.
+   Send `{"mode":"paper","auto_approve":false,"approved_by":"operator name"}` to revoke only automatic approval. Setting the mode to off also stops strategy runs.
 3. Raise `POST /automation/level` to `auto` with a named approver before
    the cycle. New paper proposals need a passing evidence gate, Standard or
    Trusted Portfolio Manager credit, fresh reviews and eligible protection.
@@ -671,10 +671,9 @@ uncontrolled survivorship prevent promotion.
 Use `POST /quant/ranked-momentum/shadow?day=YYYY-MM-DD` with a universe
 configuration to preview a rebalance against a synced account. It places no
 orders. The paper route `POST /quant/ranked-momentum/paper` requires
-`agent_id` and `backtest_id` query parameters, a dedicated mandated paper
-account, a matching proven run and the current first session. It creates
-individual proposals for normal review. Dispatch remains disabled until
-R.1 and R.2 provide strategy permission and capital allocation. Survivorship
+`agent_id` and `backtest_id` query parameters, a mandated paper account, registry approval for a matching proven run,
+allocated capital and the current first session. It creates individual
+proposals for normal review. Survivorship
 control requires verified, sourced US `universe_membership` documents
 (JSON symbol lists on each signal date), historical bars and verified
 delisting evidence. Supplying a handpicked symbol list remains uncontrolled.
@@ -797,3 +796,35 @@ The size and complexity limits in `ruff.toml` (complexity 10, 4 arguments, 30
 statements, 10 branches, 6 returns per function) follow SIG's maintainability
 guidelines, and CI enforces them as they are; `python -m ruff check <path>` checks a
 file against them. An exception takes an inline `# noqa` with its reason.
+
+## Phase R strategy controls
+
+Open **Strategies** or read `GET /strategies/registry`. On first use, US research
+and long momentum inherit the gateway mode with half of equity each. Long
+momentum starts on demand. Ranked momentum and its research-reviewed variant
+start in monthly shadow mode with zero trading capital. The combined strategy
+uses the research model on ranked candidates, which may consume provider tokens.
+Switch it off to disable these reviews. The CN market descriptor is inactive.
+
+Use the authenticated `POST /strategies/registry/{strategy_id}/mode` endpoint
+with the displayed version and changed fields. Reductions apply immediately.
+Approve other changes via `POST /strategies/registry/changes/{change_id}/approve`
+with an `approved_by` name. Release budget before allocating it elsewhere.
+Use either a fraction of equity or a fixed dollar amount. Promotion needs a
+matching proven backtest. Live mode also requires current mandate consent.
+Strategy mode does not grant automatic submission.
+
+Existing holdings start in the manual sleeve. After a sync, resolve differences
+through `POST /strategies/sleeves/{symbol}` with the current sleeve version and
+the complete allocation, for example `{"version":0,"quantities":{"manual":5}}`.
+When additional shares join an existing holding, also supply the verified
+per-share `acquisition_price` of those shares. Reconcile open orders and stops
+first. Verify safety again before resuming.
+
+The market cycle reviews exits before entries and flags opposing proposals.
+Cash from an unfilled sale is unavailable. Daily reviews group US orders and
+observations by strategy. Veto outcomes use five trading sessions of adjusted
+closes and a 10 basis point round-trip estimate. For portfolio validation, use
+`POST /backtests/ranked-reviewed` with the same dates, starting cash and costs
+as the ranked source. Missing candidate reviews block promotion. The paired
+comparison uses held-out daily return differences after simulated costs.

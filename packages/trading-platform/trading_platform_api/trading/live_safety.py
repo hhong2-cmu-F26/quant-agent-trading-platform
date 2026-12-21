@@ -290,6 +290,22 @@ class LiveSafetyService:
                         "broker_quantity": broker_quantity,
                     }
                 )
+        from ..strategies.sleeves import book
+
+        ledger = book(self.store)
+        for symbol in set(ledger.positions) | set(broker):
+            if abs(
+                ledger.total(symbol) - broker.get(symbol, 0)
+            ) > self.config.position_quantity_tolerance and not any(
+                m["symbol"] == symbol for m in mismatches
+            ):
+                mismatches.append(
+                    {
+                        "symbol": symbol,
+                        "sleeve_quantity": ledger.total(symbol),
+                        "broker_quantity": broker.get(symbol, 0),
+                    }
+                )
         checks["position_mismatch_count"] = len(mismatches)
         if mismatches:
             HaltGuard(self.store).halt(

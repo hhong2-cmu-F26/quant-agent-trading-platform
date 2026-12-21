@@ -207,6 +207,7 @@ def _monitor(local: datetime):
 class Scheduler:
     def __init__(self, store: Repository, config: ScheduleConfig | None = None):
         self.store = store
+        self.explicit = config is not None
         self.config = config or ScheduleConfig.from_env()
         self._day = None
         self._queued: set[str] = set()
@@ -222,11 +223,34 @@ class Scheduler:
             self.store.audit("agent_registered", agent_id=agent.id, role=agent.role)
         return agent.id
 
+    def _jobs(self, local):
+        from dataclasses import replace
+        from ..strategies.registry import registry, LLM
+        from ..strategies.batch import due
+
+        entries = registry(self.store).entries
+        research = entries[LLM]
+        config = self.config
+        if not self.explicit:
+            config = replace(
+                config,
+                watchlist=tuple(research.universe),
+                analysts=tuple(research.analysts),
+            )
+        active = any(
+            due(e, local.date()) for e in entries.values() if not e.candidate_source
+        )
+        return [
+            job
+            for job in config.jobs(local)
+            if active or job.name not in ("pre_open_cycle", "discovery")
+        ]
+
     def tick(self, now: datetime | None = None) -> list[AgentTask]:
         """Queue every job whose time has passed today and that has not been queued today."""
         local = (now or datetime.now(NEW_YORK)).astimezone(NEW_YORK)
         level = schedule_level(self.store)
-        jobs = [job for job in self.config.jobs(local) if permits(level, job.name)]
+        jobs = [job for job in self._jobs(local) if permits(level, job.name)]
         if not jobs:
             return []
         day = local.date().isoformat()

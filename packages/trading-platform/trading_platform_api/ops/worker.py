@@ -254,6 +254,18 @@ class QuantTaskHandlers:
                 "features": features.model_dump(mode="json"),
             }
 
+        from ..strategies.registry import registry, LONG
+        from ..strategies.batch import Intent, observe
+
+        spec = registry(self.workflow.store).entries[LONG]
+        if spec.mode in ("off", "shadow"):
+            if spec.mode == "shadow":
+                observe(
+                    self.workflow.store,
+                    Intent(spec, proposal_request),
+                    bars[-1].timestamp.date().isoformat(),
+                )
+            return {"proposal_created": False, "reason": spec.mode}
         proposal = self.workflow.create_proposal(proposal_request)
         return {
             "proposal_created": True,
@@ -949,11 +961,22 @@ class PipelineTaskHandlers:
         if not report:
             raise ValueError("no discovery list for the scheduled session")
         if not report.data["selected"]:
-            return {"skipped": "no research slots"}
+            from ..strategies.batch import due
+            from ..strategies.registry import registry, LLM
+
+            if not any(
+                due(e, report.day)
+                for k, e in registry(self.pipeline.store).entries.items()
+                if k != LLM and not e.candidate_source
+            ):
+                return {"skipped": "no research slots"}
         pipeline = copy(self.pipeline)
         selection = {r["symbol"]: r for r in report.data["candidates"] if r["selected"]}
         pipeline.config = replace(
-            pipeline.config, max_symbols=report.data["slots"], selection=selection
+            pipeline.config,
+            registry_cycle=True,
+            max_symbols=report.data["slots"],
+            selection=selection,
         )
         return pipeline.run_cycle(
             report.data["selected"],

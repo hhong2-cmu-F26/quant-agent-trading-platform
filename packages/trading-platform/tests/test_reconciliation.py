@@ -93,7 +93,11 @@ def test_reconcile_partial_then_final_fill_updates_position_incrementally():
 
     assert final.status == "filled"
     assert position.quantity == 10
-    assert position.average_price == pytest.approx(101.6)
+    # The final snapshot reports a cumulative average across all ten shares.
+    from trading_platform_api.strategies.sleeves import book
+
+    assert position.average_price == pytest.approx(102)
+    assert book(store).position("manual", "AAPL").average_price == pytest.approx(102)
 
 
 def test_reconcile_rejects_decreasing_fill_quantity():

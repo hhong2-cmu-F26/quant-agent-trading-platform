@@ -28,7 +28,7 @@ def _sessions(cfg):
     return days
 
 
-def _simulate(data, days, config, policy):
+def _simulate(data, days, config, policy, *, review=None):  # noqa: PLR0913
     book = Book(config.starting_cash, config.costs, policy)
     changes = []
     for day in days:
@@ -36,6 +36,8 @@ def _simulate(data, days, config, policy):
         if rebalance(day):
             rows = factors(data, day, config, policy)
             planned = orders(data, day, book, rows)
+            if review:
+                planned = review(day, planned, book)
             changes.append(
                 {"date": day.isoformat(), "eligible": len(rows), "orders": planned}
             )
@@ -232,15 +234,18 @@ def backtest(store, cfg):
     return record
 
 
-def _portfolio(wf, cfg, policy):
+def _portfolio(wf, cfg, policy, spec=None):
     from .paper import PaperPosition
 
     account = wf.store.get_account_state()
     if not account or account.equity <= 0:
         raise ValueError("sync the account before rebalancing")
-    book = Book(account.equity, cfg.costs, policy)
-    for pos in wf.store.list_positions():
-        if pos.quantity:
+    capital = spec.budget.capital(account.equity) if spec else account.equity
+    book = Book(capital, cfg.costs, policy)
+    from .sleeves import book as sleeves
+
+    for pos in sleeves(wf.store).rows():
+        if pos.strategy_id == (spec.strategy_id if spec else STRATEGY) and pos.quantity:
             book.portfolio.positions[pos.symbol] = PaperPosition(
                 symbol=pos.symbol,
                 quantity=pos.quantity,
@@ -257,7 +262,10 @@ def preview(wf, cfg, day):
     rows = factors(data, day, cfg, policy)
     if not rows:
         raise ValueError("no eligible universe")
-    book = _portfolio(wf, cfg, policy)
+    from .registry import registry
+
+    spec = registry(wf.store).entries[STRATEGY]
+    book = _portfolio(wf, cfg, policy, spec if spec.mode in ("paper", "live") else None)
     return {
         "mode": "shadow",
         "date": day.isoformat(),
@@ -284,6 +292,11 @@ def propose(wf, cfg, agent_id, backtest_id):
         )
     ):
         raise ValueError("matching ranked backtest required")
+    from .registry import registry
+
+    spec = registry(wf.store).entries[STRATEGY]
+    if spec.mode != "paper" or spec.backtest_id != record.id:
+        raise ValueError("ranked registry approval required")
     require_proven(record)
     plan = preview(wf, cfg, date.fromisoformat(market_today()))
     with wf.mandate.reservation_lock():
@@ -314,12 +327,6 @@ def _batch(wf, plan, agent_id, record):
         for p in wf.store.list_proposals(limit=None)
     ):
         raise ValueError("ranked rebalance already recorded")
-    owned = _owned(wf.store, plan["date"])
-    if any(
-        not isclose(p.quantity, owned[p.symbol], abs_tol=1e-8)
-        for p in wf.store.list_positions()
-    ):
-        raise ValueError("ranked paper account contains unrelated positions")
     return [
         _save_ranked(
             wf,

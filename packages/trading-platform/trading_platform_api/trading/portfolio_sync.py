@@ -15,7 +15,19 @@ class PortfolioSyncService:
         account = await self.broker.get_account()
         positions = await self.broker.get_positions()
         saved_account = self.store.save_account_state(account)
-        saved_positions = [self.store.save_position(position) for position in positions]
+        from ..strategies.sleeves import baseline, lock
+
+        with lock(self.store):
+            if self.store.list_positions():
+                baseline(self.store)
+            seen = {p.symbol for p in positions}
+            for old in self.store.list_positions():
+                if old.symbol not in seen and old.quantity:
+                    self.store.save_position(old.model_copy(update={"quantity": 0.0}))
+            saved_positions = [
+                self.store.save_position(position) for position in positions
+            ]
+            baseline(self.store)
         self.store.audit(
             "portfolio_synced",
             buying_power=saved_account.buying_power,

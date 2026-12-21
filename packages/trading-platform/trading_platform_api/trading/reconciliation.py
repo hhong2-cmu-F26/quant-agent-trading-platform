@@ -22,6 +22,12 @@ class ReconciliationService:
         self.store = store
 
     def reconcile_order(self, snapshot: BrokerOrderSnapshot):
+        from ..strategies.sleeves import lock
+
+        with lock(self.store):
+            return self._reconcile(snapshot)
+
+    def _reconcile(self, snapshot):
         proposal = self.store.get_proposal(snapshot.proposal_id)
         if not proposal:
             raise ValueError("proposal not found")
@@ -44,9 +50,7 @@ class ReconciliationService:
         if incremental_fill < -1e-12:
             self._mismatch("filled quantity cannot decrease")
 
-        self.store.save_broker_order(normalized)
-        if incremental_fill > 1e-12 and normalized.average_fill_price is not None:
-            self._apply_fill(normalized, incremental_fill)
+        self._increment(proposal, normalized, previous, incremental_fill)
 
         proposal.status = self._proposal_status(normalized.status)
         proposal.updated_at = utc_now()
@@ -60,6 +64,33 @@ class ReconciliationService:
             incremental_fill=incremental_fill,
         )
         return proposal
+
+    def _increment(self, proposal, normalized, previous, incremental_fill):
+        if incremental_fill > 1e-12 and normalized.average_fill_price is not None:
+            from ..strategies.sleeves import apply
+
+            cost = normalized.average_fill_price * normalized.filled_quantity
+            if previous:
+                cost -= (previous.average_fill_price or 0) * previous.filled_quantity
+            price = cost / incremental_fill
+            if not isfinite(price) or price <= 0:
+                self._mismatch("invalid incremental fill price")
+            if normalized.side == OrderSide.SELL:
+                current = self.store.get_position(normalized.symbol)
+                if not current or current.quantity + 1e-12 < incremental_fill:
+                    self._mismatch("sell fill exceeds current position")
+            try:
+                ledger = apply(self.store, proposal, incremental_fill, price)
+            except ValueError as exc:
+                self._mismatch(str(exc))
+            position = self._apply_fill(
+                normalized.model_copy(update={"average_fill_price": price}),
+                incremental_fill,
+            )
+
+            self.store.save_fill(normalized, position, ledger)
+        else:
+            self.store.save_broker_order(normalized)
 
     def _mismatch(self, reason):
         from ..ops.automation import trip
@@ -89,45 +120,24 @@ class ReconciliationService:
 
     def _apply_fill(
         self, snapshot: BrokerOrderSnapshot, incremental_fill: float
-    ) -> None:
+    ) -> PortfolioPosition:
         price = float(snapshot.average_fill_price or 0)
-        current = self.store.get_position(snapshot.symbol)
+        existing = self.store.get_position(snapshot.symbol)
+        current = (
+            existing.model_copy()
+            if existing
+            else PortfolioPosition(symbol=snapshot.symbol, quantity=0, average_price=0)
+        )
         if snapshot.side == OrderSide.BUY:
-            if current:
-                new_quantity = current.quantity + incremental_fill
-                current.average_price = (
-                    (
-                        (current.quantity * current.average_price)
-                        + (incremental_fill * price)
-                    )
-                    / new_quantity
-                    if new_quantity > 0
-                    else 0.0
-                )
-                current.quantity = new_quantity
-                current.updated_at = utc_now()
-                self.store.save_position(current)
-                return
-            self.store.save_position(
-                PortfolioPosition(
-                    symbol=snapshot.symbol,
-                    quantity=incremental_fill,
-                    average_price=price,
-                )
-            )
-            return
+            cost = current.quantity * current.average_price + incremental_fill * price
+            current.quantity += incremental_fill
+            current.average_price = cost / current.quantity
+        else:
+            from ..strategies.sleeves import remaining
 
-        if snapshot.side == OrderSide.SELL:
-            if not current or current.quantity < incremental_fill - 1e-12:
-                self._mismatch("sell fill exceeds current position")
-            current.quantity -= incremental_fill
-            current.updated_at = utc_now()
-            if current.quantity <= 1e-12:
-                current.quantity = 0.0
-            self.store.save_position(current)
-            return
-
-        raise ValueError(f"unsupported side: {snapshot.side}")
+            current.quantity = remaining(current.quantity, incremental_fill)
+        current.updated_at = utc_now()
+        return current
 
     def _proposal_status(self, status: BrokerOrderStatus) -> ProposalStatus:
         if status == BrokerOrderStatus.FILLED:

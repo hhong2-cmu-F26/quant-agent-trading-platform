@@ -215,6 +215,7 @@ class ProtectiveOrderStatus(str, Enum):
 
 
 class ProtectiveOrder(BaseModel):
+    strategy_id: str | None = None
     broker_order_id: str | None = None
     symbol: str
     quantity: float
@@ -379,6 +380,7 @@ class StrategyParameterChange(BaseModel):
 
 
 class OrderProposal(BaseModel):
+    cross_strategies: list[str] = Field(default_factory=list)
     instrument: str = "equity"
     id: str = Field(default_factory=lambda: new_id("proposal"))
     agent_id: str

@@ -100,7 +100,9 @@ class ProtectionService:
 
     def _review_sell(self, proposal: OrderProposal) -> ProtectionDecision:
         reasons: list[str] = []
-        position = self.store.get_position(proposal.symbol)
+        from ..strategies.sleeves import book
+
+        position = book(self.store).position(proposal.strategy_id, proposal.symbol)
         checks = {
             "side": proposal.side.value,
             "position_quantity": position.quantity if position else 0.0,
