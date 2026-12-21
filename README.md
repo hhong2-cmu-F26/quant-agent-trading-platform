@@ -397,6 +397,32 @@ their exchange (SPY for US tickers; override with `TRADING_PLATFORM_BENCHMARK`).
 python -m trading_platform_api.ops.worker_service
 ```
 
+The database stores one automation level. Read it at `GET /automation` and inspect
+current blockers at `GET /automation/breakers`. Send an authenticated
+`POST /automation/level` with `{"level":"propose","approved_by":"operator name"}`
+to enable scheduling. Every increase needs a named approver. Use
+`{"level":"manual"}` to stop scheduling. Workers recheck queued jobs at dispatch.
+On first use an absent or invalid legacy `TRADING_PLATFORM_ALLOW_AUTO_SUBMIT`
+setting selects `manual`. Either explicit boolean selects `propose` because the
+old flag supplies no named approval. Later environment changes have no effect.
+
+`propose` runs the schedule below except the 09:35 review. Simulated brokers
+can use `auto` to include that review with a mandate containing positive
+`max_daily_loss` (dollars) and `max_drawdown` (fraction up to 1). Both levels
+still require a person to approve and submit each entry until strategy
+eligibility and automatic submission are implemented.
+
+A breaker lowers `auto` to `propose`, writes an audit event and alerts the
+configured email channel. Recovery needs another named raise. Breakers cover
+two consecutive failed research or proposal cycles, a 20 percentage point
+evidence pass-rate drop over ten runs against the trailing 20 days, high
+incidents, safety failures, unknown orders, reconciliation mismatches and
+mid-session worker recovery. Loss checks use observed equity including open
+positions, relative to the last prior New York day mark (initially the first
+sample) and the peak over 20 trading sessions. Transfers affect these figures.
+Monitoring samples equity during auto operation. The trading halt still takes
+precedence.
+
 Start the scheduled worker with a research watchlist. For a paper drill, use
 the same paper broker, database and paper book settings as the API.
 
@@ -414,7 +440,7 @@ halt trading on reconciliation problems. Use one worker to process the queue.
 |---|---|
 | 08:30 | Check worker liveness, safety and quality for each watchlist symbol. With a watchlist, decline stale approvals. |
 | 09:00 | Run the research cycle for the watchlist. |
-| 09:35 | Report approved proposals waiting for manual submission and current halt status. |
+| 09:35 | In `auto`, report approved proposals waiting for manual submission and current halt status. |
 | 09:45 through close, every 15 minutes | Sync orders, reconcile fills, maintain protective exits, audit unknown orders and scan incidents. |
 | Close + 30 minutes | Ingest watchlist history, collect realized results, settle decisions and generate the daily review. |
 | Saturday 10:00 | Score recent backtests and report task failures. |
@@ -490,11 +516,7 @@ results (`broker.realized_results`) and the day's LLM tokens. Set
 `TRADING_PLATFORM_LLM_USD_PER_MILLION_TOKENS` to a blended rate to also see a
 dollar cost.
 
-A cycle never submits orders; policy-approved proposals stop at
-`approved_for_execution`. `TRADING_PLATFORM_ALLOW_AUTO_SUBMIT`
-decides whether the platform may approve a reviewed proposal by itself: unset, it
-is on for the mock and paper brokers and off for a live broker. With it off the
-cycle stops at the policy with "manual execution approval required", and a person
+A cycle stops at the execution policy for manual approval. A person
 approves through `POST /orders/proposals/{id}/approve` (optional body
 `{"approved_by": "name"}`; the audit log records it, and approvals from the
 dashboard, which sends no name, are recorded as `operator`). A manual approval

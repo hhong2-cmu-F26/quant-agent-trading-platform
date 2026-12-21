@@ -19,21 +19,9 @@ class ExecutionPolicyConfig:
 
     @classmethod
     def from_env(cls) -> "ExecutionPolicyConfig":
-        """Policy for the API and worker.
-
-        ``TRADING_PLATFORM_ALLOW_AUTO_SUBMIT`` decides whether the platform may approve a
-        reviewed proposal for execution by itself, as the scheduled cycle does. Unset, it is
-        on for the simulated brokers (mock, paper) and off for a live one, so going live
-        needs an explicit opt-in. A person approving through ``/approve`` doesn't need it:
-        every other check still applies to them.
-        ``TRADING_PLATFORM_MAX_REVIEW_AGE_MINUTES`` (default 60) is how old the broker
-        review may be when a proposal is approved.
-        """
-        broker = os.getenv("TRADING_PLATFORM_BROKER_GATEWAY", "mock").strip().lower()
-        simulated = broker in {"", "mock", "mock_robinhood", "paper"}
-        allow = env_flag("TRADING_PLATFORM_ALLOW_AUTO_SUBMIT", simulated, invalid=False)
+        """Automatic approvals require registry eligibility, pending S.3."""
         return cls(
-            allow_auto_submit=allow,
+            allow_auto_submit=False,
             block_broker_warnings=env_flag(
                 "TRADING_PLATFORM_BLOCK_BROKER_WARNINGS", True
             ),

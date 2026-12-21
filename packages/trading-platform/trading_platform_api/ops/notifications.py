@@ -120,7 +120,12 @@ def _event_lines(store, state, event, lines):
     kind, payload = event["event_type"], event["payload"]
     if not isinstance(payload, dict):
         raise ValueError("invalid payload")
-    if kind == "trading_halted":
+    if kind == "automation_demoted":
+        from .automation import BREAKERS
+
+        codes = sorted(BREAKERS.intersection(payload["breakers"]))
+        lines.append("Automation lowered to propose. Breakers: " + ", ".join(codes))
+    elif kind == "trading_halted":
         _transition(state, True, lines)
     elif kind == "trading_resumed":
         if payload.get("halted"):

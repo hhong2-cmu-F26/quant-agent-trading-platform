@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 from ..data.market_calendar import close_hour, first_session, is_trading_day
 from ..core.models import Agent, AgentRole, AgentTask
 from ..core.store import Repository
+from .automation import current, permits
 
 NEW_YORK = ZoneInfo("America/New_York")
 SCHEDULER_AGENT_NAME = "scheduler"
@@ -187,7 +188,8 @@ class Scheduler:
     def tick(self, now: datetime | None = None) -> list[AgentTask]:
         """Queue every job whose time has passed today and that has not been queued today."""
         local = (now or datetime.now(NEW_YORK)).astimezone(NEW_YORK)
-        jobs = self.config.jobs(local)
+        level = current(self.store).level
+        jobs = [job for job in self.config.jobs(local) if permits(level, job.name)]
         if not jobs:
             return []
         day = local.date().isoformat()

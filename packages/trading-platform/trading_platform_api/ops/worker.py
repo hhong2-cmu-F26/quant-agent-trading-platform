@@ -153,6 +153,17 @@ class AgentTaskWorker:
     def _dispatch(self, task, handler):
         from .scheduler import NEW_YORK
 
+        from .automation import current, permits
+
+        job = task.payload.get("schedule_job")
+        if job and not permits(current(self.store).level, job):
+            self.store.audit(
+                "schedule_job_skipped",
+                task_id=task.id,
+                job=job,
+                reason="automation level",
+            )
+            return {"skipped": "automation level"}
         until = task.payload.get("schedule_until")
         if not until and task.payload.get("schedule_job") == "pre_open_cycle":
             # Older scheduled cycles had a trade date but no explicit deadline.
@@ -540,11 +551,17 @@ class ScheduledReviews:
 
 class BrokerTaskHandlers:
     def __init__(self, workflow: OrderWorkflow):
+        self.workflow = workflow
         self.order_sync = BrokerOrderSyncService(workflow.store, workflow.broker)
 
     def reconcile_submitted(self, task: AgentTask) -> dict[str, Any]:
         limit = int(task.payload.get("limit", 50))
-        return asyncio.run(self.order_sync.sync_submitted(limit=limit))
+        from .automation import current, sample
+
+        result = asyncio.run(self.order_sync.sync_submitted(limit=limit))
+        if current(self.workflow.store).level == "auto":
+            asyncio.run(sample(self.workflow))
+        return result
 
 
 class BrokerOversightTaskHandlers:
@@ -582,7 +599,10 @@ class BrokerOversightTaskHandlers:
             from ..trading.live_safety import unknown_orders_issue
 
             store = self.workflow.store
+            from .automation import trip
+
             HaltGuard(store).halt("broker.audit_agent_orders", "unknown_agent_orders")
+            trip(store, "unknown_orders")
             IncidentService(store).record_safety(
                 LiveSafetyReport(
                     passed=False, issue_count=1, issues=[unknown_orders_issue(unknown)]

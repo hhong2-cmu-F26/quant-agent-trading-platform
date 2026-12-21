@@ -58,6 +58,8 @@ class Mandate(Policy):
     max_total_exposure: float = Field(ge=0)
     allowed_instruments: tuple[Literal["equity"], ...]
     universe: Universe
+    max_daily_loss: float | None = Field(default=None, gt=0)
+    max_drawdown: float | None = Field(default=None, gt=0, le=1)
     consent: Consent | None = None
 
 

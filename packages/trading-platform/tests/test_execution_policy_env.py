@@ -6,14 +6,16 @@ from trading_platform_api.trading.execution_policy import ExecutionPolicyConfig
 @pytest.mark.parametrize(
     "broker,flag,expected",
     [
-        ("mock", None, True),
-        ("paper", None, True),
+        ("mock", None, False),
+        ("paper", None, False),
         ("robinhood_mcp", None, False),
-        ("robinhood_mcp", "true", True),
+        ("robinhood_mcp", "true", False),
         ("paper", "false", False),
     ],
 )
-def test_auto_submit_is_opt_in_for_live_brokers(monkeypatch, broker, flag, expected):
+def test_environment_cannot_grant_automatic_approval(
+    monkeypatch, broker, flag, expected
+):
     monkeypatch.setenv("TRADING_PLATFORM_BROKER_GATEWAY", broker)
     if flag is None:
         monkeypatch.delenv("TRADING_PLATFORM_ALLOW_AUTO_SUBMIT", raising=False)

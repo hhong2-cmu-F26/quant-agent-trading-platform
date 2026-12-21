@@ -529,6 +529,11 @@ class _Analysis:
             call_count=len(self.guard.calls),
         )
 
+        from ..ops.automation import current, quality, trip
+
+        if current(self.store).level == "auto" and quality(self.store, utc_now()):
+            trip(self.store, "reasoning_quality")
+
     def _invoke_resumable(
         self, run: ResearchRun, state: dict[str, Any]
     ) -> tuple[dict[str, Any], EvidenceLedger]:

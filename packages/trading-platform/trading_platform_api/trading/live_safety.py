@@ -73,6 +73,18 @@ class LiveSafetyService:
                 [issue for issue in issues if issue.severity == SafetySeverity.ERROR]
             ),
         )
+        if not report.passed:
+            from ..ops.automation import trip
+
+            codes = {
+                "position_mismatch": "reconciliation",
+                "unknown_agent_orders": "unknown_orders",
+            }
+            trip(
+                self.store,
+                "live_safety",
+                *(codes[i.code] for i in issues if i.code in codes),
+            )
         return report
 
     def _check_task_load(self, issues: list[LiveSafetyIssue], checks: dict) -> None:

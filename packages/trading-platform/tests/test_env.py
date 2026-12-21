@@ -40,7 +40,7 @@ def test_auto_submit_typo_stays_off_on_a_simulated_broker(monkeypatch):
     monkeypatch.setenv("TRADING_PLATFORM_ALLOW_AUTO_SUBMIT", "disable")
     assert ExecutionPolicyConfig.from_env().allow_auto_submit is False
     monkeypatch.delenv("TRADING_PLATFORM_ALLOW_AUTO_SUBMIT")
-    assert ExecutionPolicyConfig.from_env().allow_auto_submit is True
+    assert ExecutionPolicyConfig.from_env().allow_auto_submit is False
 
 
 def test_env_numbers(monkeypatch):

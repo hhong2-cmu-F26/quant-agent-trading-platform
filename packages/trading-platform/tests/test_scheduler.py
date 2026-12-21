@@ -1,5 +1,6 @@
 from datetime import datetime, time
 
+from trading_platform_api.core.models import AutomationState
 from trading_platform_api.ops.scheduler import NEW_YORK, ScheduleConfig, Scheduler
 from trading_platform_api.core.store import InMemoryStore
 from trading_platform_api.ops.worker import AgentTaskWorker
@@ -12,6 +13,7 @@ def at(day, hh, mm):
 
 def make(watchlist=("AAPL", "MSFT")):
     store = InMemoryStore()
+    store.save_automation(AutomationState(level="auto"))
     return store, Scheduler(
         store, ScheduleConfig(watchlist=watchlist, analysts=("market",))
     )
@@ -151,6 +153,7 @@ def test_nyse_holidays_follow_the_exchange_rules():
 
 def test_scheduler_skips_holidays_and_extra_closures(monkeypatch):
     store = InMemoryStore()
+    store.save_automation(AutomationState(level="auto"))
     scheduler = Scheduler(store, ScheduleConfig(watchlist=("AAPL",)))
     good_friday = datetime(2025, 4, 18, 17, 0, tzinfo=NEW_YORK)
     assert scheduler.tick(good_friday) == []
@@ -166,6 +169,7 @@ def test_tick_command_queues_due_jobs_once(monkeypatch, tmp_path, capsys):
 
     monkeypatch.setenv("TRADING_PLATFORM_DB_PATH", str(tmp_path / "tick.db"))
     monkeypatch.setenv("TRADING_PLATFORM_WATCHLIST", "AAPL")
+    monkeypatch.setenv("TRADING_PLATFORM_ALLOW_AUTO_SUBMIT", "false")
     real_tick = scheduler_module.Scheduler.tick
     monkeypatch.setattr(
         scheduler_module.Scheduler,
@@ -210,6 +214,7 @@ def test_concurrent_ticks_do_not_reset_tasks(tmp_path):
     from trading_platform_api.core.sqlite_store import SQLiteStore
 
     store = SQLiteStore(tmp_path / "worker.db")
+    store.save_automation(AutomationState(level="auto"))
     config = ScheduleConfig(watchlist=("AAPL", "AAPL"))
     with ThreadPoolExecutor(2) as pool:
         batches = list(
@@ -250,7 +255,9 @@ def test_decision_cutoff_tracks_half_day():
 
 def test_explicit_regular_settlement_time_on_half_day(monkeypatch):
     monkeypatch.setenv("TRADING_PLATFORM_POST_CLOSE_TIME", "16:30")
-    scheduler = Scheduler(InMemoryStore())
+    store = InMemoryStore()
+    store.save_automation(AutomationState(level="propose"))
+    scheduler = Scheduler(store)
     half_day = datetime(2025, 11, 28, 13, 30, tzinfo=NEW_YORK)
     assert scheduler.tick(half_day) == []
     tasks = scheduler.tick(half_day.replace(hour=16))
@@ -264,6 +271,7 @@ def test_legacy_cycle_is_deduplicated_then_expires_at_half_day_close(
     from trading_platform_api.core.sqlite_store import SQLiteStore
 
     store = SQLiteStore(tmp_path / "upgrade.db")
+    store.save_automation(AutomationState(level="auto"))
     scheduler = Scheduler(store, ScheduleConfig(watchlist=("X",)))
     legacy = AgentTask(
         agent_id=scheduler.agent_id(),

@@ -34,6 +34,7 @@ from .models import (
     CreditEntry,
     CreditTierState,
     WorkerHeartbeat,
+    AutomationState,
     NotificationState,
 )
 
@@ -123,6 +124,8 @@ def prepare_price_bar_batch(
 class Repository(Protocol):
     def add_agent(self, agent: Agent) -> Agent: ...
     def add_agent_once(self, agent: Agent) -> bool: ...
+    def automation_state(self) -> AutomationState | None: ...
+    def save_automation(self, state: AutomationState) -> None: ...
     def notification_state(self, scope: str = "operator") -> NotificationState: ...
     def save_notification_state(
         self, state: NotificationState, scope: str = "operator"
@@ -337,6 +340,12 @@ class RecordStore(ABC):
     def add_agent(self, agent: Agent) -> Agent:
         self._put("agent", agent.id, agent)
         return agent
+
+    def automation_state(self) -> AutomationState | None:
+        return self._get("automation", "platform", AutomationState)
+
+    def save_automation(self, state: AutomationState) -> None:
+        self._put("automation", "platform", state)
 
     def notification_state(self, scope: str = "operator") -> NotificationState:
         state = self._get("notifications", scope, NotificationState)
