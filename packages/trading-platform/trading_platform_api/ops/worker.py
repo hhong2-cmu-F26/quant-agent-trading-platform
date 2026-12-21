@@ -932,7 +932,16 @@ class PipelineTaskHandlers:
             != utc_now().astimezone(NEW_YORK).date().isoformat()
         ):
             return {"skipped": "outside session date"}
+        from uuid import NAMESPACE_URL, uuid5
+
         config = ScheduleConfig.from_env()
+        day = task.payload.get("schedule_date")
+        slot = uuid5(NAMESPACE_URL, f"schedule/{day}/discovery")
+        if day and task.id == f"task_{slot.hex}":
+            config = ScheduleConfig(
+                watchlist=tuple(task.payload["watchlist"]),
+                universe=tuple(task.payload["universe"]),
+            )
         return discover(self.pipeline.workflow, config, self.pipeline.ingestion)
 
     def _selected(self, task):

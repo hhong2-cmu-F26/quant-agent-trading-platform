@@ -100,13 +100,24 @@ def _events(store, symbol, now):
         when = d.published_at.astimezone(NY).date()
         if d.title in {"10-Q", "10-K", "8-K"} and sessions(when, day) <= 2:
             dates.append(d.published_at)
-    for d in _docs(store, symbol, "earnings", now):
+    calendar = sorted(
+        _docs(store, symbol, "earnings", now),
+        key=lambda d: d.published_at,
+        reverse=True,
+    )
+    if calendar:
+        latest = calendar[0]
         try:
-            when = date.fromisoformat(d.title)
+            when = date.fromisoformat(latest.title)
         except ValueError:
-            continue
+            return max(dates, default=None)
         if day <= when <= day + timedelta(days=10) and sessions(day, when) <= 5:
-            dates.append(d.published_at)
+            # Repeated observations of the same forecast are a single trigger.
+            for prior in calendar[1:]:
+                if prior.title != latest.title:
+                    break
+                latest = prior
+            dates.append(latest.published_at)
     return max(dates, default=None)
 
 

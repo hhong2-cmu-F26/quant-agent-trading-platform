@@ -99,9 +99,9 @@ def _compare(days, base, draft):
     pairs = []
     for rows in days:
         a, b = (_ic([(_score(r, c), r["alpha"]) for r in rows]) for c in (base, draft))
+        if (a is None) != (b is None):
+            return None
         if a is not None:
-            if b is None:
-                return None
             pairs.append((a, b))
     if len(pairs) < 2:
         return None
@@ -170,7 +170,16 @@ def review(store, now):
         if start <= report.day < now.astimezone(NY).date()
     ]
     results = {
-        k: stats([[(r["ranks"].get(k, 0), r["alpha"]) for r in rows] for rows in days])
+        k: stats(
+            [
+                [
+                    (r["ranks"].get(k, 0), r["alpha"])
+                    for r in rows
+                    if k in r["ranks"] or k in {"event", "related"}
+                ]
+                for rows in days
+            ]
+        )
         for k in WEIGHTS
     }
     return {

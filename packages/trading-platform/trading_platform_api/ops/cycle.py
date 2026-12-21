@@ -32,10 +32,10 @@ logger = logging.getLogger(__name__)
 @dataclass(frozen=True)
 class PipelineConfig:
     max_symbols: int = 10
-    selection: dict = field(default_factory=dict)
     benchmark: str = "SPY"
     ingest_lookback_days: int = 400
     abort_on_safety_errors: bool = True
+    selection: dict = field(default_factory=dict)
 
 
 class PipelineService:

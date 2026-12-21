@@ -35,10 +35,10 @@ class ScheduledJob:
 @dataclass(frozen=True)
 class ScheduleConfig:
     watchlist: tuple[str, ...] = ()
-    universe: tuple[str, ...] = ()
     pre_open: time = time(9, 0)
     post_close: time | None = None  # Default follows the session close.
     analysts: tuple[str, ...] | None = None
+    universe: tuple[str, ...] = ()
 
     @classmethod
     def from_env(cls) -> "ScheduleConfig":

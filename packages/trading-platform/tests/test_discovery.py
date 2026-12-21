@@ -189,3 +189,66 @@ def test_sec_sources(monkeypatch):
         )
     )
     assert feeds.earnings("ABC", yahoo)[0].title == "2025-03-03"
+
+
+def test_calendar_revisions(book):
+    store = book[0]
+    first = NOW - timedelta(days=2)
+    store.save_research_documents(
+        [
+            doc("first", "earnings", first, title="2025-03-05"),
+            doc("repeat", "earnings", NOW - timedelta(days=1), title="2025-03-05"),
+            doc("revision", "earnings", NOW, title="2025-04-15"),
+        ]
+    )
+    assert d._events(store, "ABC", NOW - timedelta(hours=1)) == first
+    assert d._events(store, "ABC", NOW) is None
+
+
+def test_scheduled_config_and_bootstrap(book, monkeypatch):
+    from uuid import NAMESPACE_URL, uuid5
+    from trading_platform_api.ops.cycle import PipelineConfig
+    from datetime import time
+
+    assert PipelineConfig(10, "QQQ").benchmark == "QQQ"
+    assert ScheduleConfig(("ABC",), time(8)).pre_open == time(8)
+    _, wf, ingestion, research, agent = book
+    monkeypatch.setattr("trading_platform_api.ops.worker.utc_now", lambda: NOW)
+    monkeypatch.setenv("TRADING_PLATFORM_WATCHLIST", "OTHER")
+    calls = []
+    monkeypatch.setattr(
+        ingestion, "ingest", lambda symbols, **kw: calls.append(symbols)
+    )
+    handler = PipelineTaskHandlers(PipelineService(wf, research, ingestion))
+    slot = uuid5(NAMESPACE_URL, "schedule/2025-03-03/discovery")
+    task = AgentTask(
+        id=f"task_{slot.hex}",
+        kind="discovery.run",
+        agent_id=agent.id,
+        payload={
+            "schedule_date": "2025-03-03",
+            "watchlist": ["XYZ"],
+            "universe": ["ABC"],
+        },
+    )
+    result = handler.discover(task)
+    assert {r["symbol"] for r in result["candidates"]} == {"XYZ", "ABC"}
+    assert calls == [["ABC", "XYZ"]]
+
+
+def test_missing_signal_and_changed_ties():
+    store = InMemoryStore()
+    rows = [
+        dict(symbol="A", ranks={"momentum": 1}, score=1, alpha=-0.1),
+        dict(symbol="B", ranks={}, score=0, alpha=0.1),
+    ]
+    store.save_loop_report(
+        "discovery",
+        LoopReport(day=NOW.date() - timedelta(days=10), data={"candidates": rows}),
+    )
+    assert screen.review(store, NOW)["sources"]["momentum"]["sessions"] == 0
+    tied = [rows[0], dict(ranks={"event": 1}, alpha=0.1)]
+    assert (
+        screen._compare([rows, rows, tied], d.WEIGHTS, {**d.WEIGHTS, "momentum": 1.1})
+        is None
+    )
