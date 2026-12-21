@@ -244,3 +244,20 @@ def test_transition_rolls_back_on_audit_error(flow, monkeypatch):
             AutomationState(level="auto"), "automation_level_changed", "test"
         )
     assert auto.current(SQLiteStore(store.path)).level == "manual"
+
+
+def test_memory_transition_drops_event_on_write_error(monkeypatch):
+    from trading_platform_api.core.store import InMemoryStore
+
+    store = InMemoryStore()
+    arm_state = AutomationState(level="auto")
+    store.save_automation(arm_state)
+
+    def fail(state):
+        raise RuntimeError("write failed")
+
+    monkeypatch.setattr(store, "save_automation", fail)
+    with pytest.raises(RuntimeError, match="write failed"):
+        auto.trip(store, "incident")
+    assert not store.list_audit_events()
+    assert auto.current(store) == arm_state

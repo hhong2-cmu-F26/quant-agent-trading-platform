@@ -4,7 +4,7 @@ from abc import ABC, abstractmethod
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, datetime, timezone
-from threading import Lock
+from threading import Lock, RLock
 from typing import Protocol, TypeVar
 
 from pydantic import BaseModel
@@ -354,11 +354,11 @@ class RecordStore(ABC):
         self._put("agent", agent.id, agent)
         return agent
 
+    @abstractmethod
     def transition_automation(
         self, state: AutomationState, event: str, actor: str
     ) -> None:
-        self.audit(event, actor=actor, **state.model_dump(mode="json"))
-        self.save_automation(state)
+        """Commit the state and its notification event together."""
 
     def automation_events(self) -> list[dict]:
         return [
@@ -755,6 +755,7 @@ class InMemoryStore(RecordStore):
         self._records: dict[str, dict[str, BaseModel]] = defaultdict(dict)
         self.price_bars: dict[tuple[str, str], PriceBar] = {}
         self.audit_events: list[dict] = []
+        self._audit_lock = RLock()
         self._research_plan_lock = Lock()
         self._price_bar_lock = Lock()
 
@@ -825,17 +826,31 @@ class InMemoryStore(RecordStore):
             )
             return proposal_id, True
 
+    def transition_automation(
+        self, state: AutomationState, event: str, actor: str
+    ) -> None:
+        with self._audit_lock:
+            index = len(self.audit_events)
+            try:
+                self.audit(event, actor=actor, **state.model_dump(mode="json"))
+                self.save_automation(state)
+            except BaseException:
+                del self.audit_events[index:]
+                raise
+
     def audit(self, event_type: str, **payload) -> None:
-        self.audit_events.append(
-            {
-                "event_type": event_type,
-                "payload": payload,
-                "created_at": datetime.now(timezone.utc).isoformat(),
-            }
-        )
+        with self._audit_lock:
+            self.audit_events.append(
+                {
+                    "event_type": event_type,
+                    "payload": payload,
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                }
+            )
 
     def list_audit_events(self) -> list[dict]:
-        return list(self.audit_events)
+        with self._audit_lock:
+            return list(self.audit_events)
 
 
 store = InMemoryStore()
