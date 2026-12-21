@@ -1,6 +1,7 @@
 """S.3 paper execution. Only the research bridge can supply a PM identity."""
 
 from datetime import time
+from decimal import Decimal
 from dataclasses import replace
 from math import isfinite
 
@@ -25,6 +26,7 @@ REASONS = frozenset(
         "breaker",
         "mandate",
         "dispatch",
+        "preflight",
     }
 )
 
@@ -121,9 +123,11 @@ def _amount(wf, order):
         and order.quantity > 0,
         "limits",
     )
-    amount = order.quantity * order.limit_price
-    _require(isfinite(amount) and amount <= min(single, daily), "limits")
-    return amount
+    amount = Decimal(str(order.quantity)) * Decimal(str(order.limit_price))
+    _require(
+        amount.is_finite() and amount <= Decimal(str(min(single, daily))), "limits"
+    )
+    return float(amount)
 
 
 def _check(wf, order, now):
@@ -202,13 +206,17 @@ def reserve(guard, order, now):
     amount = recheck(guard, order)
     day = now.astimezone(NY).date()
     used = sum(
-        p.automatic_notional
+        Decimal(str(p.automatic_notional))
         for p in guard.store.list_proposals(limit=None)
         if p.automatic_notional is not None
         and p.dispatch_reserved_at
         and p.dispatch_reserved_at.astimezone(NY).date() == day
     )
-    _require(used + amount <= guard.policy.max_auto_daily_notional, "daily_limit")
+    _require(
+        used + Decimal(str(amount))
+        <= Decimal(str(guard.policy.max_auto_daily_notional)),
+        "daily_limit",
+    )
     return amount
 
 
@@ -229,6 +237,18 @@ async def _refresh(wf, order):
     _require(_in_session(utc_now()), "session")
     review = await wf.broker.review_equity_order(order)
     _require(review.approved and not review.warnings, "reviews")
+
+
+def _preflight_only(store, order):
+    # Broker submission always has a durable reservation. A failed protective
+    # cancellation also needs attention, even if no sell was sent.
+    saved = store.get_proposal(order.id)
+    return (
+        saved
+        and not saved.dispatch_reserved_at
+        and not saved.execution
+        and saved.status != ProposalStatus.FAILED
+    )
 
 
 async def submit_approved(wf):
@@ -253,6 +273,9 @@ async def submit_approved(wf):
         except MandateRefusal as exc:
             result["held"][order.id] = _hold(wf.store, order, str(exc))
         except Exception:  # noqa: BLE001 - never retry an uncertain dispatch in this batch
+            if _preflight_only(wf.store, order):
+                result["held"][order.id] = _hold(wf.store, order, "preflight")
+                continue
             result["held"][order.id] = _hold(wf.store, order, "dispatch")
             automation.trip(wf.store, "dispatch")
             break

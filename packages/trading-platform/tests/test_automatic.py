@@ -76,7 +76,7 @@ def flow(tmp_path, monkeypatch):
     return OrderWorkflow(store, RiskEngine(), broker)
 
 
-def plan(wf, qty=2, side="buy"):
+def plan(wf, qty=2, side="buy", price=100):
     run = ResearchRun(
         symbol="AAPL",
         agent_id="pm",
@@ -92,7 +92,7 @@ def plan(wf, qty=2, side="buy"):
         strategy_id="llm_multi_agent_v1",
         quantity=qty,
         side=side,
-        limit_price=100,
+        limit_price=price,
         protection_plan={"max_loss_pct": 5},
     )
     pid, _ = wf.record_research_plan(run.id, request, "test")
@@ -261,3 +261,27 @@ def test_exits_first(flow):
     buy = plan(flow, 2)
     sell = plan(flow, 1, "sell")
     assert submit(flow) == {"submitted": [sell.id], "held": {buy.id: "daily_limit"}}
+
+
+def test_review_timeout_is_not_an_uncertain_dispatch(flow, monkeypatch):
+    first, second = plan(flow), plan(flow)
+    review = flow.broker.review_equity_order
+
+    async def timeout(order):
+        if order.id == first.id:
+            raise TimeoutError
+        return await review(order)
+
+    monkeypatch.setattr(flow.broker, "review_equity_order", timeout)
+    assert submit(flow) == {"held": {first.id: "preflight"}, "submitted": [second.id]}
+    assert flow.store.automation_state().level == "auto"
+
+
+def test_exact_dollar_limits(flow):
+    path = flow.mandate.path
+    limits = json.loads(path.read_text())
+    limits.update(max_auto_order_notional=99.60, max_auto_daily_notional=199.20)
+    path.write_text(json.dumps(limits))
+    wf = OrderWorkflow(flow.store, RiskEngine(), flow.broker)
+    first, second = plan(wf, 3, price=33.20), plan(wf, 3, price=33.20)
+    assert submit(wf)["submitted"] == [first.id, second.id]
