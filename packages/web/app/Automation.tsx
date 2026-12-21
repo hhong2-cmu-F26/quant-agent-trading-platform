@@ -108,6 +108,7 @@ export default function Automation({
   const [report, setReport] = useState<Report | null>();
   const [halt, setHalt] = useState<boolean>();
   const [error, setError] = useState("");
+  const [halting,setHalting]=useState(false);
   const [busy, setBusy] = useState(false);
   const [revision, reload] = useState(0);
   useEffect(() => {
@@ -124,7 +125,7 @@ export default function Automation({
       .then((v) => {
         if (live) setHalt(v.halted);
       })
-      .catch(fail);
+      .catch(e=>{if(live)setHalt(undefined);fail(e)});
     getJson<Report | null>("/reports/retrospective")
       .then((v) => {
         if (live) setReport(v);
@@ -135,16 +136,17 @@ export default function Automation({
     };
   }, [stamp, revision]);
   async function change(path: string, body: unknown) {
-    setBusy(true);
+    const pending=path==="/live/halt"?setHalting:setBusy;
+    pending(true);
     setError("");
     try {
       await postJson(path, body);
       reload((v) => v + 1);
-      await refresh();
+      void refresh();
     } catch (e) {
       setError(String(e));
     } finally {
-      setBusy(false);
+      pending(false);
     }
   }
   function stop() {
@@ -158,7 +160,7 @@ export default function Automation({
       <section className="panel">
         <h2>
           <Activity />
-          Automation{" "}
+          Automation · {halt===undefined?"Halt status unknown":halt?"Trading halted":"Trading enabled"}
           {info && (
             <span className="badge">
               {info.broker} / {info.level}
@@ -167,10 +169,10 @@ export default function Automation({
           <button
             type="button"
             className="actionButton loopStop"
-            disabled={busy || halt === true}
+            disabled={halting}
             onClick={stop}
           >
-            {halt ? "Trading halted" : "Halt trading"}
+            {halting?"Halting…":halt?"Reassert halt":"Halt trading"}
           </button>
         </h2>
         {error && (

@@ -64,7 +64,9 @@ def day_summary(store, day):
         "held": [
             e["payload"] for e in events if e["event_type"] == "automatic_order_held"
         ],
-        "waiting": {
+        "waiting": {}
+        if day != utc_now().astimezone(NY).date()
+        else {
             "orders": pending,
             "tiers": [t.key for t in store.list_credit_tiers() if t.pending_tier],
             "parameters": [
