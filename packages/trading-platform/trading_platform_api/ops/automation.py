@@ -66,6 +66,17 @@ def current(store):
         return _initialize(store)
 
 
+def schedule_level(store):
+    from ..core.auth import SIMULATED_BROKERS
+
+    level = current(store).level
+    broker = os.getenv("TRADING_PLATFORM_BROKER_GATEWAY", "mock").strip().lower()
+    if level == "auto" and broker not in SIMULATED_BROKERS:
+        trip(store, "mandate")
+        return "propose"
+    return level
+
+
 def permits(level, job):
     return level == "auto" or (level == "propose" and job != "execute")
 
@@ -80,13 +91,16 @@ def trip(store, *reasons):
         _save(store, state, "automation_demoted", "breaker")
 
 
-def change(workflow, body, actor):
+def change(workflow, body, actor, observed):
     store = workflow.store
     with _lock(store):
         old = _initialize(store)
         if old.level == body.level:
             return old
-        if LEVELS.index(body.level) > LEVELS.index(old.level) and not body.approved_by:
+        raising = LEVELS.index(body.level) > LEVELS.index(old.level)
+        if raising and observed != old:
+            raise ValueError("automation changed during approval, review current level")
+        if raising and not body.approved_by:
             raise ValueError("approved_by is required to raise automation")
         if body.level == "auto":
             if workflow.broker.broker_name not in {"mock", "paper"}:
@@ -123,30 +137,36 @@ def quality(store, now):
     return total >= 10 and 10 * gate["passed"] >= (gate["recent_passed"] + 2) * total
 
 
-def _marks(events, now):
-    today = now.astimezone(NY).date()
+def _window_start(today):
     start = today
+    while not is_trading_day(start):
+        start -= timedelta(days=1)
     for _ in range(19):
         start -= timedelta(days=1)
         while not is_trading_day(start):
             start -= timedelta(days=1)
+    return start
+
+
+def _marks(events, today):
     for event in events:
         if event["event_type"] in {"portfolio_synced", "automation_equity"}:
             day = datetime.fromisoformat(event["created_at"]).astimezone(NY).date()
-            if start <= day <= today:
+            if day <= today:
                 yield day, event["payload"].get("equity")
 
 
 def losses(events, now, policy):
-    marks = list(_marks(events, now))
+    today = now.astimezone(NY).date()
+    start = _window_start(today)
+    marks = list(_marks(events, today))
     if not marks or any(
         not isinstance(v, (int, float)) or not isfinite(v) for _, v in marks
     ):
         return ["equity_unavailable"]
-    today = now.astimezone(NY).date()
     baseline = next((v for d, v in reversed(marks) if d < today), marks[0][1])
     latest = marks[-1][1]
-    peak = max(v for _, v in marks)
+    peak = max((v for d, v in marks if d >= start), default=latest)
     reasons = []
     if baseline - latest > policy.max_daily_loss:
         reasons.append("daily_loss")
@@ -175,9 +195,7 @@ def check_equity(store, broker):
         guard = getattr(broker, "automation_mandate", None)
         if not guard:
             trip(store, "mandate")
-        elif reasons := _risk(
-            guard, store.audit_since(0, now - timedelta(days=60)), now
-        ):
+        elif reasons := _risk(guard, store.automation_events(), now):
             trip(store, *reasons)
 
 
@@ -186,7 +204,11 @@ def _risk(guard, events, now):
         guard.check_current()
     except ValueError:
         return ["mandate"]
-    if guard.live or not guard.policy.max_daily_loss or not guard.policy.max_drawdown:
+    if (
+        guard.broker.broker_name not in {"mock", "paper"}
+        or not guard.policy.max_daily_loss
+        or not guard.policy.max_drawdown
+    ):
         return ["mandate"]
     return losses(events, now, guard.policy)
 
@@ -197,7 +219,7 @@ def active(workflow):
 
     store = workflow.store
     now = utc_now()
-    events = store.audit_since(0, now - timedelta(days=60))
+    events = store.automation_events()
     reasons = _history(events) + _risk(workflow.mandate, events, now)
     if quality(store, now):
         reasons.append("reasoning_quality")
@@ -219,6 +241,9 @@ async def sample(workflow):
     try:
         account = await workflow.broker.get_account()
     except Exception:  # noqa: BLE001 - preserve reconciliation even when account reads fail
+        trip(workflow.store, "equity_unavailable")
+        return False
+    if not isfinite(account.equity) or account.equity <= 0:
         trip(workflow.store, "equity_unavailable")
         return False
     workflow.store.audit("automation_equity", equity=account.equity)

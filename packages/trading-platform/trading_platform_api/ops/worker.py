@@ -113,6 +113,7 @@ class AgentTaskWorker:
 
     def __init__(self, store: Repository):
         self.store = store
+        self.before_execute: Callable[[], None] | None = None
         self.handlers: dict[str, TaskHandler] = {}
         self.reconcile_on_restart: Callable[[], dict] | None = None
         # Runs after each batch that processed a task (the triage scan); errors are logged.
@@ -153,10 +154,12 @@ class AgentTaskWorker:
     def _dispatch(self, task, handler):
         from .scheduler import NEW_YORK
 
-        from .automation import current, permits
+        from .automation import schedule_level, permits
 
         job = task.payload.get("schedule_job")
-        if job and not permits(current(self.store).level, job):
+        if job == "execute" and self.before_execute:
+            self.before_execute()
+        if job and not permits(schedule_level(self.store), job):
             self.store.audit(
                 "schedule_job_skipped",
                 task_id=task.id,
@@ -954,7 +957,10 @@ def build_default_worker(
     ingestion: BarIngestionService | None = None,
     research: "ResearchService | None" = None,
 ) -> AgentTaskWorker:
+    from .automation import evaluate
+
     worker = AgentTaskWorker(store)
+    worker.before_execute = lambda: evaluate(workflow)
     sync = BrokerOrderSyncService(store, workflow.broker)
     worker.reconcile_on_restart = lambda: asyncio.run(sync.sync_submitted(limit=None))
     market_data = MarketDataTaskHandlers(store, workflow, ingestion)

@@ -124,6 +124,7 @@ def prepare_price_bar_batch(
 class Repository(Protocol):
     def add_agent(self, agent: Agent) -> Agent: ...
     def add_agent_once(self, agent: Agent) -> bool: ...
+    def automation_events(self) -> list[dict]: ...
     def automation_state(self) -> AutomationState | None: ...
     def save_automation(self, state: AutomationState) -> None: ...
     def notification_state(self, scope: str = "operator") -> NotificationState: ...
@@ -258,6 +259,15 @@ class Repository(Protocol):
     def list_audit_events(self) -> list[dict]: ...
 
 
+AUTOMATION_EVENTS = (
+    "pipeline_cycle_completed",
+    "pipeline_cycle_aborted",
+    "live_safety_checked",
+    "automation_equity",
+    "portfolio_synced",
+)
+
+
 def select_incidents(
     incidents, status: str | None = None, limit: int = 100
 ) -> list[Incident]:
@@ -340,6 +350,11 @@ class RecordStore(ABC):
     def add_agent(self, agent: Agent) -> Agent:
         self._put("agent", agent.id, agent)
         return agent
+
+    def automation_events(self) -> list[dict]:
+        return [
+            e for e in self.list_audit_events() if e["event_type"] in AUTOMATION_EVENTS
+        ]
 
     def automation_state(self) -> AutomationState | None:
         return self._get("automation", "platform", AutomationState)

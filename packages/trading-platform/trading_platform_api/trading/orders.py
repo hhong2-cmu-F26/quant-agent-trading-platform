@@ -141,7 +141,16 @@ class OrderWorkflow:
         """
         approved_by = (approved_by or "").strip() or None
         proposal = self._get(proposal_id)
-        if proposal.status != ProposalStatus.BROKER_REVIEWED:
+        upgrade = (
+            approved_by
+            and proposal.status == ProposalStatus.APPROVED_FOR_EXECUTION
+            and proposal.side == OrderSide.BUY
+            and proposal.execution_policy
+            and not proposal.execution_policy.checks.get("approved_by")
+            and not proposal.dispatch_reserved_at
+            and not proposal.execution
+        )
+        if proposal.status != ProposalStatus.BROKER_REVIEWED and not upgrade:
             raise ValueError("proposal must be broker reviewed before approval")
         if not proposal.broker_review or not proposal.broker_review.approved:
             raise ValueError("broker review did not approve proposal")

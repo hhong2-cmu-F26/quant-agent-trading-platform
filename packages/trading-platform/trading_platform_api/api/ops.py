@@ -59,13 +59,14 @@ def automation_breakers():
 async def set_level(request: Request, body: LevelRequest):
     actor = _operator(request)
     workflow = wiring.order_workflow
-    if body.level == "auto" and automation.current(workflow.store).level != "auto":
+    observed = automation.current(workflow.store)
+    if body.level == "auto" and observed.level != "auto":
         if not body.approved_by or workflow.broker.broker_name not in {"mock", "paper"}:
             raise HTTPException(409, "auto requires approved_by and a simulated broker")
         if not await automation.sample(workflow):
             raise HTTPException(409, "account equity unavailable")
     try:
-        return automation.change(workflow, body, actor)
+        return automation.change(workflow, body, actor, observed)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
 

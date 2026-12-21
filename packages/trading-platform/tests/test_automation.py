@@ -176,3 +176,45 @@ def test_missing_mandate(flow):
     flow.mandate.path.write_text("{}")
     auto.evaluate(flow)
     assert auto.current(flow.store).breakers == ["mandate"]
+
+
+def test_weekend_window_and_prior_mark(flow):
+    now = datetime(2025, 3, 29, 12, tzinfo=auto.NY)
+
+    def mark(days, value):
+        return {
+            "event_type": "automation_equity",
+            "created_at": (now - timedelta(days=days)).isoformat(),
+            "payload": {"equity": value},
+        }
+
+    policy = flow.mandate.policy
+    assert auto.losses(
+        [mark(26, 12000), mark(1, 10000), mark(0, 10000)], now, policy
+    ) == ["drawdown"]
+    assert auto.losses([mark(50, 12000), mark(0, 10000)], now, policy) == ["daily_loss"]
+
+
+def test_live_scheduler_rejects_persisted_auto(flow, monkeypatch):
+    arm(flow)
+    monkeypatch.setenv("TRADING_PLATFORM_BROKER_GATEWAY", "robinhood_mcp")
+    jobs = Scheduler(flow.store).tick(datetime(2025, 3, 4, 10, tzinfo=auto.NY))
+    assert jobs and all(j.payload["schedule_job"] != "execute" for j in jobs)
+    assert auto.current(flow.store).level == "propose"
+
+
+def test_worker_checks_actual_broker_before_execute(flow, monkeypatch):
+    from trading_platform_api.ops.worker import build_default_worker
+
+    arm(flow)
+    now = datetime(2025, 3, 4, 10, tzinfo=auto.NY)
+    monkeypatch.setattr("trading_platform_api.ops.worker.utc_now", lambda: now)
+    jobs = Scheduler(flow.store).tick(now)
+    execute = next(j for j in jobs if j.payload["schedule_job"] == "execute")
+    worker = build_default_worker(flow.store, flow)
+    flow.broker.broker_name = "robinhood_mcp"
+    execute.started_at = now
+    assert worker._dispatch(execute, lambda task: {"ran": True}) == {
+        "skipped": "automation level"
+    }
+    assert auto.current(flow.store).breakers == ["mandate"]

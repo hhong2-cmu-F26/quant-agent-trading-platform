@@ -181,6 +181,24 @@ class SQLiteStore(RecordStore):
                 (event_type, json.dumps(payload, default=str), utc_now().isoformat()),
             )
 
+    def automation_events(self) -> list[dict]:
+        from .store import AUTOMATION_EVENTS
+
+        with self._connect() as conn:
+            rows = conn.execute(
+                """SELECT event_type, payload_json, created_at FROM audit_events
+                   WHERE event_type IN (SELECT value FROM json_each(?)) ORDER BY id""",
+                (json.dumps(AUTOMATION_EVENTS),),
+            )
+            return [
+                {
+                    "event_type": r["event_type"],
+                    "created_at": r["created_at"],
+                    "payload": json.loads(r["payload_json"]),
+                }
+                for r in rows
+            ]
+
     def audit_since(self, cursor: int, since: datetime) -> list[dict]:
         with self._connect() as conn:
             rows = conn.execute(
