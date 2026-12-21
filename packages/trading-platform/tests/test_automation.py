@@ -218,3 +218,29 @@ def test_worker_checks_actual_broker_before_execute(flow, monkeypatch):
         "skipped": "automation level"
     }
     assert auto.current(flow.store).breakers == ["mandate"]
+
+
+def test_failed_sample_visible_until_recovery(flow):
+    arm(flow)
+    flow.broker.account.equity = 0
+    assert not asyncio.run(auto.sample(flow))
+    assert "equity_unavailable" in auto.active(flow)
+    flow.broker.account.equity = 100000
+    assert asyncio.run(auto.sample(flow))
+    assert not auto.active(flow)
+    assert auto.current(flow.store).level == "propose"
+
+
+def test_transition_rolls_back_on_audit_error(flow, monkeypatch):
+    store = flow.store
+    assert auto.current(store).level == "manual"
+
+    def fail(*args):
+        raise RuntimeError("audit unavailable")
+
+    monkeypatch.setattr(store, "_write_audit", fail)
+    with pytest.raises(RuntimeError, match="audit unavailable"):
+        store.transition_automation(
+            AutomationState(level="auto"), "automation_level_changed", "test"
+        )
+    assert auto.current(SQLiteStore(store.path)).level == "manual"

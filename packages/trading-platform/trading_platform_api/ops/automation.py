@@ -37,8 +37,7 @@ def _lock(store):
 
 
 def _save(store, state, event, actor):
-    store.save_automation(state)
-    store.audit(event, actor=actor, **state.model_dump(mode="json"))
+    store.transition_automation(state, event, actor)
     return state
 
 
@@ -156,14 +155,17 @@ def _marks(events, today):
                 yield day, event["payload"].get("equity")
 
 
+def _valid(value):
+    return isinstance(value, (int, float)) and isfinite(value)
+
+
 def losses(events, now, policy):
     today = now.astimezone(NY).date()
     start = _window_start(today)
     marks = list(_marks(events, today))
-    if not marks or any(
-        not isinstance(v, (int, float)) or not isfinite(v) for _, v in marks
-    ):
+    if not marks or not _valid(marks[-1][1]) or marks[-1][1] <= 0:
         return ["equity_unavailable"]
+    marks = [(d, v) for d, v in marks if _valid(v) and v > 0]
     baseline = next((v for d, v in reversed(marks) if d < today), marks[0][1])
     latest = marks[-1][1]
     peak = max((v for d, v in marks if d >= start), default=latest)
@@ -241,9 +243,9 @@ async def sample(workflow):
     try:
         account = await workflow.broker.get_account()
     except Exception:  # noqa: BLE001 - preserve reconciliation even when account reads fail
-        trip(workflow.store, "equity_unavailable")
-        return False
-    if not isfinite(account.equity) or account.equity <= 0:
+        account = None
+    if account is None or not _valid(account.equity) or account.equity <= 0:
+        workflow.store.audit("automation_equity", equity=None)
         trip(workflow.store, "equity_unavailable")
         return False
     workflow.store.audit("automation_equity", equity=account.equity)

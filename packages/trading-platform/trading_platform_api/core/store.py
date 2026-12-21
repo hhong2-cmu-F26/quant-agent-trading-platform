@@ -124,6 +124,9 @@ def prepare_price_bar_batch(
 class Repository(Protocol):
     def add_agent(self, agent: Agent) -> Agent: ...
     def add_agent_once(self, agent: Agent) -> bool: ...
+    def transition_automation(
+        self, state: AutomationState, event: str, actor: str
+    ) -> None: ...
     def automation_events(self) -> list[dict]: ...
     def automation_state(self) -> AutomationState | None: ...
     def save_automation(self, state: AutomationState) -> None: ...
@@ -350,6 +353,12 @@ class RecordStore(ABC):
     def add_agent(self, agent: Agent) -> Agent:
         self._put("agent", agent.id, agent)
         return agent
+
+    def transition_automation(
+        self, state: AutomationState, event: str, actor: str
+    ) -> None:
+        self.audit(event, actor=actor, **state.model_dump(mode="json"))
+        self.save_automation(state)
 
     def automation_events(self) -> list[dict]:
         return [

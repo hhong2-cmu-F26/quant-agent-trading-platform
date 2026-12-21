@@ -8,7 +8,13 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from .market_data import PriceBar
-from .models import OrderProposal, ResearchDocument, ResearchRun, utc_now
+from .models import (
+    AutomationState,
+    OrderProposal,
+    ResearchDocument,
+    ResearchRun,
+    utc_now,
+)
 from .store import (
     ModelT,
     RecordStore,
@@ -171,15 +177,28 @@ class SQLiteStore(RecordStore):
             }
         )
 
+    def transition_automation(
+        self, state: AutomationState, event: str, actor: str
+    ) -> None:
+        with self._connect() as conn:
+            self._write_object(conn, "automation", "platform", state)
+            self._write_audit(
+                conn, event, {"actor": actor, **state.model_dump(mode="json")}
+            )
+
     def audit(self, event_type: str, **payload) -> None:
         with self._connect() as conn:
-            conn.execute(
-                """
+            self._write_audit(conn, event_type, payload)
+
+    @staticmethod
+    def _write_audit(conn, event_type, payload):
+        conn.execute(
+            """
                 INSERT INTO audit_events (event_type, payload_json, created_at)
                 VALUES (?, ?, ?)
                 """,
-                (event_type, json.dumps(payload, default=str), utc_now().isoformat()),
-            )
+            (event_type, json.dumps(payload, default=str), utc_now().isoformat()),
+        )
 
     def automation_events(self) -> list[dict]:
         from .store import AUTOMATION_EVENTS
