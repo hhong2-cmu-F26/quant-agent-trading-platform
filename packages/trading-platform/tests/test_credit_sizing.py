@@ -223,6 +223,7 @@ def test_tier_routes(tmp_path, monkeypatch):
     wiring.repository.save_credit_tier(
         CreditTierState(key=KEY, tier="watch", pending_tier="standard")
     )
+    record_of(wiring.repository, [0.1])
     client = TestClient(app)
     assert (
         client.get("/agents/credit/tiers").json()["tiers"][0]["pending_tier"]
@@ -230,11 +231,13 @@ def test_tier_routes(tmp_path, monkeypatch):
     )
     assert client.get("/agents/credit").json()["tiers"][KEY]["tier"] == "watch"
     refused = client.post(
-        "/agents/credit/tiers/approve", json={"key": KEY, "approved_by": ""}
+        "/agents/credit/tiers/approve",
+        json={"key": KEY, "expected_tier": "standard", "approved_by": ""},
     )
     assert refused.status_code == 400
     done = client.post(
-        "/agents/credit/tiers/approve", json={"key": KEY, "approved_by": "dana"}
+        "/agents/credit/tiers/approve",
+        json={"key": KEY, "expected_tier": "standard", "approved_by": "dana"},
     ).json()
     assert done["tier"] == "standard" and done["approved_by"] == "dana"
 
@@ -276,3 +279,43 @@ def test_a_fallen_record_lowers_sizing_before_the_tiers_are_synced():
     record_of(better, [2.0] * 12)
     assert key == KEY
     assert sizing_for(better, run, EASY)["tier"] == "watch"
+
+
+def test_monthly_review_applies_losses_and_queues_raises(monkeypatch):
+    from trading_platform_api.ops.worker import ScheduledReviews
+    from trading_platform_api.ops.retrospective import credit_readiness
+    from trading_platform_api.research.credit import tiers
+
+    store = InMemoryStore()
+    row = dict(
+        key=KEY,
+        role=PORTFOLIO_MANAGER,
+        tier="watch",
+        interval=[-1, 0],
+        reliability=-0.2,
+    )
+    monkeypatch.setattr(tiers, "leaderboard", lambda *args: [row])
+    worker = ScheduledReviews(store)
+    worker.tiers(None)
+    assert store.get_credit_tier(KEY).tier == "watch"
+    row.update(tier="trusted", reliability=0.2)
+    worker.tiers(None)
+    state = store.get_credit_tier(KEY)
+    assert state.tier == "watch" and state.pending_tier == "trusted"
+    assert state.evidence["reliability"] == 0.2
+    assert credit_readiness(store)["mode"] == "observe"
+    row.update(tier="probation")
+    with pytest.raises(ValueError, match="pending tier changed"):
+        approve_raise(store, KEY, "person", expected="trusted")
+    assert store.get_credit_tier(KEY).tier == "probation"
+
+
+def test_missing_record_or_changed_tier_blocks_approval():
+    store = InMemoryStore()
+    store.save_credit_tier(
+        CreditTierState(key=KEY, tier="watch", pending_tier="trusted")
+    )
+    for expected in ("standard", "trusted"):
+        with pytest.raises(ValueError, match="pending tier changed"):
+            approve_raise(store, KEY, "person", expected=expected)
+    assert store.get_credit_tier(KEY).tier == "watch"

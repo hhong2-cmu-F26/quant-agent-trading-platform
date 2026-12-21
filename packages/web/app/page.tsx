@@ -1409,7 +1409,9 @@ function Credit({ onError }: { onError: (message: string | null) => void }) {
     const name = window.prompt("Raising a tier raises risk. Your name, to record the approval:");
     if (!name?.trim()) return;
     try {
-      await approveCreditTier(key, name.trim());
+      const tier = board?.tiers?.[key]?.pending_tier;
+      if (!tier) return;
+      await approveCreditTier(key, name.trim(), tier);
       onError(null);
       await load();
     } catch (exc) {

@@ -714,6 +714,7 @@ class CreditTierState(BaseModel):
     key: str
     tier: str = "standard"
     computed_tier: str = "standard"
+    evidence: dict[str, Any] = Field(default_factory=dict)
     pending_tier: str | None = None
     requested_at: datetime | None = None
     approved_by: str | None = None

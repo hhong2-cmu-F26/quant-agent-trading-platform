@@ -502,7 +502,7 @@ class PortfolioTaskHandlers:
 
 
 class ScheduledReviews:
-    """Proposal-only reviews. No submissions, model calls or parameter changes."""
+    """Report manual approvals and reconcile Portfolio Manager tiers."""
 
     def __init__(self, store: Repository):
         self.store = store
@@ -526,18 +526,20 @@ class ScheduledReviews:
         from ..research.parameters import active_research_parameters
 
         params, _ = active_research_parameters(self.store)
-        rows = leaderboard(
-            self.store,
-            "decisions",
-            task.payload.get("schedule_date"),
-            CreditConfig.from_params(params),
-        )
+        from ..research.credit.tiers import sync_tiers
+
+        config = CreditConfig.from_params(params)
+        # A queued task cannot choose a historical date to override current tiers.
+        sync_tiers(self.store, config)
+        rows = leaderboard(self.store, "decisions", None, config)
         return {
             "tiers": [
                 {
                     "key": row["key"],
                     "current": tier_in_force(self.store, row["key"]),
                     "computed": row["tier"],
+                    "interval": row["interval"],
+                    "reliability": row["reliability"],
                 }
                 for row in rows
                 if row["role"] == PORTFOLIO_MANAGER
