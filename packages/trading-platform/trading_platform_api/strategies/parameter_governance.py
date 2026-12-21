@@ -38,7 +38,9 @@ class ParameterGovernanceService:
     ) -> StrategyParameterSnapshot:
         strategy_id = self._strategy_id(strategy_id)
         cleaned = self._validate_parameters(parameters, strategy_id)
-        if active and self._requires_approval(strategy_id):
+        if active and (
+            strategy_id == "discovery_v1" or self._requires_approval(strategy_id)
+        ):
             raise ValueError(
                 f"{strategy_id} parameters become active only through an approved change"
             )
@@ -107,6 +109,10 @@ class ParameterGovernanceService:
         change = self._get_change(change_id)
         if change.status != ParameterChangeStatus.PROPOSED:
             raise ValueError("parameter change is not proposed")
+        if change.strategy_id == "discovery_v1":
+            if not (approved_by or "").strip():
+                raise ValueError("discovery weights require named approval")
+            self._validate_parameters(change.proposed_parameters, change.strategy_id)
         eval_id = None
         if self._requires_approval(change.strategy_id):
             from ..research.evals.golden_eval import comparison_evidence, require_eval
@@ -209,6 +215,10 @@ class ParameterGovernanceService:
     def _validate_parameters(
         self, parameters: dict[str, Any], strategy_id: str = ""
     ) -> dict[str, Any]:
+        if strategy_id == "discovery_v1":
+            from ..ops.discovery import validate_weights
+
+            return validate_weights(parameters)
         if not parameters:
             raise ValueError("parameters are required")
         if self._requires_approval(strategy_id):

@@ -458,12 +458,27 @@ halt trading on reconciliation problems. Use one worker to process the queue.
 | When | Work |
 |---|---|
 | 08:30 | Check worker liveness, safety and quality for each watchlist symbol. With a watchlist, decline stale approvals. |
-| 09:00 | Run the research cycle for the watchlist. |
+| 08:45 | Rank candidates and reserve research slots for holdings and pinned symbols first. |
+| 09:00 | Research the saved daily list. |
 | 09:35 | In `auto`, submit eligible paper approvals, exits first. |
 | 09:45 through close, every 15 minutes | Sync orders, reconcile fills, maintain protective exits, audit unknown orders and scan incidents. |
-| Close + 30 minutes | Ingest watchlist history, collect realized results, settle decisions and generate the daily review. |
-| Saturday 10:00 | Score recent backtests and report task failures. |
-| First trading day at 08:30 | Compare computed Portfolio Manager tiers with tiers in force. |
+| Close + 30 minutes | Refresh candidate and SPY bars, ingest watchlist documents, collect realized results, settle decisions and generate the daily review. |
+| Saturday 10:00 | Run the retrospective, evaluate bounded changes and review discovery performance. |
+| First trading day at 08:30 | Apply supported tier reductions and queue raises for approval. |
+
+The Automation view shows the current level, blockers, research lists and
+weekly results. Set `TRADING_PLATFORM_DISCOVERY_UNIVERSE` to a comma-separated
+symbol list in the worker to expand beyond holdings and the pinned watchlist.
+Until Q.5 supplies the universe, this also opts into post-close event, news,
+social and disclosure collection. Configure vendor access and
+`SEC_EDGAR_USER_AGENT` for SEC data. Missing feeds reduce signal coverage.
+Form 4 filings indicate activity without inferring trade direction.
+
+With prefix `TRADING_PLATFORM_DISCOVERY_`, defaults are `MAX_SLOTS=10`,
+`INITIAL_TOKENS=300000` per run until usage is available, `PRELIST_SIZE=100`,
+`COOLDOWN=5`, `TOP_K=30`, `SWAPS=5` and `MIN_DAYS=5`. The token budget
+can reduce the daily slots. The weekly review scores five-session excess
+returns over SPY for the entire screen, including unselected candidates.
 
 Use `TRADING_PLATFORM_PRE_OPEN_TIME` and `TRADING_PLATFORM_POST_CLOSE_TIME` to
 change cycle and settlement times. The default settlement moves from 16:30 to

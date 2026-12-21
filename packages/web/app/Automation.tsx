@@ -9,6 +9,29 @@ import {
 } from "lucide-react";
 import { getJson, postJson, loadHaltStatus } from "../lib/api";
 
+type Stats = {
+  ic: number | null;
+  stability: number | null;
+  sessions: number;
+  quintiles: Record<string, number>;
+};
+type Screen = {
+  day: string;
+  data: {
+    slots: number;
+    universe_size: number;
+    selected: string[];
+    candidates: {
+      symbol: string;
+      rank: number;
+      score: number;
+      selected: boolean;
+      reason: string;
+      signals: Record<string, number>;
+      alpha?: number;
+    }[];
+  };
+};
 type Job = { at: string; name: string; status?: string };
 type Overview = {
   level: string;
@@ -37,6 +60,11 @@ type Overview = {
 type Report = {
   day: string;
   data: {
+    screen?: {
+      overall: Stats;
+      sources: Record<string, Stats>;
+      replay: { status?: string };
+    };
     settled: number;
     mined: { added: number };
     cases: {
@@ -104,11 +132,13 @@ export default function Automation({
   refresh: () => Promise<void>;
   stamp: string;
 }) {
+  const [screen, setScreen] = useState<Screen | null>();
+  const [date, setDate] = useState("");
   const [info, setInfo] = useState<Overview>();
   const [report, setReport] = useState<Report | null>();
   const [halt, setHalt] = useState<boolean>();
   const [error, setError] = useState("");
-  const [halting,setHalting]=useState(false);
+  const [halting, setHalting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [revision, reload] = useState(0);
   useEffect(() => {
@@ -116,6 +146,14 @@ export default function Automation({
     const fail = (err: unknown) => {
       if (live) setError(String(err));
     };
+    setScreen(undefined);
+    getJson<Screen | null>("/discovery/lists/" + (date || "latest"))
+      .then((v) => {
+        if (live) setScreen(v);
+      })
+      .catch(() => {
+        if (live) setScreen(null);
+      });
     getJson<Overview>("/automation/overview")
       .then((v) => {
         if (live) setInfo(v);
@@ -125,7 +163,10 @@ export default function Automation({
       .then((v) => {
         if (live) setHalt(v.halted);
       })
-      .catch(e=>{if(live)setHalt(undefined);fail(e)});
+      .catch((e) => {
+        if (live) setHalt(undefined);
+        fail(e);
+      });
     getJson<Report | null>("/reports/retrospective")
       .then((v) => {
         if (live) setReport(v);
@@ -134,9 +175,9 @@ export default function Automation({
     return () => {
       live = false;
     };
-  }, [stamp, revision]);
+  }, [stamp, revision, date]);
   async function change(path: string, body: unknown) {
-    const pending=path==="/live/halt"?setHalting:setBusy;
+    const pending = path === "/live/halt" ? setHalting : setBusy;
     pending(true);
     setError("");
     try {
@@ -160,7 +201,12 @@ export default function Automation({
       <section className="panel">
         <h2>
           <Activity />
-          Automation · {halt===undefined?"Halt status unknown":halt?"Trading halted":"Trading enabled"}
+          Automation ·{" "}
+          {halt === undefined
+            ? "Halt status unknown"
+            : halt
+              ? "Trading halted"
+              : "Trading enabled"}
           {info && (
             <span className="badge">
               {info.broker} / {info.level}
@@ -172,7 +218,7 @@ export default function Automation({
             disabled={halting}
             onClick={stop}
           >
-            {halting?"Halting…":halt?"Reassert halt":"Halt trading"}
+            {halting ? "Halting…" : halt ? "Reassert halt" : "Halt trading"}
           </button>
         </h2>
         {error && (
@@ -183,7 +229,7 @@ export default function Automation({
         {info && (
           <>
             <p className="panelNote">
-              {info.reason} �� {info.approved_by || "System"} ��{" "}
+              {info.reason} / {info.approved_by || "System"} /{" "}
               {new Date(info.changed_at).toLocaleString()}
             </p>
             <form
@@ -243,11 +289,11 @@ export default function Automation({
               </h2>
               <p className="panelNote">
                 {info.active.length
-                  ? "Blocking auto �� " + info.active.map(label).join(", ")
+                  ? "Blocking auto / " + info.active.map(label).join(", ")
                   : "No active blockers"}
               </p>
               <p className="panelNote">
-                Trips today ��{" "}
+                Trips today /{" "}
                 {info.trips.flat().map(label).join(", ") || "None"}
               </p>
               <table>
@@ -272,7 +318,7 @@ export default function Automation({
             <section className="panel">
               <h2>
                 <ClipboardCheck />
-                Today �� {info.day}
+                Today / {info.day}
               </h2>
               <p className="loopAmount">{dollars.format(info.used)}</p>
               <p className="panelNote">
@@ -286,7 +332,7 @@ export default function Automation({
               {info.automatic.map((o) => (
                 <details key={o.id}>
                   <summary>
-                    {o.symbol} �� {dollars.format(o.notional)} ��{" "}
+                    {o.symbol} / {dollars.format(o.notional)} /{" "}
                     {o.submitted ? "Submitted" : "Reserved"}
                   </summary>
                   <pre>{JSON.stringify(o.checks, null, 2)}</pre>
@@ -294,17 +340,89 @@ export default function Automation({
               ))}
               {info.held.map((v, i) => (
                 <p key={i} className="panelNote">
-                  {v.proposal_id} �� {label(v.reason)}
+                  {v.proposal_id} / {label(v.reason)}
                 </p>
               ))}
             </section>
           </div>
           <div className="grid two">
-            <Jobs title="Today��s jobs" jobs={info.jobs} />
+            <Jobs title="Today's jobs" jobs={info.jobs} />
             <Jobs title="Next scheduled jobs" jobs={info.next} />
           </div>
         </>
       )}
+      <section className="panel">
+        <h2>Candidate discovery {screen?.day}</h2>
+        <div className="inlineForm">
+          <input
+            type="date"
+            value={date}
+            aria-label="Discovery date"
+            onChange={(e) => setDate(e.target.value)}
+          />
+          <button
+            className="actionButton secondary"
+            onClick={() => setDate("")}
+          >
+            Latest
+          </button>
+        </div>
+        {screen ? (
+          <>
+            <p className="panelNote">
+              {screen.data.selected.length} selected from{" "}
+              {screen.data.universe_size} symbols / {screen.data.slots} slots
+            </p>
+            <div className="loopScroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Rank</th>
+                    <th>Symbol</th>
+                    <th>Score</th>
+                    <th>Decision</th>
+                    <th>Signals</th>
+                    <th>5-day vs SPY</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {screen.data.candidates.map((row) => (
+                    <tr key={row.symbol}>
+                      <td>{row.rank}</td>
+                      <td>
+                        <strong>{row.symbol}</strong>
+                      </td>
+                      <td>{row.score.toFixed(3)}</td>
+                      <td>
+                        {row.selected ? "Selected" : "Skipped"} / {row.reason}
+                      </td>
+                      <td>
+                        {Object.entries(row.signals)
+                          .map(
+                            ([key, value]) =>
+                              label(key) + " " + value.toFixed(3),
+                          )
+                          .join(" / ") || "No observations"}
+                      </td>
+                      <td>
+                        {row.alpha == null
+                          ? "Pending"
+                          : (100 * row.alpha).toFixed(2) + "%"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        ) : (
+          <p className="panelNote">
+            {screen === null
+              ? "No list available for this session."
+              : "Loading screen..."}
+          </p>
+        )}
+      </section>
       <section className="panel">
         <h2>Weekly retrospective {report?.day}</h2>
         {!report ? (
@@ -312,27 +430,69 @@ export default function Automation({
         ) : (
           <>
             <p className="panelNote">
-              {report.data.settled} settled �� {report.data.mined.added} golden
-              candidates ��{" "}
+              {report.data.settled} settled / {report.data.mined.added} golden
+              candidates /{" "}
               {report.data.decision?.status ||
                 report.data.analysis_held ||
                 "No change"}{" "}
               {report.data.decision?.comparison}
             </p>
             <p className="panelNote">
-              Credit �� {report.data.credit.mode} ��{" "}
-              {report.data.credit.history_days} days of history ��{" "}
+              Credit / {report.data.credit.mode} /{" "}
+              {report.data.credit.history_days} days of history /{" "}
               {report.data.credit.paper_streak} passing drill days
             </p>
             {Object.entries(report.data.strategies).map(([id, row]) => (
               <p className="panelNote" key={id}>
-                {id} �� {dollars.format(row.realized)} realized ��{" "}
-                {dollars.format(row.slippage)} slippage �� {row.tokens} tokens
+                {id} / {dollars.format(row.realized)} realized /{" "}
+                {dollars.format(row.slippage)} slippage / {row.tokens} tokens
               </p>
             ))}
+            {report.data.screen && (
+              <>
+                <p className="panelNote">
+                  Screen performance over twelve weeks / Weight replay{" "}
+                  {report.data.screen.replay.status || "awaiting data"}
+                </p>
+                <div className="loopScroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Signal</th>
+                        <th>Sessions</th>
+                        <th>Rank IC</th>
+                        <th>Stability</th>
+                        <th>Excess returns by quintile</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {Object.entries({
+                        overall: report.data.screen.overall,
+                        ...report.data.screen.sources,
+                      }).map(([name, stat]) => (
+                        <tr key={name}>
+                          <td>{name}</td>
+                          <td>{stat.sessions}</td>
+                          <td>{stat.ic?.toFixed(3) ?? "-"}</td>
+                          <td>{stat.stability?.toFixed(3) ?? "-"}</td>
+                          <td>
+                            {Object.entries(stat.quintiles)
+                              .map(
+                                ([q, v]) =>
+                                  "Q" + q + " " + (v * 100).toFixed(2) + "%",
+                              )
+                              .join(" / ") || "-"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
             {report.data.cases.map((c, i) => (
               <p className="panelNote" key={i}>
-                {c.event || "Loss"} �� {c.reason ?? c.loss} {c.explanation}
+                {c.event || "Loss"} / {c.reason ?? c.loss} {c.explanation}
               </p>
             ))}
           </>

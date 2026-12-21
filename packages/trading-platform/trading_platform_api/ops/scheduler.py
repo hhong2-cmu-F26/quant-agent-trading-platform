@@ -38,6 +38,7 @@ class ScheduleConfig:
     pre_open: time = time(9, 0)
     post_close: time | None = None  # Default follows the session close.
     analysts: tuple[str, ...] | None = None
+    universe: tuple[str, ...] = ()
 
     @classmethod
     def from_env(cls) -> "ScheduleConfig":
@@ -54,6 +55,11 @@ class ScheduleConfig:
         post_close = os.getenv("TRADING_PLATFORM_POST_CLOSE_TIME")
         return cls(
             watchlist=watchlist,
+            universe=tuple(
+                s.strip().upper()
+                for s in os.getenv("TRADING_PLATFORM_DISCOVERY_UNIVERSE", "").split(",")
+                if s.strip()
+            ),
             analysts=analysts or None,
             pre_open=time.fromisoformat(
                 os.getenv("TRADING_PLATFORM_PRE_OPEN_TIME", "09:00")
@@ -76,8 +82,21 @@ class ScheduleConfig:
             )
         if local.time() < close:
             jobs.extend(self._prepare(close))
-        if self.watchlist:
-            payload = {"watchlist": list(self.watchlist)}
+        if local.time() < close:
+            jobs.append(
+                ScheduledJob(
+                    "discovery",
+                    min(self.pre_open, time(8, 45)),
+                    "discovery.run",
+                    {
+                        "watchlist": list(self.watchlist),
+                        "universe": list(self.universe),
+                    },
+                    until=close,
+                )
+            )
+        if self.watchlist or self.universe or local.time() < close:
+            payload = {"discovery": True}
             if self.analysts:
                 payload["analysts"] = list(self.analysts)
             jobs.append(
@@ -129,6 +148,18 @@ class ScheduleConfig:
 
     def _settle(self, at, day):
         jobs = []
+        jobs.append(
+            ScheduledJob(
+                "screen_bars",
+                at,
+                "market_data.ingest_bars",
+                {
+                    "symbols": sorted(set(self.universe + self.watchlist)),
+                    "lookback_days": 410,
+                    "end": day.isoformat(),
+                },
+            )
+        )
         if self.watchlist:
             for source in ("news", "fundamentals", "relations"):
                 name = f"ingest_{source}"
@@ -152,6 +183,12 @@ class ScheduleConfig:
                 ScheduledJob("daily_review", at, "daily_review.generate"),
             ]
         )
+        if self.universe:
+            jobs.append(
+                ScheduledJob(
+                    "screen_feeds", at, "discovery.collect", {"day": day.isoformat()}
+                )
+            )
         return jobs
 
 

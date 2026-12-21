@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from ..trading.order_sync import BrokerOrderSyncService
@@ -35,6 +35,7 @@ class PipelineConfig:
     benchmark: str = "SPY"
     ingest_lookback_days: int = 400
     abort_on_safety_errors: bool = True
+    selection: dict = field(default_factory=dict)
 
 
 class PipelineService:
@@ -174,7 +175,15 @@ class PipelineService:
         step = "research"
         try:
             run = self.research.analyze(
-                symbol, trade_date, RunOptions(analysts=analysts, agent_id=agent_id)
+                symbol,
+                trade_date,
+                RunOptions(
+                    analysts=analysts,
+                    agent_id=agent_id,
+                    selection=self.config.selection.get(
+                        symbol, {"reason": "manual watchlist"}
+                    ),
+                ),
             )
             result.update(research_run_id=run.id, rating=run.rating)
 

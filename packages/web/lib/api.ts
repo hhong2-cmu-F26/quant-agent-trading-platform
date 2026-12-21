@@ -292,6 +292,7 @@ export type StrategyParameterChange = {
 };
 
 export type ResearchRun = {
+  selection?: { reason:string; signals?:Record<string, number> };
   id: string;
   symbol: string;
   trade_date: string;

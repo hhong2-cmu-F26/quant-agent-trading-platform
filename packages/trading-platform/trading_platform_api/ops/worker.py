@@ -135,7 +135,7 @@ class AgentTaskWorker:
             if processed >= limit:
                 break
             if (
-                task.kind == "pipeline.run_cycle"
+                task.kind in {"pipeline.run_cycle", "discovery.run"}
                 and worker_status(self.store)["cycles_blocked"]
             ):
                 continue
@@ -277,8 +277,17 @@ class MarketDataTaskHandlers:
         self._documents = documents
 
     def ingest_bars(self, task: AgentTask) -> dict[str, Any]:
+        if task.payload.get("schedule_job") == "screen_bars":
+            symbols = set(task.payload["symbols"])
+            for report in self.store.loop_reports("discovery")[:6]:
+                symbols.update(r["symbol"] for r in report.data["candidates"])
+            if not symbols:
+                return {"skipped": "no candidates"}
+            symbols = sorted(symbols | {"SPY"})
+        else:
+            symbols = self._symbols(task)
         return self.ingestion.ingest(
-            self._symbols(task),
+            symbols,
             start=task.payload.get("start"),
             end=task.payload.get("end"),
             lookback_days=int(task.payload.get("lookback_days", 365)),
@@ -294,6 +303,11 @@ class MarketDataTaskHandlers:
                 ),
             )
         return self._documents
+
+    def collect_screen(self, task):
+        from ..data.discovery_feeds import collect
+
+        return collect(self.documents(), task.payload["day"])
 
     def ingest_news(self, task: AgentTask) -> dict[str, Any]:
         return {
@@ -730,6 +744,9 @@ class ResearchTaskHandlers:
         return weekly(self.research, task, self.settle_decisions)
 
     def settle_decisions(self, task: AgentTask) -> dict[str, Any]:
+        from .screen import settle
+
+        settle(self.research.store, utc_now())
         if self.research.memory is None:
             raise ValueError("decision memory is disabled")
         settled = self.research.memory.settle_pending(task.payload.get("symbol"))
@@ -905,7 +922,63 @@ class PipelineTaskHandlers:
     def __init__(self, pipeline: "PipelineService"):
         self.pipeline = pipeline
 
+    def discover(self, task):
+        from .discovery import discover
+        from .scheduler import ScheduleConfig, NEW_YORK
+
+        if (
+            task.payload.get("schedule_date")
+            and task.payload["schedule_date"]
+            != utc_now().astimezone(NEW_YORK).date().isoformat()
+        ):
+            return {"skipped": "outside session date"}
+        from uuid import NAMESPACE_URL, uuid5
+
+        config = ScheduleConfig.from_env()
+        day = task.payload.get("schedule_date")
+        slot = uuid5(NAMESPACE_URL, f"schedule/{day}/discovery")
+        if day and task.id == f"task_{slot.hex}":
+            config = ScheduleConfig(
+                watchlist=tuple(task.payload["watchlist"]),
+                universe=tuple(task.payload["universe"]),
+            )
+        return discover(self.pipeline.workflow, config, self.pipeline.ingestion)
+
+    def _selected(self, task):
+        from copy import copy
+        from dataclasses import replace
+        from .scheduler import NEW_YORK
+
+        day = task.payload["trade_date"]
+        if day != utc_now().astimezone(NEW_YORK).date().isoformat():
+            return {"skipped": "outside session date"}
+        report = next(
+            (
+                r
+                for r in self.pipeline.store.loop_reports("discovery")
+                if r.day.isoformat() == day
+            ),
+            None,
+        )
+        if not report:
+            raise ValueError("no discovery list for the scheduled session")
+        if not report.data["selected"]:
+            return {"skipped": "no research slots"}
+        pipeline = copy(self.pipeline)
+        selection = {r["symbol"]: r for r in report.data["candidates"] if r["selected"]}
+        pipeline.config = replace(
+            pipeline.config, max_symbols=report.data["slots"], selection=selection
+        )
+        return pipeline.run_cycle(
+            report.data["selected"],
+            agent_id=task.agent_id,
+            trade_date=day,
+            analysts=task.payload.get("analysts"),
+        )
+
     def run_cycle(self, task: AgentTask) -> dict[str, Any]:
+        if task.payload.get("discovery"):
+            return self._selected(task)
         watchlist = task.payload.get("watchlist") or task.payload.get("symbols")
         if not isinstance(watchlist, list):
             raise ValueError("payload.watchlist must be a list of symbols")
@@ -948,6 +1021,11 @@ class ParameterGovernanceTaskHandlers:
         change_id = str(task.payload.get("change_id") or "").strip()
         if not change_id:
             raise ValueError("payload.change_id is required")
+        proposed = self.service.store.get_parameter_change(change_id)
+        if proposed and proposed.strategy_id == "discovery_v1":
+            raise ValueError(
+                "discovery weights require operator approval or weekly replay"
+            )
         change = self.service.approve(change_id, approved_by=task.agent_id)
         snapshot = self.service.active_snapshot(change.strategy_id)
         return {
@@ -1012,6 +1090,7 @@ def _operations_routes(
         "quant.momentum_proposal": quant.momentum_proposal,
         "market_data.ingest_bars": market_data.ingest_bars,
         "market_data.ingest_news": market_data.ingest_news,
+        "discovery.collect": market_data.collect_screen,
         "market_data.ingest_fundamentals": market_data.ingest_fundamentals,
         "market_data.ingest_relations": market_data.ingest_relations,
         "market_data.quality_check": market_data.quality_check,
@@ -1061,6 +1140,7 @@ def _research_routes(
         "research.mine_golden_cases": handlers.mine_golden_cases,
         "research.eval": handlers.eval,
         "pipeline.run_cycle": PipelineTaskHandlers(pipeline).run_cycle,
+        "discovery.run": PipelineTaskHandlers(pipeline).discover,
     }
 
 
