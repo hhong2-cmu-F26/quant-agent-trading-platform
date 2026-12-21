@@ -514,6 +514,11 @@ def test_scheduled_reviews_and_monitor_are_proposal_only(monkeypatch):
         "trading_platform_api.ops.retrospective._explain", lambda *_: {}
     )
     store.save_automation(AutomationState(level="auto"))
+    monkeypatch.setattr(
+        "trading_platform_api.ops.discovery.utc_now",
+        lambda: datetime(2025, 3, 3, 9, 46, tzinfo=NEW_YORK),
+    )
+    monkeypatch.setenv("TRADING_PLATFORM_DISCOVERY_MAX_SLOTS", "0")
     scheduler = Scheduler(store, ScheduleConfig())
     jobs = scheduler.tick(datetime(2025, 3, 3, 9, 45, tzinfo=NEW_YORK))
     jobs.extend(scheduler.tick(datetime(2025, 3, 8, 10, tzinfo=NEW_YORK)))

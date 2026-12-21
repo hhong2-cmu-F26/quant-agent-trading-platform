@@ -25,6 +25,9 @@ def _header(run: ResearchRun) -> str:
         f"- Models: {run.provider}, deep {run.deep_model}, quick {run.quick_model}",
         f"- Analysts: {', '.join(run.analysts)}",
     ]
+    lines.append(f"- Selection: {run.selection.get('reason', 'direct request')}")
+    if run.selection.get("signals"):
+        lines.append(f"- Screen signals: {run.selection['signals']}")
     if run.completed_at:
         lines.append(
             f"- Completed: {run.completed_at:%Y-%m-%d %H:%M:%S} UTC"

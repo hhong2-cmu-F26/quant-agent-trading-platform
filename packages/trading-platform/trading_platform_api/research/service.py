@@ -110,6 +110,7 @@ class RunOptions:
     tools: dict[str, tuple] | None = None
     data_store: Repository | None = None
     credit_agent_id: str | None = None
+    selection: dict[str, Any] | None = None
 
 
 class ResearchService:
@@ -405,6 +406,7 @@ class _Analysis:
             symbol=self.symbol,
             trade_date=self.trade_date,
             agent_id=self.options.agent_id,
+            selection=self.options.selection or {"reason": "direct request"},
             analysts=list(self.config.analysts),
             provider=settings.provider,
             deep_model=settings.deep_model,

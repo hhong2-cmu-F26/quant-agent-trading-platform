@@ -32,11 +32,11 @@ def test_jobs_queue_once_after_their_time():
         "broker.decline_stale_approvals",
     ]
     assert [t.payload["symbol"] for t in prepare[3:5]] == ["AAPL", "MSFT"]
-    assert scheduler.tick(at(3, 8, 59)) == []
+    assert [t.kind for t in scheduler.tick(at(3, 8, 59))] == ["discovery.run"]
     first = scheduler.tick(at(3, 9, 1))
     assert [t.kind for t in first] == ["pipeline.run_cycle"]
     assert first[0].payload == {
-        "watchlist": ["AAPL", "MSFT"],
+        "discovery": True,
         "analysts": ["market"],
         "schedule_job": "pre_open_cycle",
         "schedule_until": "2025-03-03T16:00:00",
@@ -58,6 +58,7 @@ def test_jobs_queue_once_after_their_time():
     assert sorted(t.kind for t in scheduler.tick(at(3, 17, 0))) == [
         "broker.realized_results",
         "daily_review.generate",
+        "market_data.ingest_bars",
         "market_data.ingest_fundamentals",
         "market_data.ingest_news",
         "market_data.ingest_relations",
@@ -65,14 +66,14 @@ def test_jobs_queue_once_after_their_time():
     ]
     assert scheduler.tick(at(3, 18, 0)) == []
     assert "pipeline.run_cycle" in {t.kind for t in scheduler.tick(at(4, 15, 0))}
-    assert len(scheduler.tick(at(4, 17, 0))) == 6
+    assert len(scheduler.tick(at(4, 17, 0))) == 7
 
 
 def test_a_pre_open_cycle_is_skipped_after_the_close():
     store, scheduler = make()
     queued = scheduler.tick(at(3, 17, 0))  # the worker first ticks after the close
     assert "pipeline.run_cycle" not in {t.kind for t in queued}
-    assert len(queued) == 7
+    assert len(queued) == 8
     assert scheduler.tick(at(3, 18, 0)) == []
     skipped = [
         e
@@ -93,6 +94,8 @@ def test_weekend_and_empty_watchlist():
     assert [t.kind for t in scheduler.tick(at(4, 9, 30))] == [
         "worker.liveness",
         "live.safety_check",
+        "discovery.run",
+        "pipeline.run_cycle",
     ]
 
 
@@ -159,7 +162,7 @@ def test_scheduler_skips_holidays_and_extra_closures(monkeypatch):
     assert scheduler.tick(good_friday) == []
     monkeypatch.setenv("TRADING_PLATFORM_MARKET_CLOSED_DATES", "2025-01-09")
     assert scheduler.tick(datetime(2025, 1, 9, 17, 0, tzinfo=NEW_YORK)) == []
-    assert len(scheduler.tick(datetime(2025, 1, 10, 17, 0, tzinfo=NEW_YORK))) == 6
+    assert len(scheduler.tick(datetime(2025, 1, 10, 17, 0, tzinfo=NEW_YORK))) == 7
 
 
 def test_tick_command_queues_due_jobs_once(monkeypatch, tmp_path, capsys):
@@ -178,12 +181,12 @@ def test_tick_command_queues_due_jobs_once(monkeypatch, tmp_path, capsys):
     )
 
     assert worker_service.main(["--tick"]) == 0
-    assert "queued=7" in capsys.readouterr().out  # after the close: no pre-open cycle
+    assert "queued=8" in capsys.readouterr().out  # after the close: no pre-open cycle
     assert worker_service.main(["--tick"]) == 0
     assert "queued=0" in capsys.readouterr().out
     assert (
         len(SQLiteStore(tmp_path / "tick.db").list_tasks(status="pending", limit=100))
-        == 7
+        == 8
     )
 
 
@@ -222,7 +225,7 @@ def test_concurrent_ticks_do_not_reset_tasks(tmp_path):
         )
     assert len(store.list_agents()) == 1
     tasks = [t for batch in batches for t in batch]
-    assert len(tasks) == len({t.payload["schedule_job"] for t in tasks}) == 9
+    assert len(tasks) == len({t.payload["schedule_job"] for t in tasks}) == 10
     tasks[0].status = "completed"
     store.save_task(tasks[0])
     assert Scheduler(store, config).tick(at(4, 10, 1)) == []
@@ -236,7 +239,7 @@ def test_expired_jobs_do_not_run_from_backlog(monkeypatch):
     for task in jobs:
         worker.register(task.kind, lambda task: {"ran": True})
     monkeypatch.setattr("trading_platform_api.ops.worker.utc_now", lambda: at(4, 17, 0))
-    assert worker.run_once().failed == 0
+    assert worker.run_once(limit=len(jobs)).failed == 0
     assert all(
         store.get_task(t.id).result == {"skipped": "expired in queue"} for t in jobs
     )

@@ -75,6 +75,27 @@ class LevelRequest(BaseModel):
     reason: str = Field(default="operator", max_length=500, pattern=r"\S")
 
 
+@router.get("/discovery/lists/{day}")
+def discovery_list(day: str):
+    from datetime import date
+
+    try:
+        wanted = None if day == "latest" else date.fromisoformat(day)
+    except ValueError as exc:
+        raise HTTPException(422, "Expected YYYY-MM-DD or latest") from exc
+    report = next(
+        (
+            r
+            for r in wiring.repository.loop_reports("discovery")
+            if not wanted or r.day == wanted
+        ),
+        None,
+    )
+    if not report and wanted:
+        raise HTTPException(404, "No candidate list for this day")
+    return report
+
+
 @router.get("/reports/retrospective")
 def retrospective():
     return next(iter(wiring.repository.loop_reports("retro")), None)

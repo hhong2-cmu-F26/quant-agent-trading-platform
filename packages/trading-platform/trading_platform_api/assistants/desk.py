@@ -121,6 +121,7 @@ def _run_summary(run: Any) -> dict[str, Any]:
         "action": decision.get("action"),
         "proposal_id": run.proposal_id,
         "bridge_outcome": run.bridge_outcome,
+        "selection": run.selection,
         "created_at": run.created_at,
     }
 

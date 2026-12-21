@@ -1849,6 +1849,7 @@ function ResearchDetail({ run }: { run: ResearchRun }) {
         {" | "}
         <a href={researchReportUrl(run.id)} target="_blank" rel="noreferrer">Full report</a>
       </p>
+      {run.selection && <p className="hint">Selection · {run.selection.reason} {Object.entries(run.selection.signals || {}).map(([k,v]) => " / "+k+" "+v.toFixed(3))}</p>}
       {run.analyst_plan && (
         <p className="hint">
           Analysts chosen by the planner: <strong>{run.analyst_plan.analysts.join(", ")}</strong>{" "}

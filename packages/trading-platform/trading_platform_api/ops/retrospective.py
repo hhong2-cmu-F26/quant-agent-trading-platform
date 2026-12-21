@@ -323,6 +323,9 @@ def _weekly(service, task, settle):
             "mined": mined,
         },
     )
+    from .screen import review
+
+    report.data["screen"] = review(store, now)
     _analysis(service, report)
     store.save_loop_report("retro", report)
     store.audit(
