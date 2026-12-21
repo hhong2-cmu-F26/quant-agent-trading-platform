@@ -85,6 +85,13 @@ def automation_status():
     return automation.current(wiring.repository)
 
 
+@router.get("/automation/overview")
+def automation_overview():
+    from ..ops.loop import overview
+
+    return overview(wiring.order_workflow)
+
+
 @router.get("/automation/breakers")
 def automation_breakers():
     return {

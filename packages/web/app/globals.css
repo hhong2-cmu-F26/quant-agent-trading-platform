@@ -499,3 +499,13 @@ h3.panelNote {
   padding-top: 8px;
   margin-top: 8px;
 }
+
+.loop .loopStop { margin-left:auto; background:var(--red); color:white; }
+.loop .inlineForm, .loop h2 { flex-wrap:wrap; }
+.loop .inlineForm input { min-width:155px; }
+.loop .inlineForm select { border:1px solid var(--line); border-radius:6px; padding:6px; }
+.loopScroll { max-height:360px; overflow:auto; }
+.loopAmount { font-size:30px; font-weight:650; margin:16px 16px 0; font-variant-numeric:tabular-nums; }
+.loop details { padding:12px 16px; overflow:auto; }
+.loop summary { cursor:pointer; }
+.loop .panelNote { overflow-wrap:anywhere; }

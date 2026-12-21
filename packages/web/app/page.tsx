@@ -95,7 +95,9 @@ import {
 
 type DashboardData = Awaited<ReturnType<typeof loadDashboardData>>;
 
-const tabs = ["Operations", "Orders", "Broker", "AI Desk", "Ask", "Evals", "Credit", "Triage", "Research", "Audit"] as const;
+import Automation from "./Automation";
+
+const tabs = ["Operations", "Automation", "Orders", "Broker", "AI Desk", "Ask", "Evals", "Credit", "Triage", "Research", "Audit"] as const;
 type Tab = (typeof tabs)[number];
 
 export default function DashboardPage() {
@@ -362,7 +364,8 @@ export default function DashboardPage() {
         )}
       </section>
 
-      {data && (
+      {activeTab === "Automation" && <section className="shell workspace"><Automation refresh={refresh} stamp={updatedAt}/></section>}
+      {data && activeTab !== "Automation" && (
         <section className="shell workspace">
           {activeTab === "Operations" && <Operations data={data} />}
           {activeTab === "Orders" && (
@@ -629,6 +632,10 @@ function OrderActions({
         Approve
       </button>
     );
+  }
+  if (proposal.status === "approved_for_execution" && proposal.execution_policy?.checks?.paper_automatic) {
+    if (proposal.dispatch_reserved_at) return <span>Check reconciliation</span>;
+    return <button className="tableButton neutral" disabled={busy} onClick={() => onOrderAction(proposal.id, "approve")}>Take over manually</button>;
   }
   if (proposal.status === "approved_for_execution") {
     return (

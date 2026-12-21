@@ -261,3 +261,22 @@ def test_memory_transition_drops_event_on_write_error(monkeypatch):
         auto.trip(store, "incident")
     assert not store.list_audit_events()
     assert auto.current(store) == arm_state
+
+
+def test_daily_overview_and_schedule(flow):
+    from trading_platform_api.ops.loop import overview, upcoming
+    from trading_platform_api.ops.daily_review import DailyReviewService
+
+    arm(flow)
+    auto.trip(flow.store, "drawdown")
+    state = overview(flow)
+    assert state["trips"] == [["drawdown"]]
+    assert state["limits"]["max_daily_loss"] == 100
+    assert (
+        DailyReviewService(flow.store).generate().risk_summary["loop"]["trips"]
+        == state["trips"]
+    )
+    now = datetime(2025, 3, 4, 9, 34, tzinfo=auto.NY)
+    assert upcoming(now, "auto")[0]["name"] == "execute"
+    assert upcoming(now, "propose")[0]["at"] == "Tue 09:45"
+    assert not upcoming(now, "manual")
