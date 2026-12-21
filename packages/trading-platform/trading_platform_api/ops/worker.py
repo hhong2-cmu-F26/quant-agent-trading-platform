@@ -10,7 +10,7 @@ import os
 from datetime import datetime, timedelta
 
 from ..strategies.backtest import (
-    MomentumBacktestConfig,
+    momentum_backtest_config,
     MomentumBacktestEngine,
     backtest_record_from_result,
 )
@@ -431,21 +431,7 @@ class BacktestTaskHandlers:
                 symbol, limit=int(task.payload.get("limit", 500))
             )
 
-        engine = MomentumBacktestEngine(
-            MomentumBacktestConfig(
-                lookback=int(task.payload.get("lookback", 20)),
-                min_momentum=float(task.payload.get("min_momentum", 0.03)),
-                max_volatility=float(task.payload.get("max_volatility", 0.60)),
-                target_notional=float(task.payload.get("target_notional", 500.0)),
-                starting_cash=float(task.payload.get("starting_cash", 100_000.0)),
-                timeframe=str(task.payload.get("timeframe", "1d")),
-                trigger_kind=str(task.payload.get("trigger_kind", "momentum")),
-                risk_level=str(task.payload.get("risk_level", "standard")),
-                out_of_sample_ratio=float(
-                    task.payload.get("out_of_sample_ratio", 0.25)
-                ),
-            )
-        )
+        engine = MomentumBacktestEngine(momentum_backtest_config(task.payload))
         result = engine.run(bars)
         record = self.store.save_backtest(
             backtest_record_from_result(result, engine.config)

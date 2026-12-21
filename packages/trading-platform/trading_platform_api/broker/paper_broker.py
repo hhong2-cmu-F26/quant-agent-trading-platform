@@ -1,17 +1,4 @@
-"""A paper broker that fills orders against stored daily bars.
-
-It keeps cash, positions and orders in a small JSON file so the API process and the
-worker see the same book. Orders fill on the first stored bar dated on or after the
-day they were placed:
-
-* buy limit: fills when the bar's low reaches the limit, at ``min(open, limit)``
-* sell limit: fills when the bar's high reaches the limit, at ``max(open, limit)``
-* market: fills at the bar's open
-
-That is optimistic about queue position and ignores intraday ordering and volume,
-which is acceptable for a dry-run drill and not for estimating slippage. Unfilled
-day orders expire after ``expire_after_days`` bars.
-"""
+"""Paper broker. Ordinary orders use the shared daily fill and cost model."""
 
 from __future__ import annotations
 
@@ -23,6 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from ..strategies.fills import Costs, fill, split
 from .capabilities import SIMULATED
 from .gateway import BrokerGateway, ExitBracket, ProtectiveOrderUpdate
 from ..data.date_window import market_today
@@ -57,12 +45,14 @@ class PaperGateway(BrokerGateway):
     capabilities = SIMULATED
     broker_name = "paper"
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - retain positional compatibility for existing broker factories
         self,
         store: Repository,
         state_path: str | Path,
         starting_cash: float = 100_000.0,
         today=market_today,
+        *,
+        costs: Costs | None = None,
     ):
         from .halt import HaltGuard
 
@@ -73,6 +63,7 @@ class PaperGateway(BrokerGateway):
         self.expire_after_days = self.EXPIRE_AFTER_DAYS
         self.spread_bps = self.SPREAD_BPS
         self._today = today
+        self.costs = costs or Costs()
 
     # -- state ----------------------------------------------------------------
 
@@ -106,16 +97,43 @@ class PaperGateway(BrokerGateway):
         """Load the book and fill or expire every open order the stored bars now decide."""
         with self._book():
             state = self._load()
-            changed = False
+            changed = self._splits(state)
             for order in state["orders"].values():
                 if order["status"] in OPEN:
                     changed |= self._try_fill(state, order)
             for oco in state.setdefault("protective", {}).values():
                 if oco["status"] == ProtectiveOrderStatus.ACTIVE.value:
                     changed |= self._try_exit(state, oco)
+            changed |= self._splits(state)
             if changed:
                 self._save(state)
             return state
+
+    def _splits(self, state):
+        changed = False
+        for symbol, pos in state["positions"].items():
+            since = pos.get("as_of")
+            if not since:
+                continue
+            for bar in self._bars_from(symbol, since, after=True):
+                day = bar.timestamp.date().isoformat()
+                ratio = split(bar)
+                if ratio == 1:
+                    continue
+                pos["quantity"] *= ratio
+                pos["average_price"] /= ratio
+                pos["as_of"] = day
+                for oco in state.get("protective", {}).values():
+                    if (
+                        oco["symbol"] == symbol
+                        and oco["status"] == "active"
+                        and oco["placed_date"] < day
+                    ):
+                        oco["quantity"] *= ratio
+                        for k in ("stop_loss_price", "take_profit_price"):
+                            oco[k] /= ratio
+                changed = True
+        return changed
 
     def _bars_from(self, symbol: str, day: str, after: bool = False):
         return [
@@ -143,10 +161,32 @@ class PaperGateway(BrokerGateway):
                     f"expired unfilled after {self.expire_after_days} bar(s)"
                 )
                 return True
-            price = self._fill_price(order, bar)
-            if price is None:
+            day = bar.timestamp.date().isoformat()
+            key = order["symbol"] + ":" + day
+            used = state.setdefault("participation", {}).get(key, 0)
+            limit = (
+                order.get("limit_price") if order["order_type"] != "market" else None
+            )
+            result = fill(
+                bar, (order["side"], order["quantity"], limit), self.costs, used
+            )
+            if result is None:
                 continue
-            self._apply_fill(state, order, price, bar.timestamp.strftime("%Y-%m-%d"))
+            if (
+                order["side"] == "buy"
+                and result.quantity * result.price + result.fee > state["cash"]
+            ):
+                order.update(status="cancelled", note="cash-only fill declined")
+                return True
+            order["fill_size"] = result.quantity
+            self._apply_fill(state, order, result.price, day)
+            qty = order["filled_quantity"]
+            state["participation"][key] = used + qty
+            order["cost"] = result.cost * qty / result.quantity
+            order["fee"] = result.fee * qty / result.quantity
+            state["cash"] -= order["fee"]
+            if qty < order["quantity"]:
+                order.update(status="cancelled", note="day order remainder cancelled")
             return True
         return False
 
@@ -156,6 +196,8 @@ class PaperGateway(BrokerGateway):
         for bar in self._bars_from(oco["symbol"], oco["placed_date"]):
             day = bar.timestamp.strftime("%Y-%m-%d")
             if day <= oco["placed_date"]:
+                continue
+            if bar.volume <= 0:
                 continue
             if bar.low <= oco["stop_loss_price"]:
                 status, price = (
@@ -192,19 +234,13 @@ class PaperGateway(BrokerGateway):
         return False
 
     @staticmethod
-    def _fill_price(order: dict[str, Any], bar) -> float | None:
-        limit = order.get("limit_price")
-        if order["order_type"] == OrderType.MARKET.value or limit is None:
-            return bar.open
-        if order["side"] == OrderSide.BUY.value:
-            return min(bar.open, limit) if bar.low <= limit else None
-        return max(bar.open, limit) if bar.high >= limit else None
-
-    @staticmethod
     def _apply_fill(
-        state: dict[str, Any], order: dict[str, Any], price: float, day: str
+        state: dict[str, Any],
+        order: dict[str, Any],
+        price: float,
+        day: str,
     ) -> None:
-        qty = order["quantity"]
+        qty = order.get("fill_size", order["quantity"])
         position = state["positions"].setdefault(
             order["symbol"], {"quantity": 0.0, "average_price": 0.0}
         )
@@ -212,6 +248,7 @@ class PaperGateway(BrokerGateway):
             cost = position["quantity"] * position["average_price"] + qty * price
             position["quantity"] += qty
             position["average_price"] = cost / position["quantity"]
+            position["as_of"] = day
             state["cash"] -= qty * price
         else:
             # A long-only book: a sell never fills past the shares held, so two sells
@@ -241,9 +278,20 @@ class PaperGateway(BrokerGateway):
         bars = self.store.list_price_bars(symbol, limit=1)
         return bars[-1].close if bars else None
 
+    def _reserve(self, notional):
+        rate = (
+            self.costs.bps / 10000
+            if self.costs.model == "bps"
+            else self.costs.price_impact * self.costs.participation**2
+        )
+        return notional * (1 + rate)
+
     def _reserved_cash(self, state: dict[str, Any]) -> float:
         return sum(
-            o["quantity"] * (o.get("limit_price") or self._last_close(o["symbol"]) or 0)
+            self._reserve(
+                o["quantity"]
+                * (o.get("limit_price") or self._last_close(o["symbol"]) or 0)
+            )
             for o in state["orders"].values()
             if o["status"] in OPEN and o["side"] == OrderSide.BUY.value
         )
@@ -325,7 +373,7 @@ class PaperGateway(BrokerGateway):
         approved = True
         if proposal.side == OrderSide.BUY:
             available = state["cash"] - self._reserved_cash(state)
-            if notional > available:
+            if self._reserve(notional) > available:
                 approved = False
                 warnings.append(
                     f"insufficient paper buying power: need {notional:.2f}, have {available:.2f}"

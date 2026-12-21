@@ -618,10 +618,9 @@ strategy.score_backtests
 
 Strategy Scores shows a one-sided randomization p-value (999 seeded draws),
 a 95% percentile bootstrap Sharpe interval and positive test windows out of
-three expanding-history folds. The starter momentum replay uses the next
-open as a proxy, keeps quantity fixed when randomizing entry dates and
-liquidates at the last close. Its single round trip remains unproven pending
-realistic fills and repeated trades. Research replays shuffle ratings within
+three expanding-history folds. The starter momentum replay uses next-session
+limits and marks its open position at the final close. A single entry
+remains unproven. Research replays shuffle ratings within
 each symbol and report unannualized directional alpha diagnostics by decision
 date. These overlapping observations cannot establish portfolio performance.
 
@@ -647,6 +646,39 @@ to 40 returns. These figures are descriptive.
 above to compare the configured server with the live adapter. Proposals
 default to `instrument=equity`. Options and CN equities are unsupported.
 Adapter support never grants permission to submit.
+
+## US momentum simulation
+
+`POST /backtests/ranked-momentum` reads stored session bars only. Supply
+`start`, `end` (YYYY-MM-DD) and optionally `symbols`, `starting_cash`,
+`top_n`, `min_price`, `max_volatility` and `costs`. Load SPY and at least
+253 prior sessions for each candidate. The first trading day of each month
+uses the preceding close, ranks the most liquid 500 names above $5 by
+12-1 momentum and targets equal weights in the top decile. Orders are
+limited by risk caps and available cash. Unfilled day balances expire.
+
+Both momentum backtests and ordinary paper orders use 5 basis points by
+default. For a backtest, set `costs` to e.g.
+`{"model":"volume_share","participation":0.025,"price_impact":0.1}`.
+Limits bind the fill price. Residual impact is booked as a fee. A zero-volume
+bar cannot fill. Features adjust for known splits through the signal date.
+Trades keep their original prices, holdings change units at a split and the
+final valuation is a mark. Turnover is gross traded value divided by starting
+equity. Dividends are excluded. Compare with SPY and mean same-window
+starter-strategy return. Stale marks, insufficient completed positions or
+uncontrolled survivorship prevent promotion.
+
+Use `POST /quant/ranked-momentum/shadow?day=YYYY-MM-DD` with a universe
+configuration to preview a rebalance against a synced account. It places no
+orders. The paper route `POST /quant/ranked-momentum/paper` requires
+`agent_id` and `backtest_id` query parameters, a dedicated mandated paper
+account, a matching proven run and the current first session. It creates
+individual proposals for normal review. Live ranked execution is disabled.
+
+Add `restricted_symbols` to the mandate for symbols barred on both ordinary
+buys and sells. Existing protective exits remain available. Opening buys
+must fit cash and equity including outstanding reservations regardless of
+margin buying power.
 
 ## Run Frontend
 

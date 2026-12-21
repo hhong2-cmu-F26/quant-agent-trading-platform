@@ -103,7 +103,7 @@ def test_a_sell_never_fills_past_the_shares_held(paper):
     assert statuses == ["cancelled", "filled"]
     account = run(gateway.get_account())
     assert account.cash == pytest.approx(
-        10_000 - 10 * 100 + 10 * 100
+        10_000 - 10 * 100 * 1.0005 + 10 * 100 * 0.9995
     )  # only ten shares sold
     assert run(gateway.get_positions()) == []
 

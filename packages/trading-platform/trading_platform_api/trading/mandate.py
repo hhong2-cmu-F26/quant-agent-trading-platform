@@ -54,6 +54,7 @@ class Consent(Policy):
 
 
 class Mandate(Policy):
+    restricted_symbols: tuple[str, ...] = ()
     max_trades_per_day: int = Field(ge=0)
     max_total_exposure: float = Field(ge=0)
     allowed_instruments: tuple[Literal["equity"], ...]
@@ -163,6 +164,7 @@ class MarketSnapshot:
     quote: float | None = None
     gross: float = 0
     external: float = 0
+    account: object | None = None
 
 
 def _external_amount(row, side):
@@ -283,6 +285,16 @@ def check_dispatch(broker, proposal=None):
         raise MandateRefusal("mandate.max_trades_per_day: session changed")
 
 
+def simulation_policy():
+    path = os.getenv("TRADING_PLATFORM_MANDATE_PATH")
+    if not path:
+        return None
+    try:
+        return Mandate.model_validate_json(Path(path).read_bytes())
+    except (OSError, ValidationError):
+        raise ValueError("mandate.configuration: unreadable or invalid file") from None
+
+
 class MandateGuard:
     def __init__(self, store, broker):
         self.store = store
@@ -343,6 +355,10 @@ class MandateGuard:
             raise MandateRefusal("mandate.allowed_instruments")
         if not _price(order.quantity):
             raise MandateRefusal("mandate.quantity")
+        if order.symbol.strip().upper() in {
+            s.strip().upper() for s in self.policy.restricted_symbols
+        }:
+            raise MandateRefusal("mandate.restricted_symbols")
         # Long-only exits do not consume opening capacity.
         if order.side == OrderSide.SELL:
             return {}
@@ -361,6 +377,20 @@ class MandateGuard:
         )
         if not isfinite(projected) or projected > self.policy.max_total_exposure:
             raise MandateRefusal("mandate.max_total_exposure")
+        balance = market.account if market else self.store.get_account_state()
+        if balance is not None:
+            needed = (
+                pending
+                + order.quantity * order.limit_price
+                + (market.external if market else 0)
+            )
+            if (
+                not _price(balance.cash)
+                or not _price(balance.equity)
+                or needed > balance.cash
+                or projected > balance.equity
+            ):
+                raise MandateRefusal("mandate.leverage: cash or equity exceeded")
         return {"opening_orders_today": count, "projected_gross": projected}
 
     def review(self, order, decision):
@@ -392,6 +422,7 @@ class MandateGuard:
             quote=marks.get(order.symbol),
             gross=_gross(positions, marks),
             external=external,
+            account=await self.broker.get_account(),
         )
 
     def _check_exit(self, order, held):

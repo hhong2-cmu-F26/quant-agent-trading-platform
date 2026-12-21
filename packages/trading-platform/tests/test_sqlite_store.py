@@ -158,5 +158,5 @@ def test_sqlite_store_persists_backtest_records(tmp_path):
 
     reloaded = SQLiteStore(tmp_path / "platform.db")
 
-    assert reloaded.get_backtest(record.id).metrics["trade_count"] == 2
+    assert reloaded.get_backtest(record.id).metrics["trade_count"] == 1
     assert reloaded.list_backtests(symbol="AAPL")[0].id == record.id

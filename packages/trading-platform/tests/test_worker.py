@@ -182,7 +182,7 @@ def test_worker_can_run_momentum_backtest_from_stored_bars():
     assert summary.succeeded == 1
     assert completed.status == "completed"
     assert completed.result["record"]["symbol"] == "AAPL"
-    assert completed.result["result"]["metrics"]["trade_count"] == 2
+    assert completed.result["result"]["metrics"]["trade_count"] == 1
     assert store.get_backtest(completed.result["backtest_id"]) is not None
 
 

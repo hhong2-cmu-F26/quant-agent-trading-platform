@@ -51,62 +51,6 @@ def windows(n):
             yield n * i // 4, n * (i + 1) // 4
 
 
-def momentum(engine, bars, trades, metrics):
-    first = engine.config.lookback
-    cash = engine.config.starting_cash
-    folds = []
-    for start, end in windows(len(bars) - first):
-        lo, hi = first + start, first + end
-        # Parameters are fixed before testing. Start each test flat and warm
-        # features from the training prefix, never the execution bar.
-        pnl = 0
-        for i in range(lo, hi):
-            features = engine.feature_engine.build_snapshot(
-                bars[i - first : i], lookback=first
-            )
-            order = engine.strategy.propose("backtest", features)
-            if order:
-                if order.quantity * bars[i].open <= cash:
-                    pnl = order.quantity * (bars[hi - 1].close - bars[i].open)
-                break
-        folds.append(
-            {
-                "train_end": bars[lo - 1].timestamp.isoformat(),
-                "test_start": bars[lo].timestamp.isoformat(),
-                "test_end": bars[hi - 1].timestamp.isoformat(),
-                "return": pnl / cash,
-            }
-        )
-    if not trades or metrics.rejected_trade_count or metrics.trade_count != 2:
-        return diagnostics([], (0, None), folds)
-    entry = trades[0]
-    qty = entry.quantity
-    equity = cash
-    returns = []
-    for b in bars[first:]:
-        mark = (
-            cash + (b.close - entry.price) * qty
-            if b.timestamp >= entry.timestamp
-            else cash
-        )
-        returns.append(mark / equity - 1)
-        equity = mark
-    # This engine makes one entry and liquidates on the final close. Randomize
-    # only the entry, preserving quantity, cash feasibility and liquidation.
-    prices = [b.open for b in bars[first:] if 0 < b.open * qty <= cash]
-    result = diagnostics(
-        returns,
-        (bars[-1].close - entry.price, lambda rng: bars[-1].close - rng.choice(prices)),
-        folds,
-    )
-    result["basis"] = "daily_portfolio"
-    result["round_trips"] = 1
-    result["limitations"] = ["single round trip", "opening price proxy pending Q.1"]
-    if any(b.split_ratio not in (None, 1) for b in bars):
-        result["limitations"].append("unadjusted split in simulation")
-    return result
-
-
 def decisions(outcomes):
     # Preserve each symbol's buy/sell/hold counts while shuffling decision dates.
     from ..research.evals.evaluation import DIRECTION

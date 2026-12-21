@@ -392,6 +392,7 @@ def bar(day, *ohlc):
         high=h,
         low=low,
         close=c,
+        volume=100000,
     )
 
 

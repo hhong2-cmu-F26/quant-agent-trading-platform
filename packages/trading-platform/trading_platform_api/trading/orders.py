@@ -42,7 +42,9 @@ class OrderWorkflow:
         )
 
     def create_proposal(self, request: OrderProposalCreate) -> OrderProposal:
-        proposal = self._prepare_proposal(request)
+        return self._save_proposal(self._prepare_proposal(request))
+
+    def _save_proposal(self, proposal):
         self.store.add_proposal(proposal)
         self.store.audit(
             "order_proposed", proposal_id=proposal.id, agent_id=proposal.agent_id
@@ -70,6 +72,10 @@ class OrderWorkflow:
     def _prepare_proposal(self, request: OrderProposalCreate) -> OrderProposal:
         if not self.store.get_agent(request.agent_id):
             raise ValueError("agent not found")
+        if request.strategy_id == "ranked_momentum_us_v1":
+            raise ValueError(
+                "ranked momentum requires the validated paper rebalance route"
+            )
         self.broker.capabilities.require(request.instrument)
         proposal = OrderProposal(**request.model_dump())
         proposal.symbol = proposal.symbol.strip().upper()
@@ -202,6 +208,10 @@ class OrderWorkflow:
         self, proposal_id: str, *, automatic: OrderProposal | None = None
     ) -> OrderProposal:
         proposal = self._get(proposal_id)
+        if proposal.strategy_id == "ranked_momentum_us_v1" and (
+            self.broker.broker_name != "paper" or not self.mandate.enabled
+        ):
+            raise ValueError("ranked momentum is paper only")
         if automatic is not None and proposal != automatic:
             raise MandateRefusal("approval_changed")
         if proposal.status != ProposalStatus.APPROVED_FOR_EXECUTION:

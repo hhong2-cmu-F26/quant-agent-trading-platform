@@ -66,12 +66,10 @@ class PortfolioRiskEngine(RiskEngine):
         checks = dict(decision.checks)
 
         account = self.store.get_account_state()
-        if account:
-            checks["buying_power"] = account.buying_power
-            checks["account_equity"] = account.equity
-        else:
-            checks["buying_power"] = None
-            checks["account_equity"] = None
+        checks.update(
+            buying_power=account.buying_power if account else None,
+            account_equity=account.equity if account else None,
+        )
 
         estimated_notional = checks.get("estimated_notional")
         if proposal.side == OrderSide.BUY and estimated_notional is not None:
@@ -79,6 +77,16 @@ class PortfolioRiskEngine(RiskEngine):
             if account and account.buying_power < notional:
                 reasons.append("buy notional exceeds buying power")
 
+            if account and (
+                notional > account.cash
+                or sum(
+                    abs(p.quantity * p.average_price)
+                    for p in self.store.list_positions()
+                )
+                + notional
+                > account.equity
+            ):
+                reasons.append("cash-only leverage limit exceeded")
             current = self.store.get_position(proposal.symbol)
             current_notional = 0.0
             if current:

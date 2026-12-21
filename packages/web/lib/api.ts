@@ -128,6 +128,11 @@ export type ObservationRecord = {
 };
 
 export type StrategyScore = {
+  total_cost: number | null;
+  turnover: number | null;
+  dividends_included: boolean | null;
+  benchmarks: Record<string, number | null>;
+  survivorship: string | null;
   validation_status: "proven" | "unproven";
   validation: {
     basis?: string;

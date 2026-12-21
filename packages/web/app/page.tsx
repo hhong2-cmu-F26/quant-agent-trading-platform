@@ -773,6 +773,7 @@ function Research({ data, onRefresh, onError }: { data: DashboardData; onRefresh
               <th>Score</th>
               <th>Return</th>
               <th>Holdout</th>
+              <th>Costs / turnover</th>
               <th>Validation</th>
               <th>Drawdown</th>
               <th title="Directional calls that beat the benchmark (research backtests)">Hit rate</th>
@@ -788,6 +789,13 @@ function Research({ data, onRefresh, onError }: { data: DashboardData; onRefresh
                 <td>{score.score?.toFixed(2) ?? "-"}</td>
                 <td>{score.return_pct == null ? "-" : `${score.return_pct.toFixed(2)}%`}</td>
                 <td>{score.out_of_sample_return_pct == null ? "-" : `${score.out_of_sample_return_pct.toFixed(2)}%`}</td>
+                <td>
+                  {score.total_cost == null ? "-" : money(score.total_cost)}
+                  {score.turnover != null && <div>{(score.turnover * 100).toFixed(1)}% turnover</div>}
+                  {score.dividends_included === false && <div>Excludes dividends</div>}
+                  {Object.entries(score.benchmarks).map(([key, value]) => <div key={key}>{key} {value == null ? "unavailable" : value.toFixed(2) + "%"}</div>)}
+                  {score.survivorship && <div>Survivorship {score.survivorship}</div>}
+                </td>
                 <td>
                   <details>
                     <summary>{score.validation_status}</summary>

@@ -26,6 +26,7 @@ def bar(day, *ohlc, symbol="AAPL"):
         high=h,
         low=l,
         close=c,
+        volume=100000,
     )
 
 
@@ -67,7 +68,9 @@ def test_buy_limit_fills_on_next_bar_that_trades_through(setup):
     store, gateway, _ = setup
     proposal = place(gateway, order(limit=99.0))
     assert run(gateway.get_equity_order(proposal)).status == "submitted"
-    assert run(gateway.get_account()).buying_power == pytest.approx(10_000 - 990)
+    assert run(gateway.get_account()).buying_power == pytest.approx(
+        10_000 - 990 * 1.0005
+    )
 
     store.save_price_bars(
         [bar(3, 99.5, 100, 98, 99)]
@@ -79,8 +82,8 @@ def test_buy_limit_fills_on_next_bar_that_trades_through(setup):
         and snapshot.filled_quantity == 10
     )
     account = run(gateway.get_account())
-    assert account.cash == pytest.approx(10_000 - 990)
-    assert account.equity == pytest.approx(10_000 - 990 + 10 * 99)
+    assert account.cash == pytest.approx(10_000 - 990 * 1.0005)
+    assert account.equity == pytest.approx(10_000 - 990 * 1.0005 + 10 * 99)
     assert [(p.symbol, p.quantity) for p in run(gateway.get_positions())] == [
         ("AAPL", 10)
     ]
@@ -90,13 +93,15 @@ def test_gap_down_fills_at_open_and_sell_round_trip(setup):
     store, gateway, today = setup
     buy = place(gateway, order(limit=99.0))
     store.save_price_bars([bar(3, 97, 98, 96, 97.5)])
-    assert run(gateway.get_equity_order(buy)).average_fill_price == 97
+    assert run(gateway.get_equity_order(buy)).average_fill_price == pytest.approx(
+        97 * 1.0005
+    )
     today["value"] = "2025-01-06"
     sell = place(gateway, order(side=OrderSide.SELL, limit=100.0))
     store.save_price_bars([bar(6, 99, 101, 98, 100)])
     assert run(gateway.get_equity_order(sell)).average_fill_price == 100
     assert run(gateway.get_positions()) == []
-    assert run(gateway.get_account()).cash == pytest.approx(10_000 + 30)
+    assert run(gateway.get_account()).cash == pytest.approx(10_000 + 30 - 1970 * 0.0005)
 
 
 def test_unfilled_day_order_expires(setup):
@@ -133,7 +138,7 @@ def test_book_is_shared_through_the_state_file(setup, tmp_path):
     store, gateway, today = setup
     place(gateway, order())
     other = PaperGateway(store, tmp_path / "book.json", today=lambda: today["value"])
-    assert run(other.get_account()).buying_power == pytest.approx(10_000 - 990)
+    assert run(other.get_account()).buying_power == pytest.approx(10_000 - 990 * 1.0005)
 
 
 def test_factory_builds_paper_gateway_beside_the_database(tmp_path, monkeypatch):
@@ -192,7 +197,6 @@ def test_paper_fill_reconciles_through_the_order_workflow(setup):
     store.save_price_bars([bar(3, 98.5, 99.5, 98, 99)])
     run(sync.sync_submitted())
     assert store.get_proposal(proposal.id).status == "filled"
-    assert (
-        store.get_position("AAPL").quantity == 2
-        and store.get_position("AAPL").average_price == 98.5
-    )
+    assert store.get_position("AAPL").quantity == 2 and store.get_position(
+        "AAPL"
+    ).average_price == pytest.approx(98.5 * 1.0005)

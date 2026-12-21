@@ -33,7 +33,15 @@ def today():
 
 
 def bar(day):
-    return PriceBar(symbol="AAPL", timestamp=day, open=100, high=101, low=99, close=100)
+    return PriceBar(
+        symbol="AAPL",
+        timestamp=day,
+        open=100,
+        high=101,
+        low=99,
+        close=100,
+        volume=100000,
+    )
 
 
 @pytest.fixture

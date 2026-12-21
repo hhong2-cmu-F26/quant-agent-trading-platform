@@ -181,6 +181,7 @@ class Repository(Protocol):
     def list_positions(self) -> list[PortfolioPosition]: ...
     def save_account_state(self, account: AccountState) -> AccountState: ...
     def get_account_state(self) -> AccountState | None: ...
+    def market_history(self) -> list[PriceBar]: ...
     def save_price_bars(self, bars: list[PriceBar]) -> list[PriceBar]: ...
     def list_price_bars(
         self, symbol: str, limit: int | None = 200, as_of: datetime | None = None
@@ -328,6 +329,9 @@ class RecordStore(ABC):
     @abstractmethod
     def _add_new(self, kind: str, items: list[tuple[str, BaseModel]]) -> int:
         """Store the items whose id is not taken yet; returns how many were added."""
+
+    def market_history(self):
+        return self._list("price_bar", PriceBar)
 
     # -- operations each backend implements ---------------------------------------
 
@@ -801,6 +805,10 @@ class InMemoryStore(RecordStore):
                 table[object_id] = model
                 added += 1
         return added
+
+    def market_history(self):
+        with self._price_bar_lock:
+            return list(self.price_bars.values())
 
     def save_price_bars(self, bars: list[PriceBar]) -> list[PriceBar]:
         normalized = [
