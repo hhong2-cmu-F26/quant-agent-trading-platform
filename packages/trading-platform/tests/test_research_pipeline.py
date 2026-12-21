@@ -122,10 +122,10 @@ def test_cycle_reconciles_after_one_symbols_proposal_fails(monkeypatch, stage):
     if stage == "proposal planning":
         propose = service.bridge.propose
 
-        def fail_aapl_plan(run_id, agent_id):
+        def fail_aapl_plan(run_id, agent_id, **kwargs):
             if store.get_research_run(run_id).symbol == "AAPL":
                 raise TimeoutError("bridge unavailable")
-            return propose(run_id, agent_id)
+            return propose(run_id, agent_id, **kwargs)
 
         monkeypatch.setattr(service.bridge, "propose", fail_aapl_plan)
     else:

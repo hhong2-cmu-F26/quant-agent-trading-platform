@@ -22,6 +22,12 @@ class ReconciliationService:
         self.store = store
 
     def reconcile_order(self, snapshot: BrokerOrderSnapshot):
+        from ..strategies.sleeves import lock
+
+        with lock(self.store):
+            return self._reconcile(snapshot)
+
+    def _reconcile(self, snapshot):
         proposal = self.store.get_proposal(snapshot.proposal_id)
         if not proposal:
             raise ValueError("proposal not found")
@@ -44,9 +50,8 @@ class ReconciliationService:
         if incremental_fill < -1e-12:
             self._mismatch("filled quantity cannot decrease")
 
+        self._increment(proposal, normalized, previous, incremental_fill)
         self.store.save_broker_order(normalized)
-        if incremental_fill > 1e-12 and normalized.average_fill_price is not None:
-            self._apply_fill(normalized, incremental_fill)
 
         proposal.status = self._proposal_status(normalized.status)
         proposal.updated_at = utc_now()
@@ -60,6 +65,29 @@ class ReconciliationService:
             incremental_fill=incremental_fill,
         )
         return proposal
+
+    def _increment(self, proposal, normalized, previous, incremental_fill):
+        if incremental_fill > 1e-12 and normalized.average_fill_price is not None:
+            from ..strategies.sleeves import apply
+
+            cost = normalized.average_fill_price * normalized.filled_quantity
+            if previous:
+                cost -= (previous.average_fill_price or 0) * previous.filled_quantity
+            price = cost / incremental_fill
+            if not isfinite(price) or price <= 0:
+                self._mismatch("invalid incremental fill price")
+            if normalized.side == OrderSide.SELL:
+                current = self.store.get_position(normalized.symbol)
+                if not current or current.quantity + 1e-12 < incremental_fill:
+                    self._mismatch("sell fill exceeds current position")
+            try:
+                apply(self.store, proposal, incremental_fill, price)
+            except ValueError as exc:
+                self._mismatch(str(exc))
+            self._apply_fill(
+                normalized.model_copy(update={"average_fill_price": price}),
+                incremental_fill,
+            )
 
     def _mismatch(self, reason):
         from ..ops.automation import trip

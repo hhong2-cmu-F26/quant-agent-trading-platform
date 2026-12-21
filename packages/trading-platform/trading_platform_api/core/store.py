@@ -131,6 +131,11 @@ class Repository(Protocol):
     ) -> None: ...
     def loop_reports(self, kind: str) -> list[LoopReport]: ...
     def save_loop_report(self, kind: str, report: LoopReport) -> None: ...
+    def registry(self): ...
+    def seed_registry(self, state): ...
+    def save_registry(self, state): ...
+    def sleeve_book(self): ...
+    def save_sleeves(self, book): ...
     def paper_permission(self) -> PaperPermission: ...
     def save_paper_permission(self, entry: PaperPermission) -> None: ...
     def automation_events(self) -> list[dict]: ...
@@ -377,6 +382,25 @@ class RecordStore(ABC):
 
     def save_loop_report(self, kind: str, report: LoopReport) -> None:
         self._put("loop_" + kind, report.day.isoformat(), report)
+
+    def registry(self):
+        from ..strategies.registry import Registry
+
+        return self._get("registry", "us_equity", Registry)
+
+    def seed_registry(self, state):
+        return self._add_new("registry", [("us_equity", state)])
+
+    def save_registry(self, state):
+        self._put("registry", "us_equity", state)
+
+    def sleeve_book(self):
+        from ..strategies.sleeves import SleeveBook
+
+        return self._get("portfolio", "sleeves", SleeveBook)
+
+    def save_sleeves(self, book):
+        self._put("portfolio", "sleeves", book)
 
     def paper_permission(self) -> PaperPermission:
         return (

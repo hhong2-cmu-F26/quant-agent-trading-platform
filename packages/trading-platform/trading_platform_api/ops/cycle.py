@@ -36,6 +36,7 @@ class PipelineConfig:
     ingest_lookback_days: int = 400
     abort_on_safety_errors: bool = True
     selection: dict = field(default_factory=dict)
+    registry_cycle: bool = False
 
 
 class PipelineService:
@@ -72,7 +73,7 @@ class PipelineService:
         symbols = list(
             dict.fromkeys(s.strip().upper() for s in watchlist if s and s.strip())
         )
-        if not symbols:
+        if not symbols and not self.config.registry_cycle:
             raise ValueError("watchlist is empty")
         if len(symbols) > self.config.max_symbols:
             raise ValueError(
@@ -119,10 +120,9 @@ class PipelineService:
             )
             return summary
 
-        for symbol in symbols:
-            summary["results"].append(
-                self._symbol(symbol, agent_id, trade_date, analysts)
-            )
+        from ..strategies.batch import cycle
+
+        summary["results"] = cycle(self, symbols, agent_id, (trade_date, analysts))
 
         summary["steps"]["reconcile"] = self._step(
             lambda: {
@@ -168,9 +168,8 @@ class PipelineService:
             logger.warning("pipeline step failed: %s", exc)
             return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
-    def _symbol(
-        self, symbol: str, agent_id: str, trade_date: str, analysts: list[str] | None
-    ) -> dict[str, Any]:
+    def _symbol(self, symbol, agent_id, session, collect) -> dict[str, Any]:
+        trade_date, analysts = session
         result: dict[str, Any] = {"symbol": symbol}
         step = "research"
         try:
@@ -188,16 +187,15 @@ class PipelineService:
             result.update(research_run_id=run.id, rating=run.rating)
 
             step = "proposal planning"
-            planned = self.bridge.propose(run.id, agent_id=agent_id)
+            planned = self.bridge.propose(run.id, agent_id=agent_id, collect=collect)
             proposal_id = planned.get("proposal_id")
             result.update(
                 action=planned["action"],
                 bridge_reason=planned["reason"],
                 proposal_id=proposal_id,
             )
-            if proposal_id and planned["action"] != "existing":
-                step = "proposal review"
-                result["gates"] = self._review(proposal_id)
+            if collect:
+                collect[-1].result = result
         except Exception as exc:  # noqa: BLE001 - one symbol must not stop the cycle
             result["error"] = f"{step} failed: {type(exc).__name__}: {exc}"
         return result

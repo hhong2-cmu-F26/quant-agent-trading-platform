@@ -84,7 +84,9 @@ def test_sell_with_synced_position():
     store, _, run, _, service = setup(rating="Sell")
     store.save_position(PortfolioPosition(symbol="AAPL", quantity=4, average_price=90))
     store.save_account_state(AccountState(buying_power=0, cash=0, equity=400))
-    assert store.get_proposal(service.propose(run.id)["proposal_id"]).quantity == 4
+    assert (
+        service.propose(run.id)["proposal_id"] is None
+    )  # synced shares belong to manual
 
 
 def test_todays_run_prefers_broker_quote():
@@ -129,6 +131,7 @@ def test_bridge_proposal_passes_the_existing_gates():
         MockRobinhoodGateway(),
         ExecutionPolicy(ExecutionPolicyConfig(allow_auto_submit=False)),
     )
+    store.save_account_state(asyncio.run(workflow.broker.get_account()))
     proposal_id = ResearchBridgeService(workflow).propose(run.id)["proposal_id"]
     assert workflow.risk_review(proposal_id).risk.approved
     assert workflow.protection_review(proposal_id).protection.approved

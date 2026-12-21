@@ -13,7 +13,8 @@ from ..broker.halt import HaltGuard
 from ..assistants.triage.incidents import IncidentService
 from ..core.models import DailyReviewReport, ObservationRecord, ObservationStatus
 from ..ops import automation
-from ..core.models import AutomationLevel, PaperPermission
+from ..core.models import AutomationLevel
+from ..strategies import registry as controls
 from typing import Literal
 from ..ops.liveness import worker_status
 from . import wiring
@@ -37,36 +38,63 @@ def _operator(request: Request):
     return "api:" + (request.client.host if request.client else "operator")
 
 
-class PermissionChange(BaseModel):
-    mode: Literal["off", "paper"]
-    auto_approve: bool = Field(default=False, strict=True)
-    approved_by: str | None = Field(default=None, max_length=128, pattern=r"\S")
-
-
 @router.get("/strategies/registry")
-def paper_registry():
-    return [wiring.repository.paper_permission()]
+def strategy_registry():
+    return controls.describe(wiring.order_workflow)
 
 
-@router.post("/strategies/registry/llm_multi_agent_v1/mode")
-def set_permission(request: Request, body: PermissionChange):
+@router.post("/strategies/registry/{sid}/mode")
+def change_strategy(sid: str, request: Request, body: controls.Change):
+    if body.mode == "live" and not body.backtest_id:
+        raise HTTPException(422, "live promotion requires backtest_id")
+    try:
+        return controls.request_change(
+            wiring.order_workflow, sid, body, _operator(request)
+        )
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+class Approval(BaseModel):
+    approved_by: str = Field(min_length=1, max_length=128, pattern=r"\S")
+
+
+@router.post("/strategies/registry/changes/{change_id}/approve")
+def approve_strategy(change_id: str, request: Request, body: Approval):
+    try:
+        return controls.approve(
+            wiring.order_workflow,
+            change_id,
+            _operator(request) + "/" + body.approved_by,
+        )
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+class Assignment(BaseModel):
+    version: int
+    quantities: dict[str, float]
+
+
+@router.post("/strategies/sleeves/{symbol}")
+def assign_position(symbol: str, body: Assignment, request: Request):
+    from ..strategies.sleeves import assign
+
     actor = _operator(request)
     wf = wiring.order_workflow
-    if body.mode == "off" and body.auto_approve:
-        raise HTTPException(409, "disabled strategies cannot auto-approve")
-    with wf.mandate.reservation_lock():
-        old = wf.store.paper_permission()
-        if body.mode == "paper" and (old.mode == "off" or body.auto_approve):
-            if not body.approved_by or wf.broker.broker_name != "paper":
-                raise HTTPException(
-                    409, "a named approval on the paper broker is required"
+    try:
+        with wf.mandate.reservation_lock():
+            return {
+                "version": assign(
+                    wf.store,
+                    symbol.strip().upper(),
+                    body.quantities,
+                    body.version,
+                    actor,
                 )
-        entry = PaperPermission(**body.model_dump())
-        wf.store.audit(
-            "paper_permission_requested", actor=actor, **entry.model_dump(mode="json")
-        )
-        wf.store.save_paper_permission(entry)
-        return entry
+            }
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 class LevelRequest(BaseModel):

@@ -160,6 +160,7 @@ def _book_version(store):
 @dataclass(frozen=True)
 class MarketSnapshot:
     version: tuple
+    broker_quantity: float | None = None
     held: float = 0
     quote: float | None = None
     gross: float = 0
@@ -198,7 +199,12 @@ def _local_refs(store, order):
             refs.add(proposal.id)
         # The normal sell path cancels its own stops and checks confirmation.
         stop = proposal.protective_order
-        if order.side == OrderSide.SELL and stop and stop.symbol == order.symbol:
+        if (
+            order.side == OrderSide.SELL
+            and stop
+            and stop.symbol == order.symbol
+            and proposal.strategy_id == order.strategy_id
+        ):
             if stop.broker_order_id:
                 ids.add(stop.broker_order_id)
             for link in stop.raw.get("advanced_order_links") or []:
@@ -277,6 +283,12 @@ def check_dispatch(broker, proposal=None):
     if guard.broker is not broker or (proposal is not None and order is not proposal):
         raise MandateRefusal("mandate.authorization: wrong order")
     guard.check_current(account)
+    if order.strategy_id and order.side == "buy":
+        from ..strategies.registry import registry
+
+        spec = registry(guard.store).entries.get(order.strategy_id)
+        if not spec or spec.mode != ("live" if guard.live else "paper"):
+            raise MandateRefusal("registry mode changed")
     if order.automatic_notional is not None:
         from .automatic import recheck
 
@@ -421,13 +433,16 @@ class MandateGuard:
             held = sum(
                 p.quantity for p in positions if p.symbol.upper() == order.symbol
             )
-            return MarketSnapshot(version, held=held - external)
+            return MarketSnapshot(version, held=held - external, broker_quantity=held)
         symbols = {p.symbol.upper() for p in positions if p.quantity} | {order.symbol}
         quotes = await self.broker.get_equity_quotes(sorted(symbols))
         marks = {q.symbol.upper(): q.last_trade_price for q in quotes}
         return MarketSnapshot(
             version,
             quote=marks.get(order.symbol),
+            broker_quantity=sum(
+                p.quantity for p in positions if p.symbol.upper() == order.symbol
+            ),
             gross=_gross(positions, marks),
             external=external,
             account=await self.broker.get_account(),
@@ -457,19 +472,7 @@ class MandateGuard:
         with self.reservation_lock():
             self.check_current(account)
             now = utc_now()
-            current = self.store.get_proposal(order.id)
-            if (
-                not current
-                or current.status != ProposalStatus.APPROVED_FOR_EXECUTION
-                or current != order
-                or current.execution
-                or current.dispatch_reserved_at
-            ):
-                raise MandateRefusal(
-                    "mandate.authorization: already dispatched or changed"
-                )
-            if self.live and not account:
-                raise MandateRefusal("mandate.consent.account: unavailable")
+            self._current_order(order, account)
             self._limits(order, now, market)
             if market.version != _book_version(self.store):
                 raise MandateRefusal(
@@ -477,6 +480,10 @@ class MandateGuard:
                 )
             if order.side == OrderSide.SELL:
                 self._check_exit(order, market.held)
+            from ..strategies.sleeves import guard
+
+            self._ownership(order, market)
+            guard(self, order, market.account)
             if order.execution_policy and order.execution_policy.checks.get(
                 "paper_automatic"
             ):
@@ -497,9 +504,53 @@ class MandateGuard:
         finally:
             _active.reset(token)
 
+    def _ownership(self, order, market):
+        from math import isclose
+        from ..strategies.sleeves import book
+
+        if market.broker_quantity is not None and not isclose(
+            book(self.store).total(order.symbol), market.broker_quantity, abs_tol=1e-8
+        ):
+            raise MandateRefusal(
+                "position_mismatch: account changed, sync and review again"
+            )
+
+    def _current_order(self, order, account):
+        current = self.store.get_proposal(order.id)
+        if (
+            not current
+            or current.status != ProposalStatus.APPROVED_FOR_EXECUTION
+            or current != order
+            or current.execution
+            or current.dispatch_reserved_at
+        ):
+            raise MandateRefusal("mandate.authorization: already dispatched or changed")
+        if self.live and not account:
+            raise MandateRefusal("mandate.consent.account: unavailable")
+
+    async def _simulated(self, order, send):
+        from ..strategies.sleeves import guard
+
+        if not order.strategy_id and order.side == "buy":
+            return await send(order)
+        account = await self.broker.get_account() if order.side == "buy" else None
+        with self.reservation_lock():
+            current = self.store.get_proposal(order.id)
+            if current != order or current.execution or current.dispatch_reserved_at:
+                raise MandateRefusal("already dispatched or changed")
+            guard(self, order, account)
+            order.dispatch_reserved_at = utc_now()
+            self.store.save_proposal(order)
+        try:
+            return await send(order)
+        except (MandateRefusal, TradingHalted):
+            order.dispatch_reserved_at = None
+            self.store.save_proposal(order)
+            raise
+
     async def dispatch(self, order, send):
         if not self.enabled:
-            return await send(order)
+            return await self._simulated(order, send)
         try:
             self.check_current()
             account = await self.broker.account_number() if self.live else None

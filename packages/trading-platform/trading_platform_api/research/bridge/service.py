@@ -46,8 +46,25 @@ class ResearchBridgeService:
             ].close, f"stored_close_{bars[-1].timestamp.date().isoformat()}"
         return None, "none"
 
+    def _collect(self, plan, run, collect):
+        if plan.request:
+            from ...strategies.registry import registry
+            from ...strategies.batch import Intent, observe
+
+            spec = registry(self.store).entries[self.config.strategy_id]
+            intent = Intent(spec, plan.request, run.id, plan.reason)
+            if spec.mode == "off":
+                return {"action": "skip", "reason": "strategy off"}
+            if collect is not None:
+                collect.append(intent)
+                return {"action": plan.action.value, "reason": plan.reason}
+            if spec.mode == "shadow":
+                observe(self.store, intent, run.trade_date)
+                return {"action": "shadow", "reason": plan.reason}
+        return None
+
     def propose(
-        self, research_run_id: str, agent_id: str | None = None
+        self, research_run_id: str, agent_id: str | None = None, *, collect=None
     ) -> dict[str, Any]:
         run = self.store.get_research_run(research_run_id)
         if run is None:
@@ -68,7 +85,9 @@ class ResearchBridgeService:
             raise ValueError("agent_id is required (the run has none)")
 
         price, price_source = self.reference_price(run.symbol, run.trade_date)
-        position = self.store.get_position(run.symbol)
+        from ...strategies.sleeves import book
+
+        position = book(self.store).position(self.config.strategy_id, run.symbol)
         account = self.store.get_account_state()
         params, snapshot_id = active_research_parameters(self.store)
         sizing = sizing_for(self.store, run, CreditConfig.from_params(params))
@@ -83,6 +102,8 @@ class ResearchBridgeService:
             config=apply_bridge(self.config, params),
             sizing=sizing,
         )
+        if early := self._collect(plan, run, collect):
+            return early
         proposal_id, recorded = self.workflow.record_research_plan(
             run.id, plan.request, plan.reason
         )

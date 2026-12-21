@@ -175,7 +175,7 @@ class ProtectiveOrderService:
         ):
             # Only once the sell has settled and the position was synced after it: while
             # the sell is open, a new exit could execute beside it.
-            if self._open_sell(order.symbol):
+            if self._open_sell(order.symbol, order.strategy_id):
                 return False
             position = self.store.get_position(order.symbol)
             return (
@@ -185,7 +185,7 @@ class ProtectiveOrderService:
             )
         return False
 
-    def _open_sell(self, symbol: str) -> bool:
+    def _open_sell(self, symbol: str, strategy_id) -> bool:
         settled = {
             ProposalStatus.FILLED,
             ProposalStatus.CANCELLED,
@@ -193,7 +193,10 @@ class ProtectiveOrderService:
             ProposalStatus.RISK_REJECTED,
         }
         return any(
-            p.side == OrderSide.SELL and p.symbol == symbol and p.status not in settled
+            p.side == OrderSide.SELL
+            and p.symbol == symbol
+            and p.strategy_id == strategy_id
+            and p.status not in settled
             for p in self.store.list_proposals(limit=None)
         )
 
@@ -238,8 +241,14 @@ class ProtectiveOrderService:
             if previous.status == ProtectiveOrderStatus.CANCELLED:
                 filled = min(filled, previous.quantity)
             # Protect what is still held: a partial sell may have sold some of the fill.
-            position = self.store.get_position(proposal.symbol)
-            if position is not None:
+            from ..strategies.sleeves import book
+
+            position = book(self.store).position(proposal.strategy_id, proposal.symbol)
+            if (
+                self.store.get_position(proposal.symbol)
+                or self.store.sleeve_book()
+                or proposal.strategy_id
+            ):
                 filled = min(filled, position.quantity)
         fill_price = (
             (snapshot.average_fill_price if snapshot else None)
@@ -358,6 +367,21 @@ class ProtectiveOrderService:
                 )
         return {"changed": changed}
 
+    def check_exit_fills(self, sell):
+        for proposal in self.store.list_proposals(limit=None):
+            order = proposal.protective_order
+            if (
+                order
+                and proposal.strategy_id == sell.strategy_id
+                and order.symbol == sell.symbol
+                and order.status in FILLED
+                and order.updated_at > (sell.broker_reviewed_at or sell.created_at)
+            ):
+                self._invalidate_sell_review(sell)
+                raise ValueError(
+                    "protective exit filled, refresh positions and review the sell again"
+                )
+
     async def cancel_for_exit(
         self, sell: OrderProposal, interrupted: list[OrderProposal] | None = None
     ) -> list[str]:
@@ -365,7 +389,11 @@ class ProtectiveOrderService:
         cancelled = []
         for proposal in self.store.list_proposals(limit=None):
             order = proposal.protective_order
-            if order is None or order.symbol != sell.symbol:
+            if (
+                proposal.strategy_id != sell.strategy_id
+                or order is None
+                or order.symbol != sell.symbol
+            ):
                 continue
             if not self._is_open(order):
                 if order.status in FILLED and order.updated_at > (
@@ -517,6 +545,11 @@ class ProtectiveOrderService:
         event: str = "protective_order_recorded",
     ) -> ProtectiveOrder:
         order.updated_at = utc_now()
+        order.strategy_id = proposal.strategy_id
+        if order.status in FILLED:
+            from ..strategies.sleeves import protective_fill
+
+            protective_fill(self.store, proposal, order)
         proposal.protective_order = order
         proposal.updated_at = utc_now()
         self.store.save_proposal(proposal)

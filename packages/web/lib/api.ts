@@ -33,6 +33,7 @@ export type PortfolioPosition = {
 };
 
 export type OrderProposal = {
+  cross_strategies?: string[];
   execution_policy?: { checks?: { paper_automatic?: boolean } } | null;
   dispatch_reserved_at?: string | null;
   id: string;

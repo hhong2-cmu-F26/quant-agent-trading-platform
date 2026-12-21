@@ -62,10 +62,14 @@ class ParameterGovernanceService:
         )
         return snapshot
 
-    def propose(self, draft: StrategyParameterChange) -> StrategyParameterChange:
+    def propose(
+        self, draft: StrategyParameterChange, *, registry=False
+    ) -> StrategyParameterChange:
         """Validate and save a proposed change: its strategy, parameters, rationale,
         evidence and proposer; it is saved as proposed whatever status it carries."""
         strategy_id = self._strategy_id(draft.strategy_id)
+        if strategy_id.startswith("registry/") != registry:
+            raise ValueError("use the registry change endpoint")
         cleaned = self._validate_parameters(draft.proposed_parameters, strategy_id)
         change = self.store.save_parameter_change(
             draft.model_copy(
@@ -104,11 +108,13 @@ class ParameterGovernanceService:
             return self._approve(change_id, approved_by=approved_by)
 
     def _approve(
-        self, change_id: str, *, approved_by: str | None = None
+        self, change_id: str, *, approved_by: str | None = None, registry=False
     ) -> StrategyParameterChange:
         change = self._get_change(change_id)
         if change.status != ParameterChangeStatus.PROPOSED:
             raise ValueError("parameter change is not proposed")
+        if change.strategy_id.startswith("registry/") and not registry:
+            raise ValueError("use authenticated registry approval")
         if change.strategy_id == "discovery_v1":
             if not (approved_by or "").strip():
                 raise ValueError("discovery weights require named approval")

@@ -27,10 +27,12 @@ class OrderWorkflow:
         execution_policy: ExecutionPolicy | None = None,
     ):
         self.store = store
+        from ..strategies.registry import registry
+
+        registry(store, broker.broker_name)
         self.risk = risk
         self.mandate = MandateGuard(store, broker)
         self.broker = broker
-        self.mandate.workflow = self
         broker.automation_mandate = self.mandate
         broker.halt_guard = HaltGuard(store, broker.broker_name)
         self.execution_policy = execution_policy or ExecutionPolicy()
@@ -56,10 +58,13 @@ class OrderWorkflow:
         run_id: str,
         request: OrderProposalCreate | None,
         outcome: str,
+        *,
+        crosses=(),
     ) -> tuple[str | None, bool]:
         proposal = self._prepare_proposal(request) if request is not None else None
         if proposal is not None:
             proposal.research_run_id = run_id
+            proposal.cross_strategies = list(crosses)
         proposal_id, recorded = self.store.record_research_plan(
             run_id, proposal, outcome
         )
@@ -72,10 +77,19 @@ class OrderWorkflow:
     def _prepare_proposal(self, request: OrderProposalCreate) -> OrderProposal:
         if not self.store.get_agent(request.agent_id):
             raise ValueError("agent not found")
-        if request.strategy_id == "ranked_momentum_us_v1":
+        if request.strategy_id in {
+            "ranked_momentum_us_v1",
+            "ranked_momentum_llm_review_v1",
+        }:
             raise ValueError(
                 "ranked momentum requires the validated paper rebalance route"
             )
+        if request.strategy_id:
+            from ..strategies.registry import registry
+
+            spec = registry(self.store).entries.get(request.strategy_id)
+            if not spec or (request.side == "buy" and spec.mode in ("shadow", "off")):
+                raise ValueError("strategy is not enabled for proposals")
         self.broker.capabilities.require(request.instrument)
         proposal = OrderProposal(**request.model_dump())
         proposal.symbol = proposal.symbol.strip().upper()
@@ -85,6 +99,13 @@ class OrderWorkflow:
         proposal = self._get(proposal_id)
         self.broker.capabilities.require(proposal.instrument)
         decision = self.risk.review(proposal)
+        from ..strategies.sleeves import guard
+
+        try:
+            guard(self.mandate, proposal)
+        except MandateRefusal as exc:
+            decision.approved = False
+            decision.reasons.append(str(exc))
         self.mandate.review(proposal, decision)
         proposal.risk = decision
         proposal.status = (
@@ -208,14 +229,19 @@ class OrderWorkflow:
         self, proposal_id: str, *, automatic: OrderProposal | None = None
     ) -> OrderProposal:
         proposal = self._get(proposal_id)
-        if proposal.strategy_id == "ranked_momentum_us_v1":
-            raise ValueError(
-                "ranked dispatch awaits registry and capital allocation (R.1 and R.2)"
-            )
+        if proposal.strategy_id in {
+            "ranked_momentum_us_v1",
+            "ranked_momentum_llm_review_v1",
+        }:
+            from ..strategies.sleeves import guard
+
+            guard(self.mandate, proposal)
         if automatic is not None and proposal != automatic:
             raise MandateRefusal("approval_changed")
         if proposal.status != ProposalStatus.APPROVED_FOR_EXECUTION:
             raise ValueError("proposal must be approved for execution")
+        if proposal.side == OrderSide.SELL:
+            self.protective.check_exit_fills(proposal)
         if not proposal.execution_policy or not proposal.execution_policy.approved:
             raise ValueError("proposal must have approved execution policy")
         marked = bool(proposal.execution_policy.checks.get("paper_automatic"))

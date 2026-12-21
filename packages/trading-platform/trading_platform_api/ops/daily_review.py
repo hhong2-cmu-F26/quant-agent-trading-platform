@@ -1,4 +1,5 @@
 from __future__ import annotations
+from ..strategies.outcomes import breakdown
 
 from .automation import current, NY
 from .loop import day_summary
@@ -115,6 +116,7 @@ class DailyReviewService:
             performance_summary={
                 **self._performance_summary(backtests),
                 "agent_credit": self._credit(report_day),
+                "by_market": breakdown(self.store, report_day, proposals, observations),
             },
             anomalies=[
                 *(
