@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from .automation import current
+from .automation import current, NY
+from .loop import day_summary
+from ..core.models import utc_now
 
 import os
 from collections import Counter
@@ -59,7 +61,7 @@ class DailyReviewService:
             if record.status == ObservationStatus.OBSERVING
         ]
 
-        report_day = report_date or date.today()
+        report_day = report_date or utc_now().astimezone(NY).date()
         halt = HaltGuard(self.store).status()
         worker = worker_status(self.store)
         report = DailyReviewReport(
@@ -94,6 +96,7 @@ class DailyReviewService:
                 "costs": self._costs(report_day),
             },
             risk_summary={
+                "loop": day_summary(self.store, report_day),
                 "automation": current(self.store).model_dump(mode="json"),
                 "trading_halt": halt,
                 "worker_liveness": worker,

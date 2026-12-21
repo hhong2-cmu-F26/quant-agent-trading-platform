@@ -33,6 +33,8 @@ export type PortfolioPosition = {
 };
 
 export type OrderProposal = {
+  execution_policy?: { checks?: { paper_automatic?: boolean } } | null;
+  dispatch_reserved_at?: string | null;
   id: string;
   agent_id: string;
   symbol: string;
@@ -383,7 +385,7 @@ export function researchReportUrl(runId: string): string {
   return `${API_BASE_URL}/research/runs/${encodeURIComponent(runId)}/report`;
 }
 
-async function getJson<T>(path: string): Promise<T> {
+export async function getJson<T>(path: string): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, { cache: "no-store" });
   if (!response.ok) {
     throw new Error(`${response.status} ${response.statusText}`);
@@ -399,7 +401,7 @@ function apiToken(): string | undefined {
   return stored || process.env.NEXT_PUBLIC_API_TOKEN || undefined;
 }
 
-async function postJson<T>(path: string, body: unknown): Promise<T> {
+export async function postJson<T>(path: string, body: unknown): Promise<T> {
   const token = apiToken();
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "POST",
