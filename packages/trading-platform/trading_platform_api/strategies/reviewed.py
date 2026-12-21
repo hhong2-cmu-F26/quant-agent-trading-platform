@@ -82,7 +82,7 @@ def _config(wf, spec):
     if not record or record.strategy_id != spec.strategy_id:
         raise ValueError("missing registry evidence")
     cfg = UniverseConfig(
-        **{k: v for k, v in record.config.items() if k in UniverseConfig.model_fields}
+        **{k: v for k, v in record.config.items() if k in UniverseConfig().model_dump()}
     )
     if wf.broker.broker_name == "paper" and wf.broker.costs != cfg.costs:
         raise ValueError("paper costs differ from approved record")
@@ -119,6 +119,27 @@ def _shadow(wf, cfg, day, version):
     return orders(data, day, book, rows)
 
 
+def _limits(wf, cfg, spec, day):
+    if spec.mode == "shadow":
+        return None
+    policy = simulation_policy()
+    data = history(wf.store, cfg, previous(day))
+    book = ranked._portfolio(wf, cfg, policy, spec)
+    rows = factors(data, day, cfg, policy)
+    if not rows:
+        raise ValueError("no eligible universe")
+    return {s: q for s, q, _ in orders(data, day, book, rows)}
+
+
+def _bounded(order, limits):
+    if limits is None:
+        return order
+    delta = limits.get(order.symbol, 0)
+    if not delta or (delta > 0) != (order.side == "buy"):
+        return None
+    return order.model_copy(update={"quantity": min(abs(delta), order.quantity)})
+
+
 def candidates(pipeline, entries, day, agent):
     wf = pipeline.workflow
     source, combined = entries[RANKED], entries[COMBINED]
@@ -134,6 +155,7 @@ def candidates(pipeline, entries, day, agent):
         return
     if combined.mode != "shadow" and _config(wf, combined) != cfg:
         raise ValueError("reviewed and source configurations differ")
+    limits = _limits(wf, cfg, combined, day)
     report = next(
         (r for r in wf.store.loop_reports("candidate_reviews") if r.day == day), None
     )
@@ -152,7 +174,9 @@ def candidates(pipeline, entries, day, agent):
             o.limit_price,
         ):
             raise ValueError("source changed since review")
-        yield Intent(combined, o, d["run"], d["reason"], d["veto"])
+        bounded = o if d["veto"] else _bounded(o, limits)
+        if bounded:
+            yield Intent(combined, bounded, d["run"], d["reason"], d["veto"])
 
 
 def _comparison(days, base, book, limitations):

@@ -237,7 +237,9 @@ class Scheduler:
                 watchlist=tuple(research.universe),
                 analysts=tuple(research.analysts),
             )
-        active = any(due(e, local.date()) for e in entries.values())
+        active = any(
+            due(e, local.date()) for e in entries.values() if not e.candidate_source
+        )
         return [
             job
             for job in config.jobs(local)

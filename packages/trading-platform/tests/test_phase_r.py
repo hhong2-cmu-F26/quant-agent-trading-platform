@@ -153,3 +153,96 @@ def test_paired_requires_matching_frozen_decisions(monkeypatch):
     assert not equal.result["missing_reviews"]
     assert equal.metrics["return_pct"] == equal.metrics["benchmarks"][r.RANKED]
     assert not equal.validation["paired_proven"]
+
+
+def test_transferred_cost_basis_and_bounded_candidates():
+    store, *_ = build()
+    store.save_position(PortfolioPosition(symbol="X", quantity=10, average_price=200))
+    ledger = sleeves.book(store)
+    row = ledger.position(r.LONG, "X")
+    row.quantity = 10
+    row.average_price = 100
+    store.save_sleeves(ledger)
+    store.save_position(PortfolioPosition(symbol="X", quantity=20, average_price=150))
+    sleeves.assign(store, "X", {r.LONG: 20}, 0, "op")
+    assert sleeves.book(store).position(r.LONG, "X").average_price == 150
+    order = OrderProposalCreate(
+        agent_id="a", symbol="X", side="sell", quantity=8, limit_price=10
+    )
+    assert reviewed._bounded(order, {"X": -4}).quantity == 4
+    assert reviewed._bounded(order, {"X": -40}).quantity == 8
+    assert reviewed._bounded(order, {"X": 5}) is None
+    assert reviewed._bounded(order, {}) is None
+
+
+def test_sqlite_fill_rollback_and_retry(tmp_path, monkeypatch):
+    from trading_platform_api.core.sqlite_store import SQLiteStore
+    from trading_platform_api.core.models import BrokerOrderSnapshot
+    from trading_platform_api.trading.reconciliation import ReconciliationService
+    from test_reconciliation import build_submitted_buy
+
+    store = SQLiteStore(tmp_path / "rollback.db")
+    p = build_submitted_buy(store)
+    snapshot = BrokerOrderSnapshot(
+        broker_order_id=p.execution.broker_order_id,
+        proposal_id=p.id,
+        symbol=p.symbol,
+        side=p.side,
+        status="filled",
+        submitted_quantity=10,
+        filled_quantity=10,
+        average_fill_price=100,
+    )
+    write = store._write_object
+
+    def fail(conn, kind, key, model):
+        if kind == "broker_order":
+            raise OSError("interrupted")
+        write(conn, kind, key, model)
+
+    service = ReconciliationService(store)
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "_write_object", fail)
+        with pytest.raises(OSError, match="interrupted"):
+            service.reconcile_order(snapshot)
+    assert not store.get_position(p.symbol) and not store.sleeve_book()
+    service.reconcile_order(snapshot)
+    service.reconcile_order(snapshot)
+    assert (
+        store.get_position(p.symbol).quantity
+        == sleeves.book(store).total(p.symbol)
+        == 10
+    )
+
+
+def test_shadow_review_is_frozen_and_candidate_only(monkeypatch):
+    monkeypatch.delenv("TRADING_PLATFORM_MANDATE_PATH", raising=False)
+    store = rotating_store()
+    store.save_account_state(AccountState(equity=100000, cash=100000))
+    calls = []
+
+    def analyze(symbol, day, options):
+        calls.append(symbol)
+        return ResearchRun(
+            symbol=symbol,
+            trade_date=day,
+            agent_id=options.agent_id,
+            status="completed",
+            rating="Buy",
+        )
+
+    pipeline = SimpleNamespace(
+        workflow=SimpleNamespace(store=store), research=SimpleNamespace(analyze=analyze)
+    )
+    entries = r.registry(store).entries
+
+    def batch():
+        return list(reviewed.candidates(pipeline, entries, date(2024, 1, 2), "agent"))
+
+    first = batch()
+    assert first and len(first) == 2 * len(calls)
+    assert [i.order for i in first if i.spec.strategy_id == r.RANKED] == [
+        i.order for i in first if i.spec.strategy_id == r.COMBINED
+    ]
+    assert len(batch()) == 2 * len(calls)
+    assert not store.list_proposals()

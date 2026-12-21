@@ -32,6 +32,7 @@ class OrderWorkflow:
         registry(store, broker.broker_name)
         self.risk = risk
         self.mandate = MandateGuard(store, broker)
+        self.mandate.workflow = self
         self.broker = broker
         broker.automation_mandate = self.mandate
         broker.halt_guard = HaltGuard(store, broker.broker_name)

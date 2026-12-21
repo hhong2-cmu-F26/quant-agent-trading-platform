@@ -72,7 +72,7 @@ def apply(store, proposal, qty, price):
             raise ValueError("position_mismatch: fill exceeds sleeve")
         row.quantity = max(0, row.quantity - qty)
     ledger.version += 1
-    store.save_sleeves(ledger)
+    return ledger
 
 
 def protective_fill(store, proposal, order):
@@ -92,6 +92,42 @@ def protective_fill(store, proposal, order):
         store.save_sleeves(ledger)
 
 
+def _check_stops(store, symbol, ledger, allocation=None):
+    from ..trading.protective_orders import ProtectiveOrderService
+
+    reserved = {}
+    for p in store.list_proposals(limit=None):
+        stop = p.protective_order
+        if stop and stop.symbol == symbol and ProtectiveOrderService._is_open(stop):
+            sid = p.strategy_id or MANUAL
+            reserved[sid] = reserved.get(sid, 0) + stop.quantity
+    for sid, qty in reserved.items():
+        held = ledger.position(sid, symbol).quantity
+        if held + 1e-8 < qty or (
+            allocation is not None and allocation.get(sid, 0) != held
+        ):
+            raise MandateRefusal("reconcile active protective orders first")
+
+
+def _transfer_basis(before, allocation, account):
+    donated = [
+        (max(0, p.quantity - allocation.get(sid, 0)), p.average_price)
+        for sid, p in before.items()
+    ]
+    total = sum(q for q, _ in donated)
+    cost = sum(q * price for q, price in donated)
+    if account:
+        extra = max(0, account.quantity - sum(p.quantity for p in before.values()))
+        if extra:
+            cost += max(
+                0,
+                account.quantity * account.average_price
+                - sum(p.quantity * p.average_price for p in before.values()),
+            )
+            total += extra
+    return cost / total if total else 0
+
+
 def assign(store, symbol, allocation, version, actor):  # noqa: PLR0913
     with lock(store):
         ledger = book(store)
@@ -109,17 +145,8 @@ def assign(store, symbol, allocation, version, actor):  # noqa: PLR0913
             for p in store.list_proposals(limit=None)
         ):
             raise ValueError("unsettled orders prevent reassignment")
-        for p in store.list_proposals(limit=None):
-            stop = p.protective_order
-            if (
-                stop
-                and stop.symbol == symbol
-                and stop.status in ("active", "pending_approval", "partially_filled")
-                and before.get(p.strategy_id or MANUAL)
-            ):
-                row = before[p.strategy_id or MANUAL]
-                if row.quantity != allocation.get(row.strategy_id, 0):
-                    raise ValueError("reconcile active protective orders first")
+        _check_stops(store, symbol, ledger, allocation)
+        basis = _transfer_basis(before, allocation, account)
         ledger.positions[symbol] = {}
         for sid, qty in allocation.items():
             if (
@@ -130,11 +157,9 @@ def assign(store, symbol, allocation, version, actor):  # noqa: PLR0913
                 raise ValueError("invalid sleeve assignment")
             row = ledger.position(sid, symbol)
             row.quantity = qty
-            row.average_price = (
-                before[sid].average_price
-                if sid in before and before[sid].quantity
-                else (account.average_price if account else 0)
-            )
+            kept = min(before[sid].quantity, qty) if sid in before else 0
+            cost = before[sid].average_price * kept if kept else 0
+            row.average_price = (cost + (qty - kept) * basis) / qty if qty else 0
         ledger.version += 1
         store.save_sleeves(ledger)
         store.audit(
@@ -197,6 +222,7 @@ def guard(mandate, order, account=None):
             "position_mismatch: sleeve sum differs from account, sync and review the sell again"
         )
     if order.side == "sell":
+        _check_stops(store, order.symbol, ledger)
         available = ledger.position(order.strategy_id, order.symbol).quantity
         reserved = sum(
             q

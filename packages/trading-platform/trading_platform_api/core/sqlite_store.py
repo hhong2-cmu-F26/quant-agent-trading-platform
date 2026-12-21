@@ -253,6 +253,12 @@ class SQLiteStore(RecordStore):
             for row in rows
         ]
 
+    def save_fill(self, snapshot, position, ledger):
+        with self._connect() as conn:
+            self._write_object(conn, "portfolio", "sleeves", ledger)
+            self._write_object(conn, "position", position.symbol.upper(), position)
+            self._write_object(conn, "broker_order", snapshot.broker_order_id, snapshot)
+
     def _put(self, kind: str, object_id: str, model: BaseModel) -> None:
         with self._connect() as conn:
             self._write_object(conn, kind, object_id, model)

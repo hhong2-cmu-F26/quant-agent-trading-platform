@@ -245,7 +245,7 @@ def _portfolio(wf, cfg, policy, spec=None):
     from .sleeves import book as sleeves
 
     for pos in sleeves(wf.store).rows():
-        if pos.strategy_id == STRATEGY and pos.quantity:
+        if pos.strategy_id == (spec.strategy_id if spec else STRATEGY) and pos.quantity:
             book.portfolio.positions[pos.symbol] = PaperPosition(
                 symbol=pos.symbol,
                 quantity=pos.quantity,

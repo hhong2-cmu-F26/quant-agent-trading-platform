@@ -967,7 +967,7 @@ class PipelineTaskHandlers:
             if not any(
                 due(e, report.day)
                 for k, e in registry(self.pipeline.store).entries.items()
-                if k != LLM
+                if k != LLM and not e.candidate_source
             ):
                 return {"skipped": "no research slots"}
         pipeline = copy(self.pipeline)

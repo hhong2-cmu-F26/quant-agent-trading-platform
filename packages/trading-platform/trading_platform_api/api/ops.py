@@ -45,7 +45,16 @@ def strategy_registry():
 
 @router.post("/strategies/registry/{sid}/mode")
 def change_strategy(sid: str, request: Request, body: controls.Change):
-    if body.mode == "live" and not body.backtest_id:
+    if (
+        body.mode == "live"
+        and not body.backtest_id
+        and getattr(
+            controls.registry(wiring.order_workflow.store).entries.get(sid),
+            "mode",
+            None,
+        )
+        != "live"
+    ):
         raise HTTPException(422, "live promotion requires backtest_id")
     try:
         return controls.request_change(

@@ -193,6 +193,7 @@ def _promotion(wf, old, new):
     if new.mode in ("off", "shadow") or (
         MODES.index(new.mode) <= MODES.index(old.mode)
         and new.backtest_id == old.backtest_id
+        and (new.strategy_id not in (RANKED, COMBINED) or new.universe == old.universe)
     ):
         return
     record = wf.store.get_backtest(new.backtest_id) if new.backtest_id else None

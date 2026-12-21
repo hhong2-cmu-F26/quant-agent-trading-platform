@@ -81,6 +81,13 @@ def _capacity(wf, i, claims):
         for p, q in _pending(wf.store, SimpleNamespace(id=None))
         if p.side == "buy"
     ]
+    claims = [
+        (s, v)
+        for pid, s, v in claims
+        if (p := wf.store.get_proposal(pid))
+        and not p.execution
+        and not p.dispatch_reserved_at
+    ]
     amount = o.quantity * (o.limit_price or 0)
     if held + amount + sum(v for s, v in claims + pending if s == o.symbol) > cap:
         raise ValueError("account symbol cap exceeded")
@@ -133,7 +140,7 @@ def _process(pipeline, i, context):
     if fresh:
         out["gates"] = pipeline._review(pid)
         if o.side == "buy" and out["gates"].get("stopped_at") in (None, "policy"):
-            claims.append((o.symbol, o.quantity * o.limit_price))
+            claims.append((pid, o.symbol, o.quantity * o.limit_price))
 
 
 def process(pipeline, intents, day):
