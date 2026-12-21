@@ -557,6 +557,11 @@ class BrokerTaskHandlers:
         self.workflow = workflow
         self.order_sync = BrokerOrderSyncService(workflow.store, workflow.broker)
 
+    def submit_approved(self, task: AgentTask) -> dict:
+        from ..trading.automatic import submit_approved
+
+        return asyncio.run(submit_approved(self.workflow))
+
     def reconcile_submitted(self, task: AgentTask) -> dict[str, Any]:
         limit = int(task.payload.get("limit", 50))
         from .automation import current, sample
@@ -1018,6 +1023,7 @@ def _operations_routes(
         "broker.reconcile_submitted": broker.reconcile_submitted,
         "broker.sync_orders": broker.reconcile_submitted,
         "execution.review_approved": reviews.approved,
+        "execution.submit_approved": broker.submit_approved,
         "retro.weekly": reviews.weekly,
         "credit.review_tiers": reviews.tiers,
         "protection.review": protection.review,

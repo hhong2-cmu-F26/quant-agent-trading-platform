@@ -93,6 +93,17 @@ class Agent(BaseModel):
 AutomationLevel = Literal["manual", "propose", "auto"]
 
 
+class PaperPermission(BaseModel):
+    """Operator approval for a paper strategy, independent of its research parameters."""
+
+    strategy_id: Literal["llm_multi_agent_v1"] = "llm_multi_agent_v1"
+    mode: Literal["off", "paper"] = "off"
+    auto_approve: bool = False
+    approved_by: str | None = None
+    priority: int = 0
+    changed_at: datetime = Field(default_factory=utc_now)
+
+
 class AutomationState(BaseModel):
     level: AutomationLevel = "manual"
     changed_at: datetime = Field(default_factory=utc_now)
@@ -377,6 +388,9 @@ class OrderProposal(BaseModel):
     broker_reviewed_at: datetime | None = None
     execution_policy: ExecutionPolicyDecision | None = None
     execution: ExecutionReceipt | None = None
+    # Set internally by the bridge and automatic reservation, never by a proposal request.
+    research_run_id: str | None = None
+    automatic_notional: float | None = None
     # Stable order timestamp, also reserves capacity before broker I/O.
     dispatch_reserved_at: datetime | None = None
     protective_order: ProtectiveOrder | None = None

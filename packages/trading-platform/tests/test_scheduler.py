@@ -44,7 +44,7 @@ def test_jobs_queue_once_after_their_time():
         "trade_date": "2025-03-03",
     }
     assert [t.kind for t in scheduler.tick(at(3, 9, 35))] == [
-        "execution.review_approved"
+        "execution.submit_approved"
     ]
     assert scheduler.tick(at(3, 9, 44)) == []
     assert [t.kind for t in scheduler.tick(at(3, 9, 45))] == [

@@ -92,7 +92,7 @@ class ScheduleConfig:
         if local.time() < close:
             jobs.append(
                 ScheduledJob(
-                    "execute", time(9, 35), "execution.review_approved", until=close
+                    "execute", time(9, 35), "execution.submit_approved", until=close
                 )
             )
         if time(9, 45) <= local.time() < time(close.hour, 15):

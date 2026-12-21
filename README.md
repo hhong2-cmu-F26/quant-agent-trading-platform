@@ -406,11 +406,30 @@ On first use an absent or invalid legacy `TRADING_PLATFORM_ALLOW_AUTO_SUBMIT`
 setting selects `manual`. Either explicit boolean selects `propose` because the
 old flag supplies no named approval. Later environment changes have no effect.
 
-`propose` runs the schedule below except the 09:35 review. Simulated brokers
-can use `auto` to include that review with a mandate containing positive
-`max_daily_loss` (dollars) and `max_drawdown` (fraction up to 1). Both levels
-still require a person to approve and submit each entry until strategy
-eligibility and automatic submission are implemented.
+`propose` skips the 09:35 execution job. Only the paper gateway can submit
+automatically. Live trading continues to require manual approval and submission.
+
+To enable paper submission for the research cycle, use one database, one paper
+book and the same mandate in the API and worker. Set positive `max_daily_loss`
+(dollars), `max_drawdown` (fraction up to 1), `max_auto_order_notional` and
+`max_auto_daily_notional` (dollars) in the mandate before startup. Both
+notional limits must be at most `TRADING_PLATFORM_MAX_REVIEWED_NOTIONAL`.
+
+1. Inspect `GET /strategies/registry`. The paper permission starts off.
+2. Send an authenticated `POST /strategies/registry/llm_multi_agent_v1/mode`
+   with `{"mode":"paper","auto_approve":true,"approved_by":"operator name"}`.
+   This permission only controls automatic orders from the research bridge.
+   Send `{"mode":"off"}` to revoke it. Manual workflows remain available.
+3. Raise `POST /automation/level` to `auto` with a named approver before
+   the cycle. New paper proposals need a passing evidence gate, Standard or
+   Trusted Portfolio Manager credit, fresh reviews and eligible protection.
+   Keep the review age positive. Proposal creation bounds the age of all reviews.
+
+The worker processes automatic approvals exits first. It checks the gates again
+and reserves quantity times limit price against the New York daily cap before
+sending. Cancelled and uncertain dispatches still consume the cap. Refusals
+appear in the audit log and configured notifications. A person can reapprove
+a held paper proposal for manual submission. Manually approved orders stay manual.
 
 A breaker lowers `auto` to `propose`, writes an audit event and alerts the
 configured email channel. Recovery needs another named raise. Breakers cover
@@ -432,7 +451,7 @@ set TRADING_PLATFORM_WATCHLIST=AAPL,MSFT
 python -m trading_platform_api.ops.worker_service --schedule
 ```
 
-The schedule uses New York time. Ordinary orders still require manual submission.
+The schedule uses New York time.
 The worker can decline stale approvals, place protective exits after fills and
 halt trading on reconciliation problems. Use one worker to process the queue.
 
@@ -440,7 +459,7 @@ halt trading on reconciliation problems. Use one worker to process the queue.
 |---|---|
 | 08:30 | Check worker liveness, safety and quality for each watchlist symbol. With a watchlist, decline stale approvals. |
 | 09:00 | Run the research cycle for the watchlist. |
-| 09:35 | In `auto`, report approved proposals waiting for manual submission and current halt status. |
+| 09:35 | In `auto`, submit eligible paper approvals, exits first. |
 | 09:45 through close, every 15 minutes | Sync orders, reconcile fills, maintain protective exits, audit unknown orders and scan incidents. |
 | Close + 30 minutes | Ingest watchlist history, collect realized results, settle decisions and generate the daily review. |
 | Saturday 10:00 | Score recent backtests and report task failures. |
@@ -516,7 +535,7 @@ results (`broker.realized_results`) and the day's LLM tokens. Set
 `TRADING_PLATFORM_LLM_USD_PER_MILLION_TOKENS` to a blended rate to also see a
 dollar cost.
 
-A cycle stops at the execution policy for manual approval. A person
+Outside automatic paper execution, a cycle stops at the execution policy for manual approval. A person
 approves through `POST /orders/proposals/{id}/approve` (optional body
 `{"approved_by": "name"}`; the audit log records it, and approvals from the
 dashboard, which sends no name, are recorded as `operator`). A manual approval
@@ -544,6 +563,7 @@ The durable worker understands these task kinds:
 
 ```text
 portfolio.sync
+execution.submit_approved
 broker.reconcile_submitted
 broker.realized_results
 broker.audit_agent_orders

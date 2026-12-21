@@ -16,6 +16,7 @@ _MEMORY_LOCK = RLock()
 BREAKERS = frozenset(
     {
         "daily_loss",
+        "dispatch",
         "drawdown",
         "failing_runs",
         "reasoning_quality",

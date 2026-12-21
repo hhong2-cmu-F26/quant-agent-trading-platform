@@ -19,7 +19,7 @@ class ExecutionPolicyConfig:
 
     @classmethod
     def from_env(cls) -> "ExecutionPolicyConfig":
-        """Automatic approvals require registry eligibility, pending S.3."""
+        """The paper worker checks registry eligibility separately. Generic approvals stay off."""
         return cls(
             allow_auto_submit=False,
             block_broker_warnings=env_flag(
