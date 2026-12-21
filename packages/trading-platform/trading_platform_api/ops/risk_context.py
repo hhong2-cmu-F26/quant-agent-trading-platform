@@ -49,7 +49,8 @@ def history(store, symbol, day):
             returns[(prev.timestamp.date(), bar.timestamp.date())] = (
                 bar.close * factor / prev.close - 1
             )
-    return returns, bars[-1].close if bars and returns else None
+    mark = bars[-1].close if bars else 0
+    return returns, mark if isfinite(mark) and mark > 0 else None
 
 
 def aligned(series, symbols):
@@ -62,7 +63,10 @@ def aligned(series, symbols):
 def contributions(series, positions):
     holdings = {p.symbol: p.quantity for p in positions if p.quantity}
     aligned_returns = aligned(series, holdings)
-    if not holdings or any(len(v) < 2 for v in aligned_returns.values()):
+    if not holdings or any(
+        series[s][1] is None or not isfinite(holdings[s]) or len(v) < 2
+        for s, v in aligned_returns.items()
+    ):
         return {}
     changes = {
         s: [r * qty * series[s][1] for r in aligned_returns[s]]

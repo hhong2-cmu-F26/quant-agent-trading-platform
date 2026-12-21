@@ -164,3 +164,46 @@ def test_refuse_before_review_and_check_protective_tools():
         [x for x in ROBINHOOD.required_tools if x != "place_advanced_order"]
     )
     assert missing == ["place_advanced_order"]
+
+
+def test_research_permutation_ties_and_date_weighting():
+    from trading_platform_api.strategies.validation import decisions
+
+    rows = [
+        SimpleNamespace(symbol=s, trade_date=d, rating="Buy", alpha_return=r)
+        for s, d, r in [("A", 1, 0.1), ("A", 2, -0.1), ("B", 1, 0.2), ("B", 2, 0)]
+    ]
+    assert decisions(rows)["permutation_p"] == 1
+    # A day-one buy and day-two hold. Day two has half the observations.
+    rows.pop()
+    rows[1].rating = "Hold"
+    rows[1].alpha_return = 0.08
+    assert decisions(rows)["permutation_p"] == 1
+
+
+def test_crossed_inline_sources():
+    ledger = EvidenceLedger()
+    ledger.add("close", {}, "Close 200")
+    ledger.add("target", {}, "Target 100")
+    claims = [{"text": "Close 200", "evidence": ["E1"]}]
+    assert not check_claims(
+        claims,
+        ledger,
+        decision={"investment_thesis": "[E1] Close 100, [E2] Target 200."},
+    )["passed"]
+    for separator in (". ", ", "):
+        bad = "Close 100 [E1]" + separator + "Target 200 [E2]."
+        assert not check_claims(claims, ledger, decision={"investment_thesis": bad})[
+            "passed"
+        ]
+
+
+def test_bad_latest_mark():
+    from trading_platform_api.ops.risk_context import history
+
+    store = InMemoryStore()
+    prices = bars(count=6)
+    prices[-1].close = 0
+    store.save_price_bars(prices)
+    series = {"AAPL": history(store, "AAPL", prices[-1].timestamp.date())}
+    assert contributions(series, [PortfolioPosition(symbol="AAPL", quantity=2)]) == {}

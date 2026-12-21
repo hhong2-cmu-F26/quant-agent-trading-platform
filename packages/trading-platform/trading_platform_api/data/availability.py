@@ -15,7 +15,7 @@ def bar_fields(bars):
         if sourced
         else declaration("unknown", "no consistent source time or price basis")
     )
-    result = {"bar." + key: rule for key in PriceBar.model_fields}
+    result = {"bar." + key: rule for key in PriceBar.model_fields.keys()}
     if not bars or any(b.split_ratio is None for b in bars):
         result["bar.split_ratio"] = declaration(
             "unknown", "corporate action coverage incomplete"
@@ -32,7 +32,7 @@ def document_fields(doc):
             "unknown": "no publication provenance",
         }[doc.availability_status],
     )
-    fields = {"document." + key: rule for key in ResearchDocument.model_fields}
+    fields = {"document." + key: rule for key in ResearchDocument.model_fields.keys()}
     for key in ("id", "fetched_at", "availability_status"):
         fields["document." + key] = declaration(
             "assumed", "local metadata at fetched_at"

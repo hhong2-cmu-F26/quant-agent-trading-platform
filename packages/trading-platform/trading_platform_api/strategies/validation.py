@@ -112,22 +112,23 @@ def decisions(outcomes):
     from ..research.evals.evaluation import DIRECTION
 
     groups = defaultdict(list)
-    daily = defaultdict(list)
+    dates = sorted({o.trade_date for o in outcomes})
     for o in outcomes:
-        direction = DIRECTION.get(o.rating, 0)
-        groups[o.symbol].append((direction, o.alpha_return))
-        daily[o.trade_date].append(direction * o.alpha_return)
+        groups[o.symbol].append(
+            (DIRECTION.get(o.rating, 0), o.trade_date, o.alpha_return)
+        )
 
-    def simulate(rng):
-        total = 0
+    def by_date(rng=None):
+        daily = defaultdict(list)
         for rows in groups.values():
-            signs = [d for d, _ in rows]
-            rng.shuffle(signs)
-            total += sum(d * r[1] for d, r in zip(signs, rows, strict=True))
-        return total
+            signs = [r[0] for r in rows]
+            if rng is not None:
+                rng.shuffle(signs)
+            for direction, (_, day, alpha) in zip(signs, rows, strict=True):
+                daily[day].append(direction * alpha)
+        return [fmean(daily[d]) for d in dates]
 
-    dates = sorted(daily)
-    returns = [fmean(daily[d]) for d in dates]
+    returns = by_date()
     folds = [
         {
             "train_end": dates[a - 1],
@@ -138,7 +139,10 @@ def decisions(outcomes):
         for a, b in windows(len(dates))
     ]
     result = diagnostics(
-        returns, (sum(sum(daily[d]) for d in dates), simulate), folds, periods=1
+        returns,
+        (fmean(returns) if returns else 0, lambda rng: fmean(by_date(rng))),
+        folds,
+        periods=1,
     )
     result["basis"] = "directional_alpha_per_decision_date"
     return result
