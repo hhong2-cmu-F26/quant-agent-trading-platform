@@ -75,6 +75,11 @@ class LevelRequest(BaseModel):
     reason: str = Field(default="operator", max_length=500, pattern=r"\S")
 
 
+@router.get("/reports/retrospective")
+def retrospective():
+    return next(iter(wiring.repository.loop_reports("retro")), None)
+
+
 @router.get("/automation")
 def automation_status():
     return automation.current(wiring.repository)

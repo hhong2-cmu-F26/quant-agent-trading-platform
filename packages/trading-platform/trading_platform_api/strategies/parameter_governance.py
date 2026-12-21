@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 from typing import Any
+from threading import RLock
+from ..data.files import locked
+
+_MEMORY = RLock()
 
 from ..core.models import (
     ParameterChangeStatus,
@@ -75,7 +79,29 @@ class ParameterGovernanceService:
         )
         return change
 
+    def _lock(self):
+        path = getattr(self.store, "path", None)
+        return locked(f"{path}.parameters") if path else _MEMORY
+
+    def approve_weekly(self, change, snapshot):
+        from ..research.parameters import active_research_parameters
+
+        with self._lock():
+            saved = self._get_change(change.id)
+            if (
+                active_research_parameters(self.store)[1] != snapshot
+                or saved.proposed_parameters != change.proposed_parameters
+            ):
+                raise ValueError("baseline or draft changed during replay")
+            return self._approve(change.id, approved_by="retro.weekly")
+
     def approve(
+        self, change_id: str, *, approved_by: str | None = None
+    ) -> StrategyParameterChange:
+        with self._lock():
+            return self._approve(change_id, approved_by=approved_by)
+
+    def _approve(
         self, change_id: str, *, approved_by: str | None = None
     ) -> StrategyParameterChange:
         change = self._get_change(change_id)

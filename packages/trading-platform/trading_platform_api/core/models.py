@@ -93,6 +93,12 @@ class Agent(BaseModel):
 AutomationLevel = Literal["manual", "propose", "auto"]
 
 
+class LoopReport(BaseModel):
+    day: date
+    data: dict[str, Any]
+    created_at: datetime = Field(default_factory=utc_now)
+
+
 class PaperPermission(BaseModel):
     """Operator approval for a paper strategy, independent of its research parameters."""
 
