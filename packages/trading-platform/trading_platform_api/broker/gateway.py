@@ -10,6 +10,7 @@ from decimal import Decimal
 from itertools import count
 from typing import Any, Protocol
 
+from .capabilities import Capabilities, SIMULATED, ROBINHOOD
 from .halt import HaltGuard
 from ..trading.mandate import MandateRefusal, check_dispatch
 from ..core.models import (
@@ -80,6 +81,7 @@ def advanced_order_is_open(group: dict) -> bool:
 
 
 class BrokerGateway(ABC):
+    capabilities = Capabilities()
     broker_name = "mock"
     mandate_required = False
     halt_guard: HaltGuard | None = None
@@ -111,6 +113,7 @@ class BrokerGateway(ABC):
 
     async def place_equity_order(self, proposal: OrderProposal) -> ExecutionReceipt:
         self.check_halt()
+        self.capabilities.require(proposal.instrument)
         check_dispatch(self, proposal)
         return await self._place_equity_order(proposal)
 
@@ -182,6 +185,7 @@ class BrokerGateway(ABC):
 
 
 class MockRobinhoodGateway(BrokerGateway):
+    capabilities = SIMULATED
     """Development adapter with Robinhood-like review/place boundaries."""
 
     def __init__(
@@ -647,17 +651,8 @@ class RobinhoodMCPGateway(BrokerGateway):
     MCP_ENDPOINT = "https://agent.robinhood.com/mcp/trading"
     # Every tool this adapter calls; ``python -m trading_platform_api.broker.mcp.check`` compares
     # it with the server's tools/list before the adapter is trusted with orders.
-    TOOL_NAMES = (
-        "get_accounts",
-        "get_portfolio",
-        "get_equity_positions",
-        "get_equity_quotes",
-        "get_equity_tradability",
-        "review_equity_order",
-        "place_equity_order",
-        "cancel_equity_order",
-        "get_equity_orders",
-    )
+    capabilities = ROBINHOOD
+    TOOL_NAMES = capabilities.required_tools
     _UUID = re.compile(
         r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE
     )

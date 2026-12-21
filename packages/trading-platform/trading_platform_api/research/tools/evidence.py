@@ -279,6 +279,8 @@ def check_claims(
     claims: list[dict[str, Any]],
     ledger: EvidenceLedger,
     config: GateConfig | None = None,
+    *,
+    decision: dict | None = None,
 ) -> dict[str, Any]:
     """Check each claim against the evidence it cites; the result is stored on the run."""
     config = config or GateConfig()
@@ -323,6 +325,7 @@ def check_claims(
             reasons.append(
                 f"{', '.join(claim['unmatched_numbers'])} not found in {where}: {claim['text'][:120]}"
             )
+    narrative = _narrative(decision, ledger, checked, reasons)
     if checked and cited_share < config.min_cited_share:
         reasons.append(
             f"only {cited_share:.0%} of claims cite valid evidence (minimum "
@@ -335,5 +338,34 @@ def check_claims(
         "min_cited_share": config.min_cited_share,
         "evidence_count": len(ledger.items()),
         "claims": checked,
+        "narrative": narrative,
         "reasons": reasons,
     }
+
+
+def _narrative(decision, ledger, checked, reasons):
+    narrative = {}
+    for field in ("executive_summary", "investment_thesis"):
+        text = str((decision or {}).get(field) or "")
+        if not text:
+            continue
+        # Inline citations constrain the field. Otherwise inherit grounded claims.
+        ids = list(dict.fromkeys(f"E{x}" for x in EVIDENCE_ID.findall(text))) or list(
+            dict.fromkeys(
+                eid for c in checked if c["ok"] for eid in c["valid_evidence"]
+            )
+        )
+        corpus = "\n".join(item.text for eid in ids if (item := ledger.get(eid)))
+        pool = evidence_values(corpus)
+        unmatched = [
+            raw for raw, values in claim_numbers(text) if not _matches(values, pool)
+        ]
+        unmatched.extend(d for d in DATE.findall(text) if d not in corpus)
+        narrative[field] = {
+            "evidence": ids,
+            "unmatched_numbers": unmatched,
+            "ok": not unmatched,
+        }
+        if unmatched:
+            reasons.append(f"{field} unsupported: {', '.join(unmatched)}")
+    return narrative

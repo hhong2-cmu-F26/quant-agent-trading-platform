@@ -50,7 +50,7 @@ def create_portfolio_manager(llm, evidence=None):
 {evidence_index}
 
 List the claims your decision rests on, each citing the evidence ids it comes from. A figure
-in a claim must appear in the evidence it cites; code checks this and holds the trade if not.
+in a claim must appear in the evidence it cites. Ground all summary and thesis figures and dates in those same sources or cite evidence IDs inline.
 """
             if evidence_index
             else ""

@@ -12,7 +12,11 @@ from .vendors import sec_edgar
 
 def _document(kind, symbol, key, stamp):
     return ResearchDocument(
-        id=document_id(kind, symbol, key), kind=kind, symbol=symbol, published_at=stamp
+        id=document_id(kind, symbol, key),
+        kind=kind,
+        symbol=symbol,
+        published_at=stamp,
+        availability_status="verified" if kind in {"filing", "form4"} else "assumed",
     )
 
 

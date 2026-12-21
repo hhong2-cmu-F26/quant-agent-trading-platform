@@ -235,6 +235,7 @@ async def _refresh(wf, order):
         "breaker",
     )
     _require(_in_session(utc_now()), "session")
+    wf.broker.capabilities.require(order.instrument)
     review = await wf.broker.review_equity_order(order)
     _require(review.approved and not review.warnings, "reviews")
 

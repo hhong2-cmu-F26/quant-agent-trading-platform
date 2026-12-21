@@ -8,6 +8,8 @@ from pydantic import BaseModel, Field
 from ..core.market_data import FeatureEngine, FeatureSnapshot, PriceBar
 from ..core.models import BacktestRecord, OrderSide
 from ..core.store import Repository
+from .validation import momentum
+from ..data.availability import bar_fields
 from .paper import (
     PaperMetrics,
     PaperPortfolio,
@@ -32,6 +34,8 @@ class MomentumBacktestConfig:
 
 
 class MomentumBacktestResult(BaseModel):
+    validation: dict[str, Any] = Field(default_factory=dict)
+    availability: dict[str, Any] = Field(default_factory=dict)
     symbol: str
     lookback: int
     bar_count: int
@@ -68,7 +72,7 @@ class MomentumBacktestEngine:
         if len(bars) < self.config.lookback:
             raise ValueError("not enough bars for backtest lookback")
 
-        ordered = sorted(bars, key=lambda bar: bar.timestamp)
+        ordered = _ordered(bars)
         symbol = ordered[-1].symbol.strip().upper()
         if any(bar.symbol.strip().upper() != symbol for bar in ordered):
             raise ValueError("all bars must have the same symbol")
@@ -76,11 +80,10 @@ class MomentumBacktestEngine:
         trades: list[PaperTrade] = []
         in_position = False
         feature_count = 0
-        signal_count = 0
         final_features = None
 
         for index in range(self.config.lookback, len(ordered)):
-            window = ordered[: index + 1]
+            window = ordered[index - self.config.lookback : index]
             features = self.feature_engine.build_snapshot(
                 window, lookback=self.config.lookback
             )
@@ -98,12 +101,11 @@ class MomentumBacktestEngine:
                     symbol=symbol,
                     side=OrderSide.BUY,
                     quantity=proposal.quantity,
-                    price=ordered[index].close,
+                    price=ordered[index].open,
                     timestamp=ordered[index].timestamp,
                 )
             )
             in_position = True
-            signal_count += 1
 
         if in_position:
             quantity = sum(
@@ -127,12 +129,15 @@ class MomentumBacktestEngine:
         grouped_performance = self._grouped_performance(
             metrics, out_of_sample, final_features
         )
+
         return MomentumBacktestResult(
+            validation=momentum(self, ordered, trades, metrics),
+            availability=bar_fields(ordered),
             symbol=symbol,
             lookback=self.config.lookback,
             bar_count=len(ordered),
             feature_count=feature_count,
-            signal_count=signal_count,
+            signal_count=int(in_position),
             trades=trades,
             metrics=metrics,
             portfolio=portfolio,
@@ -227,6 +232,8 @@ def backtest_record_from_result(
     strategy_id: str = "long_momentum_v1",
 ) -> BacktestRecord:
     return BacktestRecord(
+        validation=result.validation,
+        availability=result.availability,
         strategy_id=strategy_id,
         symbol=result.symbol,
         config={
@@ -277,3 +284,14 @@ def record_momentum_backtest(
         strategy_id=record.strategy_id,
     )
     return {"record": record, "result": result}
+
+
+def _ordered(bars):
+    from math import isfinite
+
+    ordered = sorted(bars, key=lambda bar: bar.timestamp)
+    if len({b.timestamp for b in bars}) != len(bars):
+        raise ValueError("duplicate bar timestamp")
+    if any(not isfinite(x) or x <= 0 for bar in bars for x in (bar.open, bar.close)):
+        raise ValueError("invalid open or close")
+    return ordered

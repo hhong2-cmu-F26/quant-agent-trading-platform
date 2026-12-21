@@ -128,6 +128,14 @@ export type ObservationRecord = {
 };
 
 export type StrategyScore = {
+  validation_status: "proven" | "unproven";
+  validation: {
+    basis?: string;
+    permutation_p?: number | null;
+    sharpe_95?: [number, number] | null;
+    walk_forward?: { positive: number; total: number };
+  };
+  warnings: string[];
   backtest_id: string;
   strategy_id: string;
   symbol: string;
@@ -259,7 +267,13 @@ export type DailyReviewReport = {
   generated_at: string;
   account_summary: Record<string, unknown>;
   trade_summary: Record<string, unknown>;
-  risk_summary: Record<string, unknown>;
+  risk_summary: Record<string, unknown> & {
+    context?: {
+      risk_contributions: Record<string, number>;
+      drawdowns: { peak: string; trough: string; recovery: string | null; depth: number; duration_days: number }[];
+      correlation: { converging: boolean | null; recent?: number; prior?: number };
+    };
+  };
   performance_summary: Record<string, unknown>;
   anomalies: string[];
   next_observation_focus: Array<Record<string, unknown>>;
@@ -432,7 +446,7 @@ export function loadHaltStatus() {
 }
 
 export async function loadDashboardData() {
-  const [summary, agents, tasks, proposals, backtests, brokerOrders, audit, scores, observations, safety, dailyReports, parameterSnapshots, parameterChanges, researchRuns, outcomes] = await Promise.all([
+  const [summary, agents, tasks, proposals, backtests, brokerOrders, audit, scores, observations, safety, dailyReports, parameterSnapshots, parameterChanges, researchRuns, outcomes, capabilities] = await Promise.all([
     getJson<DashboardSummary>("/dashboard/summary"),
     getJson<{ agents: Agent[] }>("/agents"),
     getJson<{ tasks: AgentTask[] }>("/agents/tasks?limit=25"),
@@ -447,10 +461,12 @@ export async function loadDashboardData() {
     getJson<{ snapshots: StrategyParameterSnapshot[] }>("/strategy-parameters/snapshots?limit=10"),
     getJson<{ changes: StrategyParameterChange[] }>("/strategy-parameters/changes?limit=10"),
     getJson<{ runs: ResearchRun[] }>("/research/runs?limit=25"),
-    getJson<{ outcomes: DecisionOutcome[] }>("/research/outcomes?limit=25")
+    getJson<{ outcomes: DecisionOutcome[] }>("/research/outcomes?limit=25"),
+    getJson<{ broker: string; reads: boolean; paper: boolean; live: boolean; support: Record<string, boolean> }>("/broker/capabilities"),
   ]);
 
   return {
+    capabilities,
     summary,
     agents: agents.agents,
     tasks: tasks.tasks,

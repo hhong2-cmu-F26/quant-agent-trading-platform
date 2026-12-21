@@ -313,6 +313,13 @@ export default function DashboardPage() {
         <Metric icon={<ShieldCheck />} label="Safety" value={safetyReport?.passed ? "Pass" : "Review"} detail={`${safetyReport?.issue_count ?? 0} issues`} tone={safetyReport?.passed ? "ok" : "warn"} />
       </section>
 
+      {data?.capabilities && (
+        <div className="shell">
+          <strong>{data.capabilities.broker} adapter support</strong>{" "}
+          {[data.capabilities.reads && "reads", data.capabilities.paper && "paper", data.capabilities.live && "live"].filter(Boolean).join(", ")}
+          {" | "}{Object.entries(data.capabilities.support).map(([key, yes]) => key + (yes ? " supported" : " unavailable")).join(", ")}
+        </div>
+      )}
       <section className="shell toolbar">
         <div className="tabs" role="tablist" aria-label="Dashboard sections">
           {tabs.map((tab) => (
@@ -487,7 +494,16 @@ function Operations({ data }: { data: DashboardData }) {
             ) : (
               data.dailyReports.map((report) => (
                 <tr key={report.id}>
-                  <td>{report.report_date}</td>
+                  <td>{report.report_date}
+                    {report.risk_summary.context && (
+                      <details>
+                        <summary>Risk context</summary>
+                        <div>Volatility shares {Object.entries(report.risk_summary.context.risk_contributions).map(([s, n]) => s + " " + (100 * n).toFixed(1) + "%").join(", ") || "unavailable"}</div>
+                        <div>Watchlist correlations {report.risk_summary.context.correlation.converging == null ? "unavailable" : report.risk_summary.context.correlation.converging ? "converging" : "no convergence"}</div>
+                        {report.risk_summary.context.drawdowns.map(d => <div key={d.peak}>Peak {d.peak}, trough {d.trough} ({(100 * d.depth).toFixed(1)}%), recovery {d.recovery ?? "pending"}, {d.duration_days} days</div>)}
+                      </details>
+                    )}
+                  </td>
                   <td>{money(toNumber(report.account_summary.equity))}</td>
                   <td>{metric(report.trade_summary.filled_order_count)}</td>
                   <td>{dailyRealized(report.trade_summary.realized_pnl)}</td>
@@ -757,6 +773,7 @@ function Research({ data, onRefresh, onError }: { data: DashboardData; onRefresh
               <th>Score</th>
               <th>Return</th>
               <th>Holdout</th>
+              <th>Validation</th>
               <th>Drawdown</th>
               <th title="Directional calls that beat the benchmark (research backtests)">Hit rate</th>
               <th title="Realized at the broker for this strategy (reported, not scored)">Realized</th>
@@ -771,6 +788,16 @@ function Research({ data, onRefresh, onError }: { data: DashboardData; onRefresh
                 <td>{score.score?.toFixed(2) ?? "-"}</td>
                 <td>{score.return_pct == null ? "-" : `${score.return_pct.toFixed(2)}%`}</td>
                 <td>{score.out_of_sample_return_pct == null ? "-" : `${score.out_of_sample_return_pct.toFixed(2)}%`}</td>
+                <td>
+                  <details>
+                    <summary>{score.validation_status}</summary>
+                    <div>{score.validation.basis?.replaceAll("_", " ") ?? "No validation history"}</div>
+                    <div>Permutation p {score.validation.permutation_p?.toFixed(3) ?? "unavailable"}</div>
+                    <div>Sharpe 95% CI {score.validation.sharpe_95?.map(n => n.toFixed(2)).join(" to ") ?? "unavailable"}</div>
+                    <div>Positive test periods {score.validation.walk_forward?.positive ?? 0}/{score.validation.walk_forward?.total ?? 0}</div>
+                    {score.warnings.map(w => <div key={w}>{w}</div>)}
+                  </details>
+                </td>
                 <td>{score.max_drawdown_pct == null ? "-" : `${score.max_drawdown_pct.toFixed(2)}%`}</td>
                 <td>{score.directional_hit_rate == null ? "-" : `${(score.directional_hit_rate * 100).toFixed(0)}%`}</td>
                 <td title={score.broker_trade_count == null ? "No broker results recorded" : `${score.broker_trade_count} trades, ${score.broker_win_rate == null ? "-" : (score.broker_win_rate * 100).toFixed(0) + "%"} won`}>

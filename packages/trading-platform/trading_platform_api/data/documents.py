@@ -86,6 +86,7 @@ class DocumentIngestionService:
                     body=article.get("summary") or "",
                     source=article.get("publisher") or "",
                     url=article.get("link") or "",
+                    availability_status="verified",
                     published_at=article["pub_date"],
                     fetched_at=fetched,
                 )
@@ -124,6 +125,7 @@ class DocumentIngestionService:
                 title=name,
                 body=text,
                 source="yfinance" if name == "overview" else "statements",
+                availability_status="assumed",
                 published_at=fetched,
                 fetched_at=fetched,
             )
@@ -153,6 +155,7 @@ class DocumentIngestionService:
                     title="top holders",
                     body=json.dumps(rows),
                     source="yfinance",
+                    availability_status="assumed",
                     published_at=fetched,
                     fetched_at=fetched,
                 )
@@ -199,6 +202,7 @@ class DocumentIngestionService:
                     title=name,
                     body=json.dumps(row),
                     source="robinhood",
+                    availability_status="assumed",
                     published_at=disclosed,
                     fetched_at=fetched,
                 )

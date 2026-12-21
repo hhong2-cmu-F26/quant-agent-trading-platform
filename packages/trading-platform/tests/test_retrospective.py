@@ -41,6 +41,7 @@ def test_decision(monkeypatch, size, alpha, expected):
                 parameters=change.proposed_parameters if change else {},
                 metrics={
                     "completed_count": 1,
+                    "data_cases": {"passed": True},
                     "mean_directional_alpha": alpha if change else 0.1,
                 },
             )

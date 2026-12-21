@@ -237,7 +237,7 @@ class ResearchService:
             )
         run.evidence = [item.as_dict() for item in ledger.items()]
         claims = (run.portfolio_decision or {}).get("claims") or []
-        gate = check_claims(claims, ledger, config)
+        gate = check_claims(claims, ledger, config, decision=run.portfolio_decision)
         run.evidence_gate = gate
         self.store.audit(
             "research_evidence_checked",

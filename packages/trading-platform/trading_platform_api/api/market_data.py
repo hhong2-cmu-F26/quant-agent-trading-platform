@@ -78,6 +78,31 @@ async def list_price_bars(symbol: str, limit: int = 200, as_of: datetime | None 
     return {"bars": wiring.repository.list_price_bars(symbol, limit=limit, as_of=as_of)}
 
 
+@router.get("/market-data/availability/{symbol}")
+async def availability(symbol: str, kind: str = "bars", as_of: datetime | None = None):
+    from ..data.availability import bar_fields, document_fields
+    from ..core.store import PublishedWindow
+
+    store = wiring.repository
+    if kind == "bars":
+        bars = store.list_price_bars(symbol, limit=None, as_of=as_of)
+        return {"count": len(bars), "fields": bar_fields(bars)}
+    docs = store.list_research_documents(
+        symbol, kind, PublishedWindow(as_of=as_of), limit=200
+    )
+    return {
+        "documents": [
+            {
+                "id": d.id,
+                "published_at": d.published_at,
+                "fetched_at": d.fetched_at,
+                "fields": document_fields(d),
+            }
+            for d in docs
+        ]
+    }
+
+
 @router.post("/market-data/quality")
 async def check_market_data_quality(request: StoredQualityRequest):
     bars = wiring.repository.list_price_bars(request.symbol, limit=request.limit)

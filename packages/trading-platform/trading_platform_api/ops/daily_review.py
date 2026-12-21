@@ -61,6 +61,8 @@ class DailyReviewService:
             if record.status == ObservationStatus.OBSERVING
         ]
 
+        from .risk_context import context
+
         report_day = report_date or utc_now().astimezone(NY).date()
         halt = HaltGuard(self.store).status()
         worker = worker_status(self.store)
@@ -96,6 +98,7 @@ class DailyReviewService:
                 "costs": self._costs(report_day),
             },
             risk_summary={
+                "context": context(self.store, positions, account, report_day),
                 "loop": day_summary(self.store, report_day),
                 "automation": current(self.store).model_dump(mode="json"),
                 "trading_halt": halt,

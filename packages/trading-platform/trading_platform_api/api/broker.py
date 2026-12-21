@@ -25,6 +25,12 @@ class LiveSafetyRequest(BaseModel):
     max_submitted_order_age_seconds: int = 3_600
 
 
+@router.get("/broker/capabilities")
+async def broker_capabilities():
+    broker = wiring.order_workflow.broker
+    return {"broker": broker.broker_name, **broker.capabilities.describe()}
+
+
 @router.post("/broker/sync-portfolio")
 async def sync_portfolio():
     return await wiring.portfolio_sync_service.sync()
