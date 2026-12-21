@@ -520,13 +520,6 @@ class ScheduledReviews:
             "awaiting_manual_submission": [p.id for p in proposals],
         }
 
-    def weekly(self, task: AgentTask) -> dict:
-        scores = StrategyScoringTaskHandlers(self.store).score_backtests(task)
-        return {
-            **scores,
-            "failed_tasks": len(self.store.list_tasks(status="failed", limit=None)),
-        }
-
     def tiers(self, task: AgentTask) -> dict:
         from ..research.credit.ledger import CreditConfig, leaderboard
         from ..research.credit.tiers import PORTFOLIO_MANAGER, tier_in_force
@@ -728,6 +721,11 @@ class ResearchTaskHandlers:
     def __init__(self, research: "ResearchService", bridge: "ResearchBridgeService"):
         self.research = research
         self.bridge = bridge
+
+    def weekly(self, task):
+        from .retrospective import weekly
+
+        return weekly(self.research, task, self.settle_decisions)
 
     def settle_decisions(self, task: AgentTask) -> dict[str, Any]:
         if self.research.memory is None:
@@ -1024,7 +1022,6 @@ def _operations_routes(
         "broker.sync_orders": broker.reconcile_submitted,
         "execution.review_approved": reviews.approved,
         "execution.submit_approved": broker.submit_approved,
-        "retro.weekly": reviews.weekly,
         "credit.review_tiers": reviews.tiers,
         "protection.review": protection.review,
         "protection.place_exits": oversight.place_exits,
@@ -1054,6 +1051,7 @@ def _research_routes(
     handlers = ResearchTaskHandlers(research, ResearchBridgeService(workflow))
     pipeline = PipelineService(workflow, research, ingestion, handlers.bridge)
     return {
+        "retro.weekly": handlers.weekly,
         "research.analyze": handlers.analyze,
         "research.propose": handlers.propose,
         "research.settle_decisions": handlers.settle_decisions,

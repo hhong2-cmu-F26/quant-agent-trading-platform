@@ -235,6 +235,7 @@ class MiningPlan:
     per_selection: int = DEFAULT_PER_SELECTION
     selections: tuple[str, ...] = SELECTIONS
     audit_empty: bool = True
+    run_ids: frozenset[str] | None = None
 
     def __post_init__(self) -> None:
         if self.threshold <= 0:
@@ -267,6 +268,8 @@ def mine_golden_cases(
             if taken >= plan.per_selection:
                 break
             _, run, _ = item
+            if plan.run_ids is not None and run.id not in plan.run_ids:
+                continue
             inputs = freeze_inputs(store, run.symbol, run.trade_date)
             if not inputs["bars"]:
                 no_bars += 1

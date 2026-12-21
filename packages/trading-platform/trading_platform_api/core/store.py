@@ -36,6 +36,7 @@ from .models import (
     WorkerHeartbeat,
     AutomationState,
     PaperPermission,
+    LoopReport,
     NotificationState,
 )
 
@@ -128,6 +129,8 @@ class Repository(Protocol):
     def transition_automation(
         self, state: AutomationState, event: str, actor: str
     ) -> None: ...
+    def loop_reports(self, kind: str) -> list[LoopReport]: ...
+    def save_loop_report(self, kind: str, report: LoopReport) -> None: ...
     def paper_permission(self) -> PaperPermission: ...
     def save_paper_permission(self, entry: PaperPermission) -> None: ...
     def automation_events(self) -> list[dict]: ...
@@ -362,6 +365,14 @@ class RecordStore(ABC):
         self, state: AutomationState, event: str, actor: str
     ) -> None:
         """Commit the state and its notification event together."""
+
+    def loop_reports(self, kind: str) -> list[LoopReport]:
+        return sorted(
+            self._list("loop_" + kind, LoopReport), key=lambda r: r.day, reverse=True
+        )
+
+    def save_loop_report(self, kind: str, report: LoopReport) -> None:
+        self._put("loop_" + kind, report.day.isoformat(), report)
 
     def paper_permission(self) -> PaperPermission:
         return (

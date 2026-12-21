@@ -510,6 +510,9 @@ def test_scheduled_reviews_and_monitor_are_proposal_only(monkeypatch):
     )
     from trading_platform_api.core.models import AutomationState
 
+    monkeypatch.setattr(
+        "trading_platform_api.ops.retrospective._explain", lambda *_: {}
+    )
     store.save_automation(AutomationState(level="auto"))
     scheduler = Scheduler(store, ScheduleConfig())
     jobs = scheduler.tick(datetime(2025, 3, 3, 9, 45, tzinfo=NEW_YORK))
